@@ -59,7 +59,13 @@ namespace Crest.Goldens
                 halfPrecision = formatName.StartsWith("R16"),
                 texelWidth = renderData._texelWidth,
                 seaLevel = OceanRenderer.Instance.SeaLevel,
-                request = AsyncGPUReadback.Request(manager.DataTexture, lod, 0, format, (Action<AsyncGPUReadbackRequest>)null)
+                request = AsyncGPUReadback.Request(
+                    manager.DataTexture,
+                    0,
+                    0, (int)renderData._textureRes,
+                    0, (int)renderData._textureRes,
+                    lod, 1,
+                    manager.DataTexture.graphicsFormat)
             };
         }
 

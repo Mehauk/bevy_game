@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Reflection;
 using Crest.Spline;
 using UnityEditor;
@@ -549,7 +550,7 @@ namespace Crest.Goldens
         static GameObject BuildSpline(SplineSpec spline, OceanWaveSpectrum spectrum, float loopPeriod)
         {
             var go = new GameObject("GoldenSpline");
-            var splineComponent = go.AddComponent<Spline>();
+            var splineComponent = go.AddComponent<Crest.Spline.Spline>();
 
             foreach (var point in spline.points)
             {
@@ -620,6 +621,11 @@ namespace Crest.Goldens
             }
             serialized.ApplyModifiedProperties();
 
+            var sphereEnable = typeof(SphereWaterInteraction).GetMethod("OnEnable", BindingFlags.NonPublic | BindingFlags.Instance);
+            if (sphereEnable == null)
+            {
+                throw new InvalidOperationException("Crest SphereWaterInteraction.OnEnable not found; expected Crest 4.23.0");
+            }
             var spheres = new List<SphereWaterInteraction>();
             foreach (var z in new[] { -boat.hullSize.z * 0.3f, boat.hullSize.z * 0.3f })
             {
@@ -629,6 +635,7 @@ namespace Crest.Goldens
                 var sphere = sphereGo.AddComponent<SphereWaterInteraction>();
                 sphere._radius = 0.7f;
                 sphere._weight = 2f;
+                sphereEnable.Invoke(sphere, null);
                 spheres.Add(sphere);
             }
             rig.hullSpheres = spheres.ToArray();

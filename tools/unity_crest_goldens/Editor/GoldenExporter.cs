@@ -81,6 +81,7 @@ namespace Crest.Goldens
     {
         static readonly MethodInfo RunUpdateMethod = typeof(OceanRenderer).GetMethod("RunUpdate", BindingFlags.NonPublic | BindingFlags.Instance);
         static readonly MethodInfo EditorUpdateMethod = typeof(OceanRenderer).GetMethod("EditorUpdate", BindingFlags.NonPublic | BindingFlags.Static);
+        static readonly FieldInfo EditorFramesField = typeof(OceanRenderer).GetField("_editorFrames", BindingFlags.NonPublic | BindingFlags.Static);
 
         public static void RunOceanUpdate(OceanRenderer ocean)
         {
@@ -91,12 +92,28 @@ namespace Crest.Goldens
             RunUpdateMethod.Invoke(ocean, null);
         }
 
+        public static void SyncEditorFrames(OceanRenderer ocean)
+        {
+            if (EditorFramesField == null || ocean._lodTransform == null)
+            {
+                return;
+            }
+            EditorFramesField.SetValue(null, ocean._lodTransform._renderData[0].Current._frame);
+        }
+
         public static void DetachCrestEditorUpdate()
         {
-            if (EditorUpdateMethod != null)
+            if (EditorUpdateMethod == null)
             {
-                EditorApplication.update -= (EditorApplication.CallbackHandler)Delegate.CreateDelegate(typeof(EditorApplication.CallbackHandler), EditorUpdateMethod);
+                return;
             }
+            var updateEvent = typeof(EditorApplication).GetEvent("update");
+            if (updateEvent == null)
+            {
+                return;
+            }
+            var handler = Delegate.CreateDelegate(updateEvent.EventHandlerType, EditorUpdateMethod);
+            updateEvent.RemoveEventHandler(null, handler);
         }
 
         public static void Invoke(object target, MethodInfo method)
@@ -156,6 +173,7 @@ namespace Crest.Goldens
                 PreOcean();
             }
             CrestDrive.RunOceanUpdate(_rig.ocean);
+            CrestDrive.SyncEditorFrames(_rig.ocean);
             Time += dt;
         }
     }

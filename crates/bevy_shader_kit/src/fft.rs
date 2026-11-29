@@ -51,7 +51,7 @@ impl FftBandConfig {
         min_wavelength: 20.0,
         max_wavelength: 120.0,
         choppiness: 0.9,
-        amplitude: 1.0,
+        amplitude: 0.2,
         seed: 0x5EA0_1234,
     };
 
@@ -66,8 +66,8 @@ impl FftBandConfig {
         directional_spread: 6.0,
         min_wavelength: 0.6,
         max_wavelength: 20.0,
-        choppiness: 1.4,
-        amplitude: 1.0,
+        choppiness: 1.2,
+        amplitude: 0.4,
         seed: 0x9F3C_7712,
     };
 }
@@ -385,10 +385,15 @@ pub struct FftBakedBand {
     pub hermitian_residual: f32,
 }
 
+fn spectral_gain(resolution: usize, tile_size: f32) -> f32 {
+    (resolution * resolution) as f32 * (TAU / tile_size)
+}
+
 pub fn bake_band(config: &FftBandConfig) -> FftBakedBand {
     let n = config.resolution as usize;
     let frames = config.frames as usize;
     let cells = n * n;
+    let gain = spectral_gain(n, config.tile_size);
     let mut h0_re = vec![0.0f32; cells];
     let mut h0_im = vec![0.0f32; cells];
     for iz in 0..n {
@@ -397,7 +402,7 @@ pub fn bake_band(config: &FftBandConfig) -> FftBakedBand {
             let kz = TAU * wave_frequency(iz, n) / config.tile_size;
             let wavenumber = kx.hypot(kz);
             let density = phillips_density(wavenumber, Vec2::new(kx, kz), config);
-            let amp = (density * 0.5).sqrt() * config.amplitude;
+            let amp = (density * 0.5).sqrt() * config.amplitude * gain;
             let [g0, g1] = gaussian_pair(ix as u32, iz as u32, config.seed);
             let index = iz * n + ix;
             h0_re[index] = amp * g0;
@@ -790,6 +795,73 @@ mod tests {
             let height = field.height_at(3.0, -5.0, time);
             assert!(height.is_finite());
         }
+    }
+
+    fn band_stats(config: &FftBandConfig) -> (f32, f32, f32, f32) {
+        let band = bake_band(config);
+        let mut min_j = f32::MAX;
+        let mut max_j = f32::MIN;
+        let mut max_slope = 0.0f32;
+        for texel in band.displacement.chunks_exact(8) {
+            let j = f16_value(u16::from_le_bytes([texel[6], texel[7]]));
+            min_j = min_j.min(j);
+            max_j = max_j.max(j);
+        }
+        for texel in band.derivatives.chunks_exact(8) {
+            max_slope = max_slope.max(f16_value(u16::from_le_bytes([texel[0], texel[1]])).abs());
+            max_slope = max_slope.max(f16_value(u16::from_le_bytes([texel[2], texel[3]])).abs());
+        }
+        (band.swell_field.crest_span, min_j, max_j, max_slope)
+    }
+
+    fn band_at(config: &FftBandConfig, resolution: u32) -> (f32, f32, f32, f32) {
+        let mut tuned = *config;
+        tuned.resolution = resolution;
+        tuned.frames = 16;
+        band_stats(&tuned)
+    }
+
+    #[test]
+    fn the_swell_band_bakes_meter_scale_swells() {
+        let (crest, min_j, max_j, slope) = band_at(&FftBandConfig::SWELL, FFT_RESOLUTION);
+        assert!(
+            (0.2..3.0).contains(&crest),
+            "swell crest span {crest} m is not a meter-scale swell"
+        );
+        assert!(slope > 0.02, "swell slopes are flat ({slope})");
+        assert!(
+            (0.5..10.0).contains(&min_j),
+            "swell jacobian pinched to {min_j} on its own"
+        );
+        assert!(max_j < 10.0, "swell jacobian exploded to {max_j}");
+    }
+
+    #[test]
+    fn the_chop_band_pinches_without_tearing() {
+        let (crest, min_j, max_j, slope) = band_at(&FftBandConfig::CHOP, FFT_RESOLUTION);
+        assert!(
+            (0.05..1.0).contains(&crest),
+            "chop crest span {crest} m is not chop-scale"
+        );
+        assert!(slope > 0.1, "chop slopes are flat ({slope})");
+        assert!(
+            min_j < 0.55,
+            "chop never pinches below the whitecap threshold (min {min_j})"
+        );
+        assert!(min_j > 0.0, "chop jacobian went negative ({min_j}): the surface tears");
+        assert!(max_j < 10.0, "chop jacobian exploded to {max_j}");
+    }
+
+    #[test]
+    fn wave_height_does_not_scale_with_resolution() {
+        let (crest_32, ..) = band_at(&FftBandConfig::SWELL, 32);
+        let (crest_64, ..) = band_at(&FftBandConfig::SWELL, 64);
+        assert!(crest_32 > 0.0 && crest_64 > 0.0);
+        let ratio = crest_32 / crest_64;
+        assert!(
+            (0.5..2.0).contains(&ratio),
+            "crest span changed {ratio:.2}x between 32 and 64 resolution"
+        );
     }
 
     #[test]

@@ -10,7 +10,7 @@ import bevy_pbr::render::{
 import package::shaders::water::fft::{fft_vertex_displacement, fft_vertex_normal};
 import package::shaders::water::flood::flood_depth_at;
 import package::shaders::water::terrain::terrain_height_at;
-import package::shaders::water::swell_types::{swell_normal, swell_offset};
+import package::shaders::water::swell_types::{shore_horiz_damp, shore_vert_damp, swell_normal, swell_offset};
 import package::shaders::water::swells::swells;
 import package::shaders::water::types::water;
 
@@ -64,31 +64,53 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
         vertex_no_morph.instance_index
     );
 
-@if(VERTEX_POSITIONS)
+@if(VERTEX_POSITIONS) {
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
     let swell_rest = out.world_position.xz;
-@if(WATER_FFT && VERTEX_POSITIONS)
-    let fft_dist = length(swell_rest - view.world_position.xz);
-@if(WATER_FFT && VERTEX_POSITIONS)
-    out.world_position = vec4<f32>(out.world_position.xyz + fft_vertex_displacement(swell_rest, water.time, fft_dist), out.world_position.w);
-@if(WATER_FFT && VERTEX_NORMALS && VERTEX_POSITIONS && !SKINNED)
-    out.world_normal = fft_vertex_normal(swell_rest, water.time, fft_dist);
-@if(!WATER_FFT && VERTEX_POSITIONS)
-    let swell_atten = 1.0 - smoothstep(32.0, 60.0, length(swell_rest - view.world_position.xz));
-@if(!WATER_FFT && VERTEX_POSITIONS)
-    out.world_position = vec4<f32>(out.world_position.xyz + swell_offset(swells, swell_rest, water.time) * swell_atten, out.world_position.w);
-@if(!WATER_FFT && VERTEX_NORMALS && VERTEX_POSITIONS && !SKINNED)
-    out.world_normal = normalize(mix(vec3(0.0, 1.0, 0.0), swell_normal(swells, swell_rest, water.time), swell_atten));
-@if(VERTEX_POSITIONS)
-    let ground = terrain_height_at(swell_rest);
-@if(VERTEX_POSITIONS)
-    let ground_floor = min(ground, water.water_height);
-@if(VERTEX_POSITIONS)
-    out.world_position.y = max(out.world_position.y, ground_floor + 0.02);
-@if(VERTEX_POSITIONS)
-    if (flood_depth_at(swell_rest) <= 0.0) { out.world_position.y = ground - 0.05; }
-@if(VERTEX_POSITIONS)
+    let ground_rest = terrain_height_at(swell_rest);
+    let flood_rest = flood_depth_at(swell_rest);
+    let rest_depth = max(max(water.water_height - ground_rest, 0.0), flood_rest);
+    var disp = vec3<f32>(0.0);
+    var wave_normal = vec3<f32>(0.0, 1.0, 0.0);
+    @if(WATER_FFT) {
+        let fft_dist = length(swell_rest - view.world_position.xz);
+        disp = fft_vertex_displacement(swell_rest, water.time, fft_dist);
+        @if(VERTEX_NORMALS && !SKINNED) {
+            wave_normal = fft_vertex_normal(swell_rest, water.time, fft_dist);
+        }
+    }
+    @if(!WATER_FFT) {
+        let swell_atten = 1.0 - smoothstep(32.0, 60.0, length(swell_rest - view.world_position.xz));
+        disp = swell_offset(swells, swell_rest, water.time) * swell_atten;
+        @if(VERTEX_NORMALS && !SKINNED) {
+            wave_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), swell_normal(swells, swell_rest, water.time), swell_atten));
+        }
+    }
+    let horiz_damp = shore_horiz_damp(rest_depth);
+    disp = vec3<f32>(disp.x * horiz_damp, disp.y, disp.z * horiz_damp);
+    let displaced = swell_rest + disp.xz;
+    let ground_disp = terrain_height_at(displaced);
+    let flood_disp = flood_depth_at(displaced);
+    let disp_depth = max(max(water.water_height - ground_disp, 0.0), flood_disp);
+    let vert_damp = shore_vert_damp(min(rest_depth, disp_depth));
+    disp = vec3<f32>(disp.x, disp.y * vert_damp, disp.z);
+    if (flood_rest <= 0.0 || (ground_rest >= water.water_height && flood_rest < 0.02)) {
+        out.world_position.y = ground_rest - 0.05;
+    } else {
+        out.world_position = vec4<f32>(out.world_position.xyz + disp, out.world_position.w);
+        if (ground_disp < water.water_height || flood_disp > 0.02) {
+            out.world_position.y = max(out.world_position.y, ground_disp + 0.02);
+        }
+    }
+    @if(VERTEX_NORMALS && !SKINNED) {
+        if (flood_rest <= 0.0 || (ground_rest >= water.water_height && flood_rest < 0.02)) {
+            out.world_normal = vec3<f32>(0.0, 1.0, 0.0);
+        } else {
+            out.world_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), wave_normal, vert_damp));
+        }
+    }
     out.position = position_world_to_clip(out.world_position.xyz);
+}
 
 @if(VERTEX_UVS_A)
     out.uv = vertex.uv;

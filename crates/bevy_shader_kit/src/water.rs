@@ -23,6 +23,8 @@ use crate::fft::{
 
 pub const MAX_RIPPLES: usize = 32;
 pub const MAX_SWELLS: usize = 4;
+pub const MAX_WAKE_NODES: usize = 40;
+pub const KELVIN_SLOPE: f32 = 0.354_1;
 pub const SHOAL_DEPTH: f32 = 4.0;
 pub const SHORE_ZONE: f32 = 6.0;
 pub const REFRACTION_STRENGTH: f32 = 0.8;
@@ -51,6 +53,53 @@ pub struct RippleSet {
     pub pad1: u32,
     pub pad2: u32,
     pub waves: [RippleWave; MAX_RIPPLES],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
+pub struct WakeNode {
+    pub position: Vec2,
+    pub tangent: Vec2,
+    pub birth: f32,
+    pub speed: f32,
+    pub arc: f32,
+    pub beam: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
+pub struct WakeSet {
+    pub count: u32,
+    pub pad0: u32,
+    pub pad1: u32,
+    pub pad2: u32,
+    pub hull: Vec2,
+    pub time: f32,
+    pub strength: f32,
+    pub lifetime: f32,
+    pub arm_slope: f32,
+    pub width: f32,
+    pub chop: f32,
+    pub nodes: [WakeNode; MAX_WAKE_NODES],
+}
+
+impl Default for WakeSet {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            pad0: 0,
+            pad1: 0,
+            pad2: 0,
+            hull: Vec2::ZERO,
+            time: 0.0,
+            strength: 0.85,
+            lifetime: 25.0,
+            arm_slope: KELVIN_SLOPE,
+            width: 1.0,
+            chop: 0.8,
+            nodes: [WakeNode::default(); MAX_WAKE_NODES],
+        }
+    }
 }
 
 #[repr(C)]
@@ -492,6 +541,8 @@ pub struct WaterMaterialExt {
     pub flood_depth: Handle<Image>,
     #[uniform(118)]
     pub dynamic_params: DynamicParamBuffer,
+    #[uniform(119)]
+    pub wakes: WakeSet,
     pub foam: bool,
     pub optics: bool,
     pub ripples: bool,
@@ -525,6 +576,7 @@ impl Default for WaterMaterialExt {
             flood_field: default(),
             flood_depth: default(),
             dynamic_params: default(),
+            wakes: default(),
             foam: true,
             optics: true,
             ripples: true,
@@ -625,6 +677,26 @@ mod tests {
         assert!(source.contains(&format!("array<RippleWave, {MAX_RIPPLES}>")));
         assert!(source.contains(&format!("min(ripples.count, {MAX_RIPPLES}u)")));
         assert!(source.contains("@binding(101)"));
+    }
+
+    #[test]
+    fn wake_uniform_matches_the_shader_layout() {
+        assert_eq!(WakeNode::min_size().get(), 32);
+        assert_eq!(
+            WakeSet::min_size().get(),
+            48 + 32 * MAX_WAKE_NODES as u64
+        );
+        let source = include_str!("shaders/water/wake.wesl");
+        assert!(source.contains(&format!("array<WakeNode, {MAX_WAKE_NODES}>")));
+        assert!(source.contains(&format!("min(wakes.count, {MAX_WAKE_NODES}u)")));
+        assert!(source.contains("@binding(119)"));
+    }
+
+    #[test]
+    fn an_empty_wake_set_rests_on_the_surface() {
+        let set = WakeSet::default();
+        assert_eq!(set.count, 0);
+        assert_eq!(set.hull, Vec2::ZERO);
     }
 
     #[test]

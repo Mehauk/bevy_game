@@ -54,8 +54,6 @@ pub struct Boat {
     pub ride_velocity: f32,
     pub pitch: f32,
     pub roll: f32,
-    pub wake_tail: Option<(Vec3, f32)>,
-    pub wake_beats: u32,
 }
 
 impl Default for Boat {
@@ -68,8 +66,6 @@ impl Default for Boat {
             ride_velocity: 0.0,
             pitch: 0.0,
             roll: 0.0,
-            wake_tail: None,
-            wake_beats: 0,
         }
     }
 }

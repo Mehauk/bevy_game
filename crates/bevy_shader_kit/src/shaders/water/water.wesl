@@ -20,6 +20,7 @@ import package::shaders::water::optics::water_volume_in_scatter;
 import package::shaders::water::refract::{refracted_probe, refracted_uv};
 import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
 import package::shaders::water::types::{WaterContext, water};
+import package::shaders::water::wake::wake_effects;
 
 const WATER_VIEW_FADE_RANGE: f32 = 60.0;
 
@@ -55,6 +56,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         ctx.ripple = ripple_slope(ctx.p.xz, water.time);
         ctx.slope = ctx.slope + ctx.ripple * water.ripple_normal;
     }
+    let wake = wake_effects(ctx.p.xz, water.time);
+    ctx.slope = ctx.slope + wake.yz;
     pbr_input.N = tilt_normal(pbr_input.N, ctx.slope);
 
     ctx.depth = water.optics.max_depth;
@@ -94,6 +97,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         @if(WATER_FFT) {
             ctx.edge = max(ctx.edge, ctx.fft_foam);
         }
+        ctx.edge = max(ctx.edge, wake.w);
         @if(WATER_DETAIL) {
             ctx.edge = max(ctx.edge, detail_foam(ctx.detail));
         }

@@ -7,12 +7,14 @@ import bevy_pbr::render::{
     forward_io::{Vertex, UncompressedVertex, VertexOutput, decompress_vertex},
     view_transformations::position_world_to_clip,
 };
+import package::shaders::math::normal::tilt_normal;
 import package::shaders::water::fft::{fft_vertex_displacement, fft_vertex_normal};
 import package::shaders::water::flood::flood_depth_at;
 import package::shaders::water::terrain::terrain_height_at;
 import package::shaders::water::swell_types::{shore_horiz_damp, shore_vert_damp, swell_normal, swell_offset};
 import package::shaders::water::swells::swells;
 import package::shaders::water::types::water;
+import package::shaders::water::wake::wake_effects;
 
 @if(MORPH_TARGETS)
 fn morph_vertex(vertex_in: UncompressedVertex, instance_index: u32) -> UncompressedVertex {
@@ -89,6 +91,11 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
         @if(VERTEX_NORMALS && !SKINNED) {
             wave_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), swell_normal(swells, swell_rest, water.time), swell_atten));
         }
+    }
+    let wake = wake_effects(swell_rest, water.time);
+    disp = vec3<f32>(disp.x, disp.y + wake.x, disp.z);
+    @if(VERTEX_NORMALS && !SKINNED) {
+        wave_normal = tilt_normal(wave_normal, wake.yz);
     }
     let horiz_damp = shore_horiz_damp(rest_depth);
     disp = vec3<f32>(disp.x * horiz_damp, disp.y, disp.z * horiz_damp);

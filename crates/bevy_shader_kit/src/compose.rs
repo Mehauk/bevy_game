@@ -270,6 +270,7 @@ pub fn water_blueprint() -> ShaderBlueprint {
             "import bevy_shader_kit::shaders::water::refract::{refracted_probe, refracted_uv};",
             "import bevy_shader_kit::shaders::water::ripples::{ripple_foam_edge, ripple_slope};",
             "import bevy_shader_kit::shaders::water::types::{WaterContext, water};",
+            "import bevy_shader_kit::shaders::water::wake::wake_effects;",
         ],
         declarations: vec![
             "const WATER_VIEW_FADE_RANGE: f32 = 60.0;",
@@ -289,7 +290,7 @@ pub fn water_blueprint() -> ShaderBlueprint {
                 default: "    @if(WATER_RIPPLES) {\n        ctx.ripple = ripple_slope(ctx.p.xz, water.time);\n        ctx.slope = ctx.slope + ctx.ripple * water.ripple_normal;\n    }\n",
             },
             BlueprintSegment::Text(
-                "    pbr_input.N = tilt_normal(pbr_input.N, ctx.slope);\n\n    ctx.depth = water.optics.max_depth;\n    @if(DEPTH_PREPASS) {\n",
+                "    let wake = wake_effects(ctx.p.xz, water.time);\n    ctx.slope = ctx.slope + wake.yz;\n\n    pbr_input.N = tilt_normal(pbr_input.N, ctx.slope);\n\n    ctx.depth = water.optics.max_depth;\n    @if(DEPTH_PREPASS) {\n",
             ),
             BlueprintSegment::Slot {
                 hook: ShaderHook::DepthSample,
@@ -308,7 +309,7 @@ pub fn water_blueprint() -> ShaderBlueprint {
                 default: "        var shore_edge = shore_edge_mask(ctx.depth, water.foam_width);\n        ctx.edge = max(shore_edge, ripple_foam_edge(length(ctx.ripple), water.ripple_foam));\n        @if(WATER_FFT) {\n            ctx.edge = max(ctx.edge, ctx.fft_foam);\n        }\n",
             },
             BlueprintSegment::Text(
-                "        @if(WATER_DETAIL) {\n            ctx.edge = max(ctx.edge, detail_foam(ctx.detail));\n        }\n        @if(WATER_BODY_FOAM) {\n            let surface_proximity = 1.0 - smoothstep(0.0, water.foam_width, abs(ctx.p.y - water.water_height));\n            ctx.edge = max(ctx.edge, body_contact_mask(body_distance, surface_proximity));\n        }\n",
+                "        ctx.edge = max(ctx.edge, wake.w);\n        @if(WATER_DETAIL) {\n            ctx.edge = max(ctx.edge, detail_foam(ctx.detail));\n        }\n        @if(WATER_BODY_FOAM) {\n            let surface_proximity = 1.0 - smoothstep(0.0, water.foam_width, abs(ctx.p.y - water.water_height));\n            ctx.edge = max(ctx.edge, body_contact_mask(body_distance, surface_proximity));\n        }\n",
             ),
             BlueprintSegment::Slot {
                 hook: ShaderHook::FoamPattern,

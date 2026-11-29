@@ -291,3 +291,123 @@ If you expand `ScenarioBuilder.cs` first with:
 3. A **`Readback` hook in `crest_water` (or test-only slice readback)** for `Foam` and `ClipSurface`,
 
 then running Unity headlessly will give you goldens that exercise the full spline + cascade + buoyancy pipeline instead of just flat 16-point deep-water height probes.
+
+Yes—and for a port like Crest (where subtle math drift in FFT indexing, texel snapping, or depth absorption will silently break buoyancy or cause LOD seams), shader golden testing is one of the highest-leverage things you can build.
+
+First, an important distinction on what **"checking shaders exactly between HLSL and WESL"** means in practice:
+* **You cannot compare compiled binaries/ASTs 1:1.** Unity Crest’s HLSL goes through `dxc`/`fxc` with Unity SRP macros and left-handed/DX conventions, while Bevy 0.20’s WESL goes through `wesl` $\rightarrow$ WGSL $\rightarrow$ `naga` $\rightarrow$ SPIR-V/MSL/DXIL. Even the exact same algorithm produces completely different IR instruction streams.
+* **You *can* verify exact equivalence in three concrete layers:**
+  1. **Compilation + `naga` Validation + WGSL/Reflection Golden Snapshots** (for every WESL shader & permutation)
+  2. **Structural & Uniform-Layout Cross-Checks** (compiling Crest’s upstream HLSL via DXC $\rightarrow$ SPIR-V $\rightarrow$ Naga IR and comparing structs/bindings/signatures against your WESL)
+  3. **Numerical Execution Golden Tests** (running Crest’s HLSL math and your WESL math on identical inputs and asserting `max_abs_error < 1e-5`)
+
+Here is how to structure all three in your Bevy 0.20 workspace.
+
+---
+
+### Tier 1: Headless WESL Compilation & Golden Snapshots (No GPU Required)
+
+In Bevy 0.20, `bevy_shader::ShaderCache` is intentionally generic over `RenderDevice` so shader resolution does not depend on `bevy_render`. That means you can run Bevy’s **exact** WESL import resolver and `ShaderDefVal` permutation logic inside a plain `cargo test` with no window or GPU:
+
+```rust
+use bevy_shader::{Shader, ShaderCache, ShaderCacheSource, ShaderDefVal, ValidateShader};
+use naga::valid::{Capabilities, ValidationFlags, Validator};
+
+// Dummy device = () because ShaderCache is decoupled from bevy_render
+let mut cache = ShaderCache::new((), |_, source, _| {
+    let wgsl = match source {
+        ShaderCacheSource::Wgsl(src) => src.into_owned(),
+        _ => unreachable!(),
+    };
+    let module = naga::front::wgsl::parse_str(&wgsl)
+        .map_err(|e| /* format parse error */)?;
+    Validator::new(ValidationFlags::all(), Capabilities::all())
+        .validate(&module)
+        .map_err(|e| /* format validation error */)?;
+    Ok((wgsl, module))
+});
+```
+
+With that harness, write a golden test matrix for every Crest shader (`ocean_surface.wesl`, `fft_stockham.wesl`, `lod_combine.wesl`, `foam_sim.wesl`, `underwater.wesl`, etc.):
+* **Permutations:** Loop over all valid combinations of `ShaderDefVal` flags (e.g. `FOAM`, `DYNAMIC_WAVES`, `SUBSURFACE_SCATTERING`, `CLIP_SURFACE`, `DISPLACEMENT_PASS`, `SHADOWS`).
+* **Golden WGSL & Interface Snapshots (`insta`):** Snapshot the lowered WGSL output (or a canonical reflection summary: entry points, `@group`/`@binding` slots, uniform struct sizes/offsets). Any accidental breaking change to a shared `crest::lod_data` import immediately shows up as a clean git diff.
+* **Host-Shareable Struct Layout Check:** Using `naga::Module::types` (or `encase::ShaderType` assertions in Rust), assert that every WGSL uniform/storage struct size and member byte offset matches the Rust `#[derive(ShaderType)]` struct bit-for-bit.
+
+---
+
+### Tier 2: Compiling Crest’s Original HLSL for Structural & Reference Diffing
+
+To verify directly against Crest’s HLSL rather than trusting manual reading:
+
+1. **Pin Crest’s HLSL source** in `tests/reference/crest_hlsl/` (either vendored from a pinned commit of `wave-harmonic/crest` or as a git submodule).
+2. **Add a thin `unity_hlsl_shim.hlsl`** (~60–100 lines) in `tests/reference/` that stubs Unity SRP Core macros so Crest’s `.hlsl` libraries compile standalone outside Unity:
+   * `TEXTURE2D_ARRAY(name)`, `SAMPLER(name)`, `SAMPLE_TEXTURE2D_ARRAY_LOD(...)`
+   * `real` / `real3` / `real4` $\rightarrow$ `float` / `float3` / `float4`
+   * `UNITY_MATRIX_VP`, `unity_ObjectToWorld`, etc.
+3. **Compile HLSL $\rightarrow$ SPIR-V $\rightarrow$ Naga IR** using `mach-dxcompiler-rs` (prebuilt statically-linked DXC, cross-platform) or `hassle-rs` (DXC FFI) + `naga::front::spv`:
+   * Compare **Naga IR reflection** between the HLSL-derived module and your WESL module: struct byte layouts, buffer bindings, input/output variable counts, and types.
+   * **Bonus:** Run `naga::back::wgsl::write_string` on the HLSL-derived `naga::Module` to dump a raw mechanical WGSL translation of Crest’s HLSL into `tests/golden/hlsl_ref/*.wgsl`. It won’t be idiomatic WESL, but having it side-by-side makes spotting a flipped sign or missing constant factor in your hand-written WESL trivial.
+
+---
+
+### Tier 3: Numerical Equivalence Golden Tests (Proving the Math Matches)
+
+Static validation only answers *"is this valid WGSL?"*—not *"does it compute the same waves as Crest?"* For a Crest port, **numerical golden testing** is where you catch 90% of porting bugs (row-major vs column-major matrices, `atan2(y, x)` arg order, UV origin differences, FFT scaling factors, and LOD cascade snapping).
+
+#### How to Structure Numerical Tests
+
+Split Crest’s core GPU algorithms into pure, testable functions in WESL modules (e.g. `crest::math`, `crest::lod_data`, `crest::fft`, `crest::gerstner`), separate from Bevy’s PBR material boilerplate:
+
+1. **HLSL Reference Side (Option A — Live DXC, or Option B — Checked-in Golden Fixtures):**
+   * Wrap each Crest HLSL function (`WorldToUV`, `SampleLod`, `GerstnerDisplacement`, `StockhamButterfly`, `ComputeWaveFoam`, `ShallowWaterAttenuation`) in a tiny 10-line `[numthreads(64, 1, 1)]` HLSL compute test shader.
+   * Compile it with DXC (`-spirv`) and either run it on `wgpu` alongside WESL in a `hlsl-cross-check` test feature, **or** run a one-time generator script that writes deterministic input/output `.json` / `.bin` golden files into `tests/golden/math/`. (Checked-in golden fixtures are great because CI runs fast without needing DXC installed!)
+2. **WESL Test Side:**
+   * **Pure math functions (no texture sampling):** You can execute WESL directly on the CPU in Rust using `wesl`'s `eval` feature (`wesl::eval::exec_entrypoint`)—zero GPU driver needed, runs in milliseconds in any CI environment!
+   * **Texture/compute passes (`Texture2DArray` trilinear LOD sampling, full 2D FFT, Foam advection):** Run via headless `wgpu` (`wgpu::Instance` without a surface, using Vulkan/Metal/DX12 or software `lavapipe` in Linux CI), dispatch the compute shader, read back the storage buffer, and assert against the HLSL golden output:
+
+```rust
+// Example assertion for a Crest shader math golden test
+for (idx, (got, expected)) in wesl_outputs.iter().zip(hlsl_golden.iter()).enumerate() {
+    let err = (got.displacement - expected.displacement).abs().max_element();
+    assert!(
+        err < 1e-5,
+        "Mismatch at sample {idx}: got {:?}, expected {:?} (err={err})",
+        got.displacement, expected.displacement
+    );
+}
+```
+
+#### Specific Crest Edge Cases Worth Explicit Golden Vectors
+* **Coordinate & UV convention bridges:** Test `world_to_lod_uv` at slice centers, slice boundaries, and negative coordinates, explicitly documenting where Bevy’s `+Z`/`-Z` or top-left `(0,0)` texture space intentionally differs from Unity’s HLSL.
+* **Stockham FFT conservation:** Verify Parseval’s theorem / round-trip energy and exact peak displacement parity against Crest’s `ShapeFFT` for a fixed spectrum + fixed `time = 12.345`.
+* **LOD cascade morphing (`lod_alpha`):** Verify that evaluating at `lod_alpha = 0.0`, `0.5`, and `1.0` produces continuous, seam-free displacements matching Crest’s `CascadeParams` math.
+
+---
+
+### Recommended Workspace Layout for Shader Tests
+
+Keep DXC/heavy test dependencies out of your runtime crate by adding a dedicated test crate (or feature-gated test suite):
+
+```text
+bevy_crest/
+├── assets/shaders/crest/          # Your .wesl modules
+├── crates/
+│   ├── bevy_crest_core/
+│   ├── bevy_crest_sim/
+│   ├── bevy_crest_render/
+│   └── bevy_crest_shader_tests/   # Pure dev/test crate
+│       ├── Cargo.toml             # deps: bevy_shader, wesl(eval), naga, insta, wgpu
+│       │                          # optional feature "hlsl-dxc": mach-dxcompiler-rs / hassle-rs
+│       ├── reference/
+│       │   ├── unity_hlsl_shim.hlsl
+│       │   └── crest_hlsl/        # Pinned Crest HLSL files
+│       ├── golden/
+│       │   ├── wgsl_snapshots/    # insta snapshots of compiled WGSL + layouts
+│       │   └── math_vectors/      # HLSL reference input/output golden blobs
+│       └── tests/
+│           ├── compile_matrix.rs  # Tier 1: Bevy ShaderCache + Naga validation + insta
+│           ├── hlsl_parity.rs     # Tier 2: DXC -> SPIR-V -> Naga struct/interface diff
+│           └── numerical.rs       # Tier 3: HLSL golden vectors vs wesl::eval / headless wgpu
+```
+
+This keeps your normal `cargo test` fast and dependency-light (Tier 1 + Tier 3 against checked-in HLSL golden vectors), while giving you a `--features hlsl-dxc` mode whenever you pull upstream Crest changes and want to re-verify directly against Crest’s HLSL compiler output.

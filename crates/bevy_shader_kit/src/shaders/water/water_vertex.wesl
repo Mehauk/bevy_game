@@ -69,6 +69,10 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     let swell_rest = out.world_position.xz;
     let ground_rest = terrain_height_at(swell_rest);
     let flood_rest = flood_depth_at(swell_rest);
+    var base_surface = water.water_height;
+    if (flood_rest > 0.0) {
+        base_surface = ground_rest + flood_rest;
+    }
     let rest_depth = max(max(water.water_height - ground_rest, 0.0), flood_rest);
     var disp = vec3<f32>(0.0);
     var wave_normal = vec3<f32>(0.0, 1.0, 0.0);
@@ -97,7 +101,7 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     if (flood_rest <= 0.0 || (ground_rest >= water.water_height && flood_rest < 0.02)) {
         out.world_position.y = ground_rest - 0.05;
     } else {
-        out.world_position = vec4<f32>(out.world_position.xyz + disp, out.world_position.w);
+        out.world_position = vec4<f32>(out.world_position.x + disp.x, base_surface + disp.y, out.world_position.z + disp.z, out.world_position.w);
         if (ground_disp < water.water_height || flood_disp > 0.02) {
             out.world_position.y = max(out.world_position.y, ground_disp + 0.02);
         }

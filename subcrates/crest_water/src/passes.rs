@@ -31,7 +31,7 @@ use crate::compute::{
 use crate::inputs::{ExtractedInputs, WaterQueryPoint, f32_bytes};
 use crate::lod::LodTransforms;
 use crate::reference;
-use crate::settings::{OceanSettings, average_wavelength};
+use crate::settings::OceanSettings;
 
 const DYN_GAIN: f32 = 1.0;
 const FOAM_DECAY: f32 = 0.8;
@@ -49,6 +49,7 @@ pub struct CascadeShaders {
     pub fft: Handle<Shader>,
     pub fft_bake: Handle<Shader>,
     pub shape_combine: Handle<Shader>,
+    pub shape_derivs: Handle<Shader>,
     pub dynwaves: Handle<Shader>,
     pub flow: Handle<Shader>,
     pub foam: Handle<Shader>,
@@ -220,8 +221,10 @@ fn run_cascades(
     let settings = &frame.settings;
     let res = cascades.resolution;
     let lods = cascades.lod_count.min(8);
+    let fft_slices = cascades.fft_slices;
     let wg = res.div_ceil(8);
-    let size = res;
+    let size = cascades.fft_resolution;
+    let fft_wg = size.div_ceil(8);
 
     let view = |data: CascadeData| -> Option<TextureView> {
         cascades
@@ -238,6 +241,7 @@ fn run_cascades(
     let (
         depth,
         waves,
+        combine_scratch,
         derivs,
         dyn_now,
         dyn_prev,
@@ -258,6 +262,7 @@ fn run_cascades(
     ) = match (
         view(SeaFloorDepth),
         view(AnimatedWaves),
+        view(CombineScratch),
         view(AnimatedDerivs),
         view(DynamicWaves),
         view(DynamicPrev),
@@ -279,6 +284,7 @@ fn run_cascades(
         (
             Some(depth),
             Some(waves),
+            Some(combine_scratch),
             Some(derivs),
             Some(dyn_now),
             Some(dyn_prev),
@@ -299,6 +305,7 @@ fn run_cascades(
         ) => (
             depth,
             waves,
+            combine_scratch,
             derivs,
             dyn_now,
             dyn_prev,
@@ -359,13 +366,13 @@ fn run_cascades(
     };
     let spectrum_uniform = SpectrumUniforms {
         size,
-        lod_count: lods,
+        lod_count: fft_slices,
         wind_speed: settings.waves.wind_speed,
         gravity: settings.waves.gravity,
         loop_period: settings.waves.loop_period,
         turbulence: settings.waves.turbulence,
         chop: settings.waves.chop,
-        fft_world: settings.cascade_extent(0),
+        slice_offset: settings.fft_slice_offset(),
         wind_direction: settings.waves.wind_direction,
         power_log: std::array::from_fn(|i| Vec4::splat(reference::spectrum::POWER_LOG[i])),
     };
@@ -375,14 +382,14 @@ fn run_cascades(
         gravity: settings.waves.gravity,
         loop_period: settings.waves.loop_period,
         size,
-        lod_count: lods,
-        fft_world: settings.cascade_extent(0),
+        lod_count: fft_slices,
+        slice_offset: settings.fft_slice_offset(),
         pad1: 0,
     };
     let bake_uniform = BakeUniforms {
         size,
-        lod_count: lods,
-        fft_world: settings.cascade_extent(0),
+        lod_count: fft_slices,
+        slice_offset: settings.fft_slice_offset(),
         pad1: 0,
     };
     let mut gerstner = [GerstnerUniform::default(); MAX_GERSTNER];
@@ -398,15 +405,19 @@ fn run_cascades(
             chop: settings.waves.gerstner_chop,
         };
     }
-    let combine_uniform = CombineUniforms {
+    let mut combine_uniform = CombineUniforms {
         attenuation_in_shallows: settings.waves.attenuation_in_shallows,
-        shallows_max_depth: settings.waves.shallows_max_depth,
+        maximum_attenuation_depth: settings.waves.maximum_attenuation_depth,
         gerstner_count: gerstner_count as u32,
         base_texel_size: settings.base_texel_size,
         dynamic_gain: DYN_GAIN,
-        average_wavelength: average_wavelength(settings),
-        fft_world: settings.cascade_extent(0),
+        slice_offset: settings.fft_slice_offset(),
+        lod: 0,
+        fft_resolution: size,
+        coarse_transition_alpha: settings.coarse_transition_alpha,
+        pad1: 0.0,
         pad2: 0.0,
+        pad3: 0.0,
         gerstner,
     };
     let dyn_uniform = DynWavesUniforms {
@@ -470,7 +481,7 @@ fn run_cascades(
             size,
             axis: 0,
             inverse: 1,
-            pad: 0,
+            log2_size: size.trailing_zeros(),
         },
     );
     refresh_uniform(&device, &queue, &mut buffers.combine, &combine_uniform);
@@ -626,7 +637,7 @@ fn run_cascades(
                 (0, BindingResource::TextureView(&spectrum_init)),
                 uniform_entry(1, &spectrum_buf),
             ],
-            [wg, wg, lods]
+            [fft_wg, fft_wg, fft_slices]
         )
     } else {
         false
@@ -650,7 +661,7 @@ fn run_cascades(
             (3, BindingResource::TextureView(&spectrum_disp_z)),
             uniform_entry(4, &spectrum_update_buf),
         ],
-        [wg, wg, lods]
+        [fft_wg, fft_wg, fft_slices]
     );
 
     for source in [&spectrum_height, &spectrum_disp_x, &spectrum_disp_z] {
@@ -662,7 +673,7 @@ fn run_cascades(
                     size,
                     axis,
                     inverse: 1,
-                    pad: 0,
+                    log2_size: size.trailing_zeros(),
                 },
             );
             let (src, dst) = if axis == 0 {
@@ -684,7 +695,7 @@ fn run_cascades(
                     (1, BindingResource::TextureView(dst)),
                     uniform_entry(2, &fft_buf),
                 ],
-                [lods, size, 1]
+                [fft_slices, size, 1]
             );
         }
     }
@@ -709,32 +720,56 @@ fn run_cascades(
             (4, BindingResource::TextureView(&fft_derivs)),
             uniform_entry(5, &bake_buf),
         ],
-        [wg, wg, lods]
+        [fft_wg, fft_wg, fft_slices]
     );
 
+    for lod in (0..lods).rev() {
+        combine_uniform.lod = lod;
+        write_uniform(&queue, &combine_buf, &combine_uniform);
+        let (source, target) = if lod % 2 == 0 {
+            (&combine_scratch, &waves)
+        } else {
+            (&waves, &combine_scratch)
+        };
+        pass!(
+            "crest.shape_combine",
+            "shape_combine",
+            &shaders.shape_combine,
+            vec![
+                sample_array_layout_entry(0),
+                sample_array_layout_entry(1),
+                sample_array_layout_entry(2),
+                sample_array_layout_entry(3),
+                storage_texture_layout_entry(4, AnimatedWaves.format(), true),
+                uniform_layout_entry(5),
+                uniform_layout_entry(6),
+            ],
+            &[
+                (0, BindingResource::TextureView(&fft_disp)),
+                (1, BindingResource::TextureView(&depth)),
+                (2, BindingResource::TextureView(&dyn_now)),
+                (3, BindingResource::TextureView(source)),
+                (4, BindingResource::TextureView(target)),
+                uniform_entry(5, &lod_buf),
+                uniform_entry(6, &combine_buf),
+            ],
+            [wg, wg, 1]
+        );
+    }
+
     pass!(
-        "crest.shape_combine",
-        "shape_combine",
-        &shaders.shape_combine,
+        "crest.shape_derivs",
+        "shape_derivs",
+        &shaders.shape_derivs,
         vec![
             sample_array_layout_entry(0),
-            sample_array_layout_entry(1),
-            sample_array_layout_entry(2),
-            sample_array_layout_entry(3),
-            storage_texture_layout_entry(4, AnimatedWaves.format(), true),
-            storage_texture_layout_entry(5, AnimatedDerivs.format(), true),
-            uniform_layout_entry(6),
-            uniform_layout_entry(7),
+            storage_texture_layout_entry(1, AnimatedDerivs.format(), true),
+            uniform_layout_entry(2),
         ],
         &[
-            (0, BindingResource::TextureView(&fft_disp)),
-            (1, BindingResource::TextureView(&fft_derivs)),
-            (2, BindingResource::TextureView(&depth)),
-            (3, BindingResource::TextureView(&dyn_now)),
-            (4, BindingResource::TextureView(&waves)),
-            (5, BindingResource::TextureView(&derivs)),
-            uniform_entry(6, &lod_buf),
-            uniform_entry(7, &combine_buf),
+            (0, BindingResource::TextureView(&waves)),
+            (1, BindingResource::TextureView(&derivs)),
+            uniform_entry(2, &lod_buf),
         ],
         [wg, wg, lods]
     );
@@ -944,23 +979,21 @@ fn run_cascades(
                     sample_array_layout_entry(0),
                     sample_array_layout_entry(1),
                     sample_array_layout_entry(2),
-                    sample_array_layout_entry(3),
+                    storage_texture_layout_entry(3, TextureFormat::Rgba32Float, false),
                     storage_texture_layout_entry(4, TextureFormat::Rgba32Float, false),
                     storage_texture_layout_entry(5, TextureFormat::Rgba32Float, false),
-                    storage_texture_layout_entry(6, TextureFormat::Rgba32Float, false),
-                    uniform_layout_entry(7),
-                    storage_layout_entry(8),
+                    uniform_layout_entry(6),
+                    storage_layout_entry(7),
                 ],
                 &[
                     (0, BindingResource::TextureView(&waves)),
                     (1, BindingResource::TextureView(&flow_tex)),
                     (2, BindingResource::TextureView(&depth)),
-                    (3, BindingResource::TextureView(&derivs)),
-                    (4, BindingResource::TextureView(qa)),
-                    (5, BindingResource::TextureView(qf)),
-                    (6, BindingResource::TextureView(qd)),
-                    uniform_entry(7, &water_query_buf),
-                    storage_binding(8, &query_points_buf),
+                    (3, BindingResource::TextureView(qa)),
+                    (4, BindingResource::TextureView(qf)),
+                    (5, BindingResource::TextureView(qd)),
+                    uniform_entry(6, &water_query_buf),
+                    storage_binding(7, &query_points_buf),
                 ],
                 [MAX_QUERY_POINTS as u32 / 8, 1, 1]
             );

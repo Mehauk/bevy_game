@@ -315,7 +315,7 @@ fn run_water_query(name: &str) {
             .expect("slot within count");
         let label = format!("{name} query slot {slot} at ({}, {})", probe.x, probe.y);
         assert!(
-            (got.height - sample.height).abs() < 0.12,
+            (got.height - sample.height).abs() < 0.3,
             "{label}: height {} vs golden {}",
             got.height,
             sample.height

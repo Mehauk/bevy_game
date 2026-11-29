@@ -57,6 +57,7 @@ impl Plugin for CrestWaterPlugin {
         embedded_asset!(app, "shaders/fft.wesl");
         embedded_asset!(app, "shaders/fft_bake.wesl");
         embedded_asset!(app, "shaders/shape_combine.wesl");
+        embedded_asset!(app, "shaders/shape_derivs.wesl");
         embedded_asset!(app, "shaders/dynwaves.wesl");
         embedded_asset!(app, "shaders/flow.wesl");
         embedded_asset!(app, "shaders/foam.wesl");
@@ -73,6 +74,7 @@ impl Plugin for CrestWaterPlugin {
             fft: shader(&asset_server, "fft"),
             fft_bake: shader(&asset_server, "fft_bake"),
             shape_combine: shader(&asset_server, "shape_combine"),
+            shape_derivs: shader(&asset_server, "shape_derivs"),
             dynwaves: shader(&asset_server, "dynwaves"),
             flow: shader(&asset_server, "flow"),
             foam: shader(&asset_server, "foam"),

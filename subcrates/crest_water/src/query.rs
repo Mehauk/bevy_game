@@ -179,7 +179,7 @@ pub struct WaterQuery {
     pub count: usize,
     pub animated: Vec<[f32; 4]>,
     pub flow: Vec<[f32; 2]>,
-    pub depth: Vec<[f32; 3]>,
+    pub depth: Vec<[f32; 4]>,
     pub ready: bool,
 }
 
@@ -195,7 +195,7 @@ impl WaterQuery {
         Some(WaterSample {
             height: water_level + height,
             displacement: Vec3::new(animated[0], height, animated[2]),
-            normal: Vec3::new(-depth[1], 1.0, -depth[2]).normalize(),
+            normal: Vec3::new(depth[1], depth[2], depth[3]),
             jacobian: animated[3],
             flow: Vec2::new(flow[0], flow[1]),
             depth: depth[0],
@@ -234,7 +234,7 @@ fn collect_query_points(
     } else if flow.contains(entity) {
         query.flow = values.chunks_exact(4).map(|t| [t[0], t[1]]).collect();
     } else if depth.contains(entity) {
-        query.depth = values.chunks_exact(4).map(|t| [t[0], t[1], t[2]]).collect();
+        query.depth = values.chunks_exact(4).map(|t| [t[0], t[1], t[2], t[3]]).collect();
     }
     query.ready = query.animated.len() == MAX_QUERY_POINTS
         && query.flow.len() == MAX_QUERY_POINTS

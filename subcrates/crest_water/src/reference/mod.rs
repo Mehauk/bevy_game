@@ -1,4 +1,4 @@
-pub mod combine;
+pub mod cascade;
 pub mod fft;
 pub mod flow;
 pub mod foam;
@@ -7,7 +7,7 @@ pub mod gerstner;
 pub mod query;
 pub mod spectrum;
 
-pub use combine::{AnimatedWaveSample, animated_wave_height};
+pub use cascade::{CascadeInput, CascadeProbe, LodMeta, build_cascade, probe_lod0};
 pub use fft::{FftBaked, bake_frame, fft_2d};
 pub use flow::{flow_from_spline, SplineSpec};
 pub use foam::{FoamSettings, foam_decay_step, foam_source};

@@ -1,5 +1,7 @@
 use bevy::prelude::*;
 
+use crate::settings::{FFT_SLICE_LAST, FFT_WORLD_BASE};
+
 pub const POWER_LOG: [f32; 14] = [
     -7.10794, -6.42794, -5.93794, -5.27794, -4.67794, -3.71794, -3.17794, -2.60794, -1.93794,
     -1.11794, -0.85794, -0.36794, 0.04206, -9.39794,
@@ -90,19 +92,16 @@ fn spectrum_power_at(octave_index: f32, power_log: &[f32; 14]) -> f32 {
 #[allow(clippy::too_many_arguments)]
 pub fn spectrum_initialize(
     size: usize,
-    lod: usize,
-    lod_count: usize,
-    world_base: f32,
+    slice: u32,
     wind_dir: Vec2,
     wind_speed: f32,
     gravity: f32,
     period: f32,
     turbulence: f32,
-    _chop: f32,
     power_log: &[f32; 14],
 ) -> Vec<[f32; 4]> {
     let center = size / 2;
-    let world_size = world_base * (1u32 << lod) as f32;
+    let world_size = FFT_WORLD_BASE * (1u32 << slice) as f32;
     let mut out = vec![[0.0f32; 4]; size * size];
     for y in 0..size {
         for x in 0..size {
@@ -112,8 +111,8 @@ pub fn spectrum_initialize(
                 continue;
             }
             let max_coord = coord_x.abs().max(coord_y.abs()) as u32;
-            if lod < lod_count - 1
-                && !(WAVE_SAMPLE_FACTOR / 2..WAVE_SAMPLE_FACTOR).contains(&max_coord)
+            if (slice < FFT_SLICE_LAST && max_coord < WAVE_SAMPLE_FACTOR / 2)
+                || max_coord >= WAVE_SAMPLE_FACTOR
             {
                 continue;
             }
@@ -124,7 +123,7 @@ pub fn spectrum_initialize(
             ];
             let k_mag = (k[0] * k[0] + k[1] * k[1]).sqrt();
 
-            let seed = (lod as u32)
+            let seed = slice
                 .wrapping_mul((size * size) as u32)
                 .wrapping_add((y * size + x) as u32);
             let mut rng = Rng {
@@ -175,15 +174,14 @@ pub struct SpectrumFrame {
 pub fn spectrum_update(
     init: &[[f32; 4]],
     size: usize,
-    lod: usize,
-    world_base: f32,
+    slice: u32,
     time: f32,
     gravity: f32,
     period: f32,
     chop: f32,
 ) -> SpectrumFrame {
     let center = size / 2;
-    let world_size = world_base * (1u32 << lod) as f32;
+    let world_size = FFT_WORLD_BASE * (1u32 << slice) as f32;
     let mut height = vec![[0.0f32; 2]; size * size];
     let mut disp_x = vec![[0.0f32; 2]; size * size];
     let mut disp_z = vec![[0.0f32; 2]; size * size];
@@ -416,12 +414,8 @@ mod tests {
 
     #[test]
     fn spectrum_initialize_is_deterministic() {
-        let a = spectrum_initialize(
-            16, 3, 7, 4.0, Vec2::X, 4.0, 9.81, 32.0, 0.4, 1.6, &POWER_LOG,
-        );
-        let b = spectrum_initialize(
-            16, 3, 7, 4.0, Vec2::X, 4.0, 9.81, 32.0, 0.4, 1.6, &POWER_LOG,
-        );
+        let a = spectrum_initialize(16, 3, Vec2::X, 4.0, 9.81, 32.0, 0.4, &POWER_LOG);
+        let b = spectrum_initialize(16, 3, Vec2::X, 4.0, 9.81, 32.0, 0.4, &POWER_LOG);
         assert_eq!(a, b);
         assert!(a.iter().any(|v| v.iter().any(|c| c.abs() > 0.0)));
     }
@@ -429,9 +423,7 @@ mod tests {
     #[test]
     fn spectrum_initialize_is_zero_at_dc() {
         let size = 16;
-        let data = spectrum_initialize(
-            size, 3, 7, 4.0, Vec2::X, 4.0, 9.81, 32.0, 0.4, 1.6, &POWER_LOG,
-        );
+        let data = spectrum_initialize(size, 3, Vec2::X, 4.0, 9.81, 32.0, 0.4, &POWER_LOG);
         let center = size / 2;
         assert_eq!(data[center * size + center], [0.0; 4]);
     }
@@ -439,9 +431,7 @@ mod tests {
     #[test]
     fn spectrum_initialize_octave_splitting_zeroes_out_of_band_texels() {
         let size = 64;
-        let data = spectrum_initialize(
-            size, 0, 7, 4.0, Vec2::X, 4.0, 9.81, 32.0, 0.4, 1.6, &POWER_LOG,
-        );
+        let data = spectrum_initialize(size, 0, Vec2::X, 4.0, 9.81, 32.0, 0.4, &POWER_LOG);
         let center = size / 2;
         for y in 0..size {
             for x in 0..size {
@@ -466,27 +456,29 @@ mod tests {
     }
 
     #[test]
-    fn spectrum_initialize_max_cascade_has_no_band_restriction() {
+    fn spectrum_initialize_last_slice_keeps_low_band_zeroes_high_band() {
         let size = 64;
-        let data = spectrum_initialize(
-            size, 6, 7, 4.0, Vec2::X, 4.0, 9.81, 32.0, 0.4, 1.6, &POWER_LOG,
-        );
+        let gated =
+            spectrum_initialize(size, FFT_SLICE_LAST - 1, Vec2::X, 100.0, 9.81, 32.0, 0.4, &POWER_LOG);
+        let open =
+            spectrum_initialize(size, FFT_SLICE_LAST, Vec2::X, 100.0, 9.81, 32.0, 0.4, &POWER_LOG);
         let center = size / 2;
-        let far = data[(center + 20) * size + center];
-        assert_ne!(far, [0.0; 4]);
+        let near = (center + 2) * size + center;
+        let far = (center + 20) * size + center;
+        assert_eq!(gated[near], [0.0; 4]);
+        assert_ne!(open[near], [0.0; 4]);
+        assert_eq!(open[far], [0.0; 4]);
     }
 
     #[test]
     fn spectrum_update_advances_time_deterministically() {
-        let init = spectrum_initialize(
-            16, 3, 7, 4.0, Vec2::X, 4.0, 9.81, 32.0, 0.4, 1.6, &POWER_LOG,
-        );
-        let a = spectrum_update(&init, 16, 3, 4.0, 1.5, 9.81, 32.0, 1.6);
-        let b = spectrum_update(&init, 16, 3, 4.0, 1.5, 9.81, 32.0, 1.6);
+        let init = spectrum_initialize(16, 3, Vec2::X, 4.0, 9.81, 32.0, 0.4, &POWER_LOG);
+        let a = spectrum_update(&init, 16, 3, 1.5, 9.81, 32.0, 1.6);
+        let b = spectrum_update(&init, 16, 3, 1.5, 9.81, 32.0, 1.6);
         assert_eq!(a.height, b.height);
         assert_eq!(a.disp_x, b.disp_x);
         assert_eq!(a.disp_z, b.disp_z);
-        let c = spectrum_update(&init, 16, 3, 4.0, 3.0, 9.81, 32.0, 1.6);
+        let c = spectrum_update(&init, 16, 3, 3.0, 9.81, 32.0, 1.6);
         assert_ne!(a.height, c.height);
     }
 

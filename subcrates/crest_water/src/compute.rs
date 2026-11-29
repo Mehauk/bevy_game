@@ -43,7 +43,7 @@ pub struct SpectrumUniforms {
     pub loop_period: f32,
     pub turbulence: f32,
     pub chop: f32,
-    pub fft_world: f32,
+    pub slice_offset: u32,
     pub wind_direction: Vec2,
     pub power_log: [Vec4; 14],
 }
@@ -58,7 +58,7 @@ impl Default for SpectrumUniforms {
             loop_period: 32.0,
             turbulence: 0.4,
             chop: 1.6,
-            fft_world: 4.0,
+            slice_offset: 0,
             wind_direction: Vec2::X,
             power_log: [Vec4::ZERO; 14],
         }
@@ -71,7 +71,7 @@ pub struct FftUniforms {
     pub size: u32,
     pub axis: u32,
     pub inverse: u32,
-    pub pad: u32,
+    pub log2_size: u32,
 }
 
 #[repr(C)]
@@ -91,7 +91,7 @@ pub struct GerstnerUniform {
 pub struct BakeUniforms {
     pub size: u32,
     pub lod_count: u32,
-    pub fft_world: f32,
+    pub slice_offset: u32,
     pub pad1: u32,
 }
 
@@ -99,13 +99,17 @@ pub struct BakeUniforms {
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub struct CombineUniforms {
     pub attenuation_in_shallows: f32,
-    pub shallows_max_depth: f32,
+    pub maximum_attenuation_depth: f32,
     pub gerstner_count: u32,
     pub base_texel_size: f32,
     pub dynamic_gain: f32,
-    pub average_wavelength: f32,
-    pub fft_world: f32,
+    pub slice_offset: u32,
+    pub lod: u32,
+    pub fft_resolution: u32,
+    pub coarse_transition_alpha: f32,
+    pub pad1: f32,
     pub pad2: f32,
+    pub pad3: f32,
     pub gerstner: [GerstnerUniform; MAX_GERSTNER],
 }
 
@@ -118,7 +122,7 @@ pub struct SpectrumUpdateUniforms {
     pub loop_period: f32,
     pub size: u32,
     pub lod_count: u32,
-    pub fft_world: f32,
+    pub slice_offset: u32,
     pub pad1: u32,
 }
 

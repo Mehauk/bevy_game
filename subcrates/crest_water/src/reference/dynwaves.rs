@@ -6,6 +6,7 @@ const EDGE_FEATHER: f32 = 0.1;
 pub struct DynWavesSim {
     pub size: usize,
     pub texel: f32,
+    pub origin: Vec2,
     pub height: Vec<f32>,
     pub velocity: Vec<f32>,
 }
@@ -15,6 +16,7 @@ impl DynWavesSim {
         Self {
             size,
             texel: 1.0,
+            origin: Vec2::ZERO,
             height: vec![0.0; size * size],
             velocity: vec![0.0; size * size],
         }
@@ -72,8 +74,8 @@ impl DynWavesSim {
     pub fn splat(&mut self, center: Vec2, radius: f32, strength: f32, velocity_strength: f32) {
         let size = self.size;
         let texel = self.texel;
-        let center_x = center.x / texel;
-        let center_y = center.y / texel;
+        let center_x = (center.x - self.origin.x) / texel;
+        let center_y = (center.y - self.origin.y) / texel;
         let a = 1.67 / (2.0 * radius);
         let reach = ((radius + 3.0 / a) / texel).ceil() as i32;
         let cx = center_x.round() as i32;
@@ -96,8 +98,8 @@ impl DynWavesSim {
 
     pub fn sample(&self, x: f32, z: f32, texel: f32) -> f32 {
         let size = self.size;
-        let u = (x / texel - 0.5).rem_euclid(size as f32);
-        let v = (z / texel - 0.5).rem_euclid(size as f32);
+        let u = ((x - self.origin.x) / texel - 0.5).rem_euclid(size as f32);
+        let v = ((z - self.origin.y) / texel - 0.5).rem_euclid(size as f32);
         let u0 = u.floor() as usize % size;
         let v0 = v.floor() as usize % size;
         let u1 = (u0 + 1) % size;

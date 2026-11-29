@@ -7,6 +7,8 @@ import package::shaders::crest_math::pos_cos_squared_spreading;
 import package::shaders::crest_math::sample_power_log;
 
 const PI2_S: f32 = 6.28318530717;
+const FFT_WORLD_S: f32 = 0.5;
+const FFT_SLICE_LAST_S: u32 = 15u;
 
 struct SpectrumUniforms {
     size: u32,
@@ -16,7 +18,7 @@ struct SpectrumUniforms {
     loop_period: f32,
     turbulence: f32,
     chop: f32,
-    fft_world: f32,
+    slice_offset: u32,
     wind_direction: vec2<f32>,
     power_log: array<vec4<f32>, 14>,
 }
@@ -40,15 +42,16 @@ fn spectrum_init(@builtin(global_invocation_id) gid: vec3<u32>) {
         textureStore(out_spectrum, vec2<i32>(i32(gid.x), i32(gid.y)), layer, vec4<f32>(0.0));
         return;
     }
+    let crest_slice = gid.z + uni.slice_offset;
     let max_coord = u32(max(abs(coord.x), abs(coord.y)));
-    if (gid.z < uni.lod_count - 1u && (max_coord < 4u || max_coord >= 8u)) {
+    if ((crest_slice < FFT_SLICE_LAST_S && max_coord < 4u) || max_coord >= 8u) {
         textureStore(out_spectrum, vec2<i32>(i32(gid.x), i32(gid.y)), layer, vec4<f32>(0.0));
         return;
     }
-    let world_size = uni.fft_world * f32(1u << gid.z);
+    let world_size = FFT_WORLD_S * exp2(f32(crest_slice));
     let k = PI2_S * vec2<f32>(coord) / world_size;
     let k_mag = length(k);
-    var state = wang_hash(gid.z * size * size + gid.y * size + gid.x);
+    var state = wang_hash(crest_slice * size * size + gid.y * size + gid.x);
     let disp = deep_dispersion(k_mag, uni.gravity, uni.loop_period);
     let w = disp.x;
     let dwdk = disp.y;

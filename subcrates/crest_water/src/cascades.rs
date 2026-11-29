@@ -8,12 +8,17 @@ use bevy::{
 };
 
 use crate::compute::MAX_QUERY_POINTS;
-use crate::settings::OceanSettings;
+use crate::settings::{FFT_SLICE_LAST, OceanSettings};
+
+pub fn fft_slice_count(settings: &OceanSettings) -> usize {
+    (FFT_SLICE_LAST + 1 - settings.fft_slice_offset()) as usize
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CascadeData {
     SeaFloorDepth,
     AnimatedWaves,
+    CombineScratch,
     AnimatedDerivs,
     DynamicWaves,
     DynamicPrev,
@@ -30,9 +35,10 @@ pub enum CascadeData {
     FftDerivs,
 }
 
-pub const ALL_CASCADE_DATA: [CascadeData; 16] = [
+pub const ALL_CASCADE_DATA: [CascadeData; 17] = [
     CascadeData::SeaFloorDepth,
     CascadeData::AnimatedWaves,
+    CascadeData::CombineScratch,
     CascadeData::AnimatedDerivs,
     CascadeData::DynamicWaves,
     CascadeData::DynamicPrev,
@@ -54,9 +60,10 @@ impl CascadeData {
         match self {
             CascadeData::SeaFloorDepth => TextureFormat::R16Float,
             CascadeData::DynamicWaves | CascadeData::DynamicPrev => TextureFormat::Rg32Float,
-            CascadeData::AnimatedWaves | CascadeData::SpectrumInit | CascadeData::FftDisp => {
-                TextureFormat::Rgba16Float
-            }
+            CascadeData::AnimatedWaves
+            | CascadeData::CombineScratch
+            | CascadeData::SpectrumInit
+            | CascadeData::FftDisp => TextureFormat::Rgba16Float,
             CascadeData::AnimatedDerivs
             | CascadeData::Flow
             | CascadeData::SpectrumHeight
@@ -72,7 +79,10 @@ impl CascadeData {
         match self {
             CascadeData::SeaFloorDepth | CascadeData::Foam | CascadeData::FoamPrev => 2,
             CascadeData::DynamicWaves | CascadeData::DynamicPrev => 8,
-            CascadeData::AnimatedWaves | CascadeData::SpectrumInit | CascadeData::FftDisp => 8,
+            CascadeData::AnimatedWaves
+            | CascadeData::CombineScratch
+            | CascadeData::SpectrumInit
+            | CascadeData::FftDisp => 8,
             CascadeData::AnimatedDerivs
             | CascadeData::Flow
             | CascadeData::SpectrumHeight
@@ -88,8 +98,22 @@ impl CascadeData {
 pub struct Cascades {
     pub images: Vec<(CascadeData, Handle<Image>)>,
     pub resolution: usize,
+    pub fft_resolution: usize,
     pub lod_count: usize,
+    pub fft_slices: usize,
     pub generation: u64,
+}
+
+pub fn uses_fft_resolution(data: CascadeData) -> bool {
+    matches!(
+        data,
+        CascadeData::SpectrumInit
+            | CascadeData::SpectrumHeight
+            | CascadeData::SpectrumDispX
+            | CascadeData::SpectrumDispZ
+            | CascadeData::FftDisp
+            | CascadeData::FftDerivs
+    )
 }
 
 impl Cascades {
@@ -105,7 +129,9 @@ impl Cascades {
 pub struct ExtractedCascades {
     pub images: Vec<(CascadeData, Handle<Image>)>,
     pub resolution: u32,
+    pub fft_resolution: u32,
     pub lod_count: u32,
+    pub fft_slices: u32,
     pub generation: u64,
 }
 
@@ -176,9 +202,12 @@ fn build_cascades(
     settings: Res<OceanSettings>,
     existing: Option<Res<Cascades>>,
 ) {
+    let fft_slices = fft_slice_count(&settings);
     if let Some(existing) = existing.as_ref()
         && existing.resolution == settings.lod_resolution
+        && existing.fft_resolution == settings.fft_resolution
         && existing.lod_count == settings.lod_count
+        && existing.fft_slices == fft_slices
     {
         return;
     }
@@ -186,20 +215,20 @@ fn build_cascades(
     let images_handles: Vec<(CascadeData, Handle<Image>)> = ALL_CASCADE_DATA
         .iter()
         .map(|data| {
-            (
-                *data,
-                images.add(cascade_image(
-                    settings.lod_resolution,
-                    settings.lod_count,
-                    *data,
-                )),
-            )
+            let (resolution, depth) = if uses_fft_resolution(*data) {
+                (settings.fft_resolution, fft_slices)
+            } else {
+                (settings.lod_resolution, settings.lod_count)
+            };
+            (*data, images.add(cascade_image(resolution, depth, *data)))
         })
         .collect();
     commands.insert_resource(Cascades {
         images: images_handles,
         resolution: settings.lod_resolution,
+        fft_resolution: settings.fft_resolution,
         lod_count: settings.lod_count,
+        fft_slices,
         generation,
     });
 }
@@ -253,7 +282,9 @@ fn extract_cascades(
     if extracted.generation != cascades.generation {
         extracted.images = cascades.images.clone();
         extracted.resolution = cascades.resolution as u32;
+        extracted.fft_resolution = cascades.fft_resolution as u32;
         extracted.lod_count = cascades.lod_count as u32;
+        extracted.fft_slices = cascades.fft_slices as u32;
         extracted.generation = cascades.generation;
     }
 }

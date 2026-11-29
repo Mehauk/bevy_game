@@ -1,8 +1,10 @@
+const FFT_WORLD_B: f32 = 0.5;
+
 struct BakeUniforms {
     size: u32,
     lod_count: u32,
-    fft_world: f32,
-    pad1: f32,
+    slice_offset: u32,
+    pad1: u32,
 }
 
 @group(0) @binding(0)
@@ -37,7 +39,7 @@ fn fft_bake(@builtin(global_invocation_id) gid: vec3<u32>) {
     let ix = vec2<i32>((x + 1) % size_i, y);
     let iz = vec2<i32>(x, (y + 1) % size_i);
 
-    let texel = uni.fft_world * f32(1u << gid.z) / f32(size);
+    let texel = FFT_WORLD_B * exp2(f32(gid.z + uni.slice_offset)) / f32(size);
     let sign = select(1.0, -1.0, (x + y) % 2 == 1);
     let sign_x = -sign;
     let sign_z = -sign;

@@ -2,6 +2,7 @@ import package::shaders::crest_math::deep_dispersion;
 import package::shaders::crest_math::cmul;
 
 const PI2_U: f32 = 6.28318530717;
+const FFT_WORLD_U: f32 = 0.5;
 
 struct SpectrumUpdateUniforms {
     time: f32,
@@ -10,7 +11,7 @@ struct SpectrumUpdateUniforms {
     loop_period: f32,
     size: u32,
     lod_count: u32,
-    fft_world: f32,
+    slice_offset: u32,
     pad1: f32,
 }
 
@@ -38,7 +39,7 @@ fn spectrum_update(@builtin(global_invocation_id) gid: vec3<u32>) {
     let center = i32(size / 2u);
     let coord = vec2<i32>(i32(gid.x) - center, i32(gid.y) - center);
     let layer = i32(gid.z);
-    let world_size = uni.fft_world * f32(1u << gid.z);
+    let world_size = FFT_WORLD_U * exp2(f32(gid.z + uni.slice_offset));
     let k = PI2_U * vec2<f32>(coord) / world_size;
     let k_mag = length(k);
     let disp = deep_dispersion(k_mag, uni.gravity, uni.loop_period);

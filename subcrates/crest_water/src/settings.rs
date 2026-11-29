@@ -1,6 +1,11 @@
 use bevy::prelude::*;
 use bevy::render::render_resource::ShaderType;
 
+pub const FFT_WORLD_BASE: f32 = 0.5;
+pub const FFT_SLICE_COUNT: u32 = 16;
+pub const FFT_SLICE_LAST: u32 = 15;
+pub const MAX_ATTENUATION_DEPTH_OFF: f32 = 100000.0;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, ShaderType)]
 pub struct WaveSettings {
@@ -12,7 +17,7 @@ pub struct WaveSettings {
     pub amplitude_multiplier: f32,
     pub loop_period: f32,
     pub attenuation_in_shallows: f32,
-    pub shallows_max_depth: f32,
+    pub maximum_attenuation_depth: f32,
     pub gerstner_chop: f32,
     pub gerstner_steepness: f32,
     pub gerstner_count: u32,
@@ -34,7 +39,7 @@ impl Default for WaveSettings {
             amplitude_multiplier: 1.0,
             loop_period: 32.0,
             attenuation_in_shallows: 0.95,
-            shallows_max_depth: 1000.0,
+            maximum_attenuation_depth: 100000.0,
             gerstner_chop: 0.0,
             gerstner_steepness: 0.0,
             gerstner_count: 0,
@@ -53,12 +58,14 @@ pub struct OceanSettings {
     pub waves: WaveSettings,
     pub lod_count: usize,
     pub lod_resolution: usize,
+    pub fft_resolution: usize,
     pub base_texel_size: f32,
     pub dynamic_waves_enabled: bool,
     pub foam_enabled: bool,
     pub flow_enabled: bool,
     pub dyn_wave_speed: f32,
     pub dyn_damping: f32,
+    pub coarse_transition_alpha: f32,
 }
 
 impl Default for OceanSettings {
@@ -68,12 +75,14 @@ impl Default for OceanSettings {
             waves: WaveSettings::default(),
             lod_count: 7,
             lod_resolution: 64,
+            fft_resolution: 128,
             base_texel_size: 0.5,
             dynamic_waves_enabled: true,
             foam_enabled: true,
             flow_enabled: true,
             dyn_wave_speed: 2.0,
             dyn_damping: 1.0,
+            coarse_transition_alpha: 0.0,
         }
     }
 }
@@ -86,25 +95,24 @@ impl OceanSettings {
     pub fn cascade_extent(&self, lod: usize) -> f32 {
         self.texel_size(lod) * self.lod_resolution as f32
     }
-}
 
-pub fn average_wavelength(settings: &OceanSettings) -> f32 {
-    let g = settings.waves.gravity.max(0.1);
-    let wm = 0.87 * g / settings.waves.wind_speed.max(0.1);
-    let mut sum = 0.0f32;
-    let mut weight = 0.0f32;
-    for octave in 0..14 {
-        let wavelength = 2.0f32.powi(octave - 4);
-        let k = std::f32::consts::TAU / wavelength;
-        let w = (g * k).sqrt();
-        let pm = (-1.291f32 * (wm / w).powi(4)).exp();
-        let s = pm * k.powi(-3);
-        sum += wavelength * s;
-        weight += s;
+    pub fn fft_slice_offset(&self) -> u32 {
+        (16.0 * self.base_texel_size / FFT_WORLD_BASE).log2().round().max(0.0) as u32
     }
-    if weight > 0.0 {
-        sum / weight
-    } else {
-        1.0
+
+    pub fn fft_slice(&self, lod: usize) -> u32 {
+        lod as u32 + self.fft_slice_offset()
+    }
+
+    pub fn fft_world_size(&self, slice: u32) -> f32 {
+        FFT_WORLD_BASE * (1u32 << slice.min(30)) as f32
+    }
+
+    pub fn fft_texel(&self, slice: u32) -> f32 {
+        self.fft_world_size(slice) / self.fft_resolution as f32
+    }
+
+    pub fn fft_average_wavelength(&self, slice: u32) -> f32 {
+        self.fft_world_size(slice) / 8.0 * 1.5
     }
 }

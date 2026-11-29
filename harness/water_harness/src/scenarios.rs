@@ -85,7 +85,6 @@ pub fn scenarios() -> Vec<Scenario> {
     let mut shore = OceanSettings::default();
     shore.waves.wind_speed = 5.0;
     shore.waves.attenuation_in_shallows = 0.95;
-    shore.waves.shallows_max_depth = 4.0;
 
     let mut river = OceanSettings::default();
     river.waves.wind_speed = 3.0;

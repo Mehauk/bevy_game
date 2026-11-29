@@ -8,6 +8,7 @@ mod docgen;
 mod input;
 mod integration;
 mod profiler;
+mod ripples;
 mod screenshot;
 mod state;
 mod terrain;
@@ -23,7 +24,7 @@ use bevy_brp_extras::BrpExtrasPlugin;
 use bevy_mod_scripting::BMSPlugin;
 use bevy_script_menus::{MenuAssetRoot, MenuConfig, MenuPlugin};
 use bevy_shader_kit::ShaderKitPlugin;
-use crest_water::CrestWaterPlugin;
+use world_water::WaterPlugin;
 
 use camera::CameraPlugin;
 use character::CharacterPlugin;
@@ -35,6 +36,7 @@ use docgen::DocgenPlugin;
 use input::InputPlugin;
 use integration::IntegrationPlugin;
 use profiler::ProfilerPlugin;
+use ripples::RipplePlugin;
 use screenshot::ScreenshotPlugin;
 use state::StatePlugin;
 use terrain::TerrainPlugin;
@@ -71,7 +73,8 @@ fn main() {
             DebugViewPlugin,
             DistanceFieldPlugin,
             TerrainPlugin,
-            CrestWaterPlugin,
+            WaterPlugin,
+            RipplePlugin,
             ScreenshotPlugin,
             DocgenPlugin,
             IntegrationPlugin,

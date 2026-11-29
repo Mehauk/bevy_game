@@ -1,0 +1,4 @@
+- [ ] research watehr system
+- [ ] also include tide system
+- [ ] weather can also impact tide system
+- [ ] harsh waves rocking the boat would be really cool

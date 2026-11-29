@@ -91,7 +91,7 @@ pub(crate) fn move_in_water(
     let moving = input.move_vec.length_squared() > 0.0;
     let steer = steer_direction(input, diving || input.orienting);
 
-    let speed = water.swim_speed * sprint_scale(input.sprinting);
+    let speed = character.swim_speed() * sprint_scale(input.sprinting);
     let moved = accelerate_toward(
         Vec3::new(velocity.x, 0.0, velocity.z),
         Vec3::new(steer.x, 0.0, steer.z) * speed,

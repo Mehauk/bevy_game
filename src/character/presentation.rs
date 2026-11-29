@@ -67,7 +67,7 @@ pub(crate) fn character_rotate_body(
     let (pitch_tilt, roll_tilt) = body_tilt(
         **movement_state,
         horizontal_speed(velocity.0),
-        character.water.swim_speed,
+        character.swim_speed(),
         time.elapsed_secs(),
     );
     let target = current_yaw.slerp(heading, turn_alpha)

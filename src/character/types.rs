@@ -10,6 +10,8 @@ pub const CAPSULE_TOTAL_HEIGHT: f32 = CAPSULE_HEIGHT + CAPSULE_RADIUS * 2.0;
 
 pub(crate) const HORIZ_VEL_EPSILON: f32 = 0.001;
 
+pub const SWIM_TO_WALK_RATIO: f32 = 2.0 / 3.0;
+
 #[derive(Component, Clone)]
 pub struct Character {
     pub walk_speed: f32,
@@ -43,9 +45,14 @@ impl Default for Character {
     }
 }
 
+impl Character {
+    pub fn swim_speed(&self) -> f32 {
+        self.walk_speed * SWIM_TO_WALK_RATIO
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct WaterPhysics {
-    pub swim_speed: f32,
     pub swim_accel: f32,
     pub drag: f32,
     pub buoy_stiffness: f32,
@@ -59,7 +66,6 @@ pub struct WaterPhysics {
 impl Default for WaterPhysics {
     fn default() -> Self {
         Self {
-            swim_speed: 4.0,
             swim_accel: 10.0,
             drag: 0.15,
             buoy_stiffness: 24.0,
@@ -198,5 +204,19 @@ mod tests {
     fn horizontal_speed_ignores_vertical_motion() {
         assert!((horizontal_speed(Vec3::new(3.0, -40.0, 4.0)) - 5.0).abs() < 1e-6);
         assert_eq!(horizontal_speed(Vec3::new(0.0, 9.0, 0.0)), 0.0);
+    }
+
+    #[test]
+    fn swim_speed_tracks_the_walk_speed() {
+        let mut character = Character::default();
+        assert!(
+            (character.swim_speed() - 4.0).abs() < 1e-5,
+            "the default swim matches the old constant"
+        );
+        character.walk_speed = 12.0;
+        assert!(
+            (character.swim_speed() - 8.0).abs() < 1e-5,
+            "raising the walk speed raises the swim speed"
+        );
     }
 }

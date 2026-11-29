@@ -1,2 +1,0 @@
-- [ ] research and setup bouyancy system, enabling it for player if pressing space.
-- [ ] download a good boat model from polyhaven if not already done that circles around the world with the procedural bouyancy.

@@ -65,13 +65,19 @@ pub(crate) fn classify_wading_state(state: MovementState) -> MovementState {
     }
 }
 
-pub(crate) fn classify_water_state(diving: bool, ascending: bool) -> MovementState {
+pub(crate) fn classify_water_state(
+    diving: bool,
+    floating: bool,
+    moving: bool,
+) -> MovementState {
     if diving {
         MovementState::Diving
-    } else if ascending {
+    } else if floating && moving {
+        MovementState::Swimming
+    } else if floating {
         MovementState::Floating
     } else {
-        MovementState::Swimming
+        MovementState::Sinking
     }
 }
 
@@ -173,9 +179,25 @@ mod tests {
 
     #[test]
     fn water_states_split_on_input_and_depth() {
-        assert_eq!(classify_water_state(true, true), MovementState::Diving);
-        assert_eq!(classify_water_state(false, true), MovementState::Floating);
-        assert_eq!(classify_water_state(false, false), MovementState::Swimming);
+        assert_eq!(
+            classify_water_state(true, true, true),
+            MovementState::Diving,
+            "crouch outranks everything"
+        );
+        assert_eq!(classify_water_state(false, true, true), MovementState::Swimming);
+        assert_eq!(
+            classify_water_state(false, true, false),
+            MovementState::Floating
+        );
+        assert_eq!(
+            classify_water_state(false, false, true),
+            MovementState::Sinking,
+            "moving without floating still sinks"
+        );
+        assert_eq!(
+            classify_water_state(false, false, false),
+            MovementState::Sinking
+        );
     }
 
     #[test]

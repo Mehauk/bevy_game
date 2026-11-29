@@ -1,3 +1,4 @@
+mod boat;
 mod camera;
 mod character;
 mod commands;
@@ -26,6 +27,7 @@ use bevy_script_menus::{MenuAssetRoot, MenuConfig, MenuPlugin};
 use bevy_shader_kit::ShaderKitPlugin;
 use world_water::WaterPlugin;
 
+use boat::BoatPlugin;
 use camera::CameraPlugin;
 use character::CharacterPlugin;
 use commands::CommandsPlugin;
@@ -66,6 +68,7 @@ fn main() {
         .add_plugins((
             StatePlugin,
             ShaderKitPlugin,
+            BoatPlugin,
             DevUtilsPlugin,
             ProfilerPlugin,
             CameraPlugin,

@@ -9,6 +9,7 @@ use crate::character::types::{
 use crate::character::{AlignToCamera, Move};
 
 const DIVE_TILT: f32 = 0.5;
+const SINK_TILT: f32 = 0.15;
 const SWIM_TILT: f32 = 0.25;
 const BOB_TILT: f32 = 0.07;
 const BOB_ROLL: f32 = 0.05;
@@ -20,6 +21,7 @@ fn body_tilt(state: MovementState, horiz_speed: f32, swim_speed: f32, time: f32)
     let effort = (horiz_speed / swim_speed.max(HORIZ_VEL_EPSILON)).clamp(0.0, 1.0);
     match state {
         MovementState::Diving => (-DIVE_TILT * (0.4 + 0.6 * effort), 0.0),
+        MovementState::Sinking => (-SINK_TILT, 0.0),
         MovementState::Swimming => (-SWIM_TILT * effort, 0.0),
         MovementState::Floating => (
             (time * BOB_FREQ).sin() * BOB_TILT,
@@ -108,9 +110,12 @@ mod tests {
         let (swim, _) = body_tilt(MovementState::Swimming, 4.0, 4.0, 0.0);
         let (idle_swim, _) = body_tilt(MovementState::Swimming, 0.0, 4.0, 0.0);
         let (stand, roll) = body_tilt(MovementState::Standing, 0.0, 4.0, 0.0);
+        let (sink, _) = body_tilt(MovementState::Sinking, 0.0, 4.0, 0.0);
         assert!(dive < 0.0, "diving pitches forward");
         assert!(swim < 0.0, "swimming pitches forward");
         assert!(dive < swim, "diving tilts harder than swimming");
+        assert!(sink < 0.0, "sinking noses down gently");
+        assert!(sink > dive, "sinking is gentler than diving");
         assert_eq!(idle_swim, 0.0, "treading does not pitch");
         assert_eq!((stand, roll), (0.0, 0.0), "standing stays flat");
     }

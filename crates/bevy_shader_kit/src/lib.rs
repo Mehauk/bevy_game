@@ -1,13 +1,17 @@
 use bevy::{
     asset::embedded_asset,
+    log::info,
     pbr::MaterialPlugin,
     prelude::*,
     shader::load_shader_library,
 };
 
 pub mod bake;
+pub mod catalog;
 pub mod compose;
 pub mod debug;
+pub mod discovery;
+pub mod params;
 pub mod fft;
 pub mod field;
 pub mod post_process;
@@ -32,64 +36,48 @@ pub use wet::{WetSandExt, WetSandMaterial, Wetness};
 pub use field::{
     DistanceFieldViewExt, DistanceFieldViewMaterial, DistanceFieldViewUniform, SdfVolume,
 };
+pub use catalog::{
+    DiscoveredFile, DiscoveredShader, ShaderAssetRoot, ShaderCatalog, ShaderKind, ShaderKitConfig,
+    scan_shader_files,
+};
 pub use compose::{
     BlueprintSegment, ComposedShader, DynamicShader, DynamicShaderRegistry, HookMode, ShaderBlueprint,
-    ShaderHook, ShaderHookPoint, ShaderModification, compose_wesl, rebuild_dynamic_shaders,
-    water_blueprint,
+    ShaderHook, ShaderHookPoint, ShaderModification, compose_wesl, rebuild_dynamic_shaders, rebuild_registry,
+    sync_dynamic_params, water_blueprint,
+};
+pub use params::{
+    MAX_PARAM_SLOTS, DynamicParamBuffer, DynamicParamSchema, ParamError, ParamType, ParamValue,
 };
 pub use water::{
     MAX_RIPPLES, MAX_SWELLS, REFRACTION_STRENGTH, RippleSet, RippleWave, ShoreContext,
-    SHORE_ZONE, SHOAL_DEPTH, SwellSet, SwellWave, WaterCaustics, WaterDye, WaterDetail,
-    WaterMaterial, WaterMaterialExt, WaterMaterialKey, WaterOptics, WaterParams, shore_factor,
-    shore_horiz_damp, shore_vert_damp, water_shader_defs,
+    SHORE_ZONE, SHOAL_DEPTH, SwellSet, SwellWave, WaterCaustics, WaterDye, WorldField,
+    WaterDetail, WaterMaterial, WaterMaterialExt, WaterMaterialKey, WaterOptics, WaterParams,
+    shore_factor, shore_horiz_damp, shore_vert_damp, water_shader_defs,
 };
 
 pub struct ShaderKitPlugin;
 
+include!("generated_shaders.rs");
+
 impl Plugin for ShaderKitPlugin {
     fn build(&self, app: &mut App) {
-        load_shader_library!(app, "shaders/math/aa.wesl");
-        load_shader_library!(app, "shaders/math/falloff.wesl");
-        load_shader_library!(app, "shaders/math/normal.wesl");
-        load_shader_library!(app, "shaders/noise/hash.wesl");
-        load_shader_library!(app, "shaders/noise/value2d.wesl");
-        load_shader_library!(app, "shaders/noise/fbm2d.wesl");
-        load_shader_library!(app, "shaders/optics/fresnel.wesl");
-        load_shader_library!(app, "shaders/optics/refraction.wesl");
-        load_shader_library!(app, "shaders/optics/scattering.wesl");
-        load_shader_library!(app, "shaders/shading/hemisphere.wesl");
-        load_shader_library!(app, "shaders/sdf/texture3d.wesl");
-        load_shader_library!(app, "shaders/sdf/volume.wesl");
-        load_shader_library!(app, "shaders/sdf/view_bindings.wesl");
-        load_shader_library!(app, "shaders/water/optics_types.wesl");
-        load_shader_library!(app, "shaders/water/types.wesl");
-        load_shader_library!(app, "shaders/water/foam.wesl");
-        load_shader_library!(app, "shaders/water/ripples.wesl");
-        load_shader_library!(app, "shaders/water/optics.wesl");
-        load_shader_library!(app, "shaders/water/swell_types.wesl");
-        load_shader_library!(app, "shaders/water/swells.wesl");
-        load_shader_library!(app, "shaders/water/fft_types.wesl");
-        load_shader_library!(app, "shaders/water/fft.wesl");
-        load_shader_library!(app, "shaders/water/body.wesl");
-        load_shader_library!(app, "shaders/water/detail.wesl");
-        load_shader_library!(app, "shaders/water/dye.wesl");
-        load_shader_library!(app, "shaders/water/caustics.wesl");
-        load_shader_library!(app, "shaders/water/refract.wesl");
-        load_shader_library!(app, "shaders/post_process/bindings.wesl");
-        load_shader_library!(app, "shaders/debug/region_color.wesl");
-        load_shader_library!(app, "shaders/debug/surface_debug.wesl");
-        embedded_asset!(app, "shaders/sdf/view_mode.wesl");
-        embedded_asset!(app, "shaders/sdf/bake_compute.wesl");
-        embedded_asset!(app, "shaders/water/water.wesl");
-        embedded_asset!(app, "shaders/water/water_vertex.wesl");
-        embedded_asset!(app, "shaders/wet/wet_sand.wesl");
-        embedded_asset!(app, "shaders/debug/curtain.wesl");
-        embedded_asset!(app, "shaders/post_process/underwater.wesl");
+        register_builtin_shaders(app);
 
         app.add_plugins(GpuSdfBakePlugin)
             .add_plugins(MaterialPlugin::<WaterMaterial>::default())
             .add_plugins(PostProcessPlugin::<UnderwaterPostProcess>::default())
             .init_resource::<DynamicShaderRegistry>()
-            .add_systems(Update, rebuild_dynamic_shaders);
+            .init_resource::<ShaderKitConfig>()
+            .init_resource::<ShaderCatalog>()
+            .add_systems(Startup, scan_runtime_shaders)
+            .add_systems(
+                Update,
+                (rebuild_dynamic_shaders, sync_dynamic_params).chain(),
+            );
     }
+}
+
+fn scan_runtime_shaders(config: Res<ShaderKitConfig>, assets: Res<AssetServer>, mut catalog: ResMut<ShaderCatalog>) {
+    catalog.rescan(&config, &assets);
+    info!("shader catalog: {} runtime shaders", catalog.shaders.len());
 }

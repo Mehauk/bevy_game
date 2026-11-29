@@ -1,0 +1,2 @@
+- [x] research how to do better wakes
+- [x] download a good boat model from polyhaven if not already done that circles around the world leaving wakes in the water.

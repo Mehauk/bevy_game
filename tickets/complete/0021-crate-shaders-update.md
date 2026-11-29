@@ -1,5 +1,5 @@
-- [ ] handle parameters for dynamic shaders
-- [ ] dynamically discover new shaders in assets
+- [x] handle parameters for dynamic shaders
+- [x] dynamically discover new shaders in assets
 
 ---
 

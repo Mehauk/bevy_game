@@ -1,0 +1,327 @@
+use std::path::{Path, PathBuf};
+
+use bevy::prelude::*;
+
+use crate::compose::{ShaderHook, ShaderHookPoint, ShaderModification};
+use crate::discovery::{hook_names, is_entry_point};
+use crate::water::WaterMaterialExt;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShaderAssetRoot {
+    pub folder: String,
+    pub prefix: String,
+}
+
+impl ShaderAssetRoot {
+    pub fn new(folder: impl Into<String>, prefix: impl Into<String>) -> Self {
+        Self {
+            folder: folder.into(),
+            prefix: prefix.into(),
+        }
+    }
+}
+
+#[derive(Resource, Clone, Debug, PartialEq, Eq)]
+pub struct ShaderKitConfig {
+    pub roots: Vec<ShaderAssetRoot>,
+}
+
+impl Default for ShaderKitConfig {
+    fn default() -> Self {
+        Self {
+            roots: vec![
+                ShaderAssetRoot::new("mods", "mods://"),
+                ShaderAssetRoot::new("assets", ""),
+            ],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShaderKind {
+    Library,
+    EntryPoint,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscoveredFile {
+    pub name: String,
+    pub asset_path: String,
+    pub prefix: String,
+    pub kind: ShaderKind,
+    pub hooks: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct DiscoveredShader {
+    pub name: String,
+    pub asset_path: String,
+    pub prefix: String,
+    pub handle: Handle<Shader>,
+    pub kind: ShaderKind,
+    pub hooks: Vec<String>,
+}
+
+impl DiscoveredShader {
+    pub fn library_import(&self) -> Option<String> {
+        if !self.prefix.is_empty() || self.hooks.is_empty() {
+            return None;
+        }
+        let module = self.asset_path.trim_end_matches(".wesl").replace('/', "::");
+        Some(format!(
+            "import package::{module}::{{{}}};",
+            self.hooks.join(", ")
+        ))
+    }
+
+    pub fn library_modification(&self) -> Option<ShaderModification> {
+        let mut modification = ShaderModification::new(self.name.clone());
+        modification.imports.push(self.library_import()?);
+        for hook in &self.hooks {
+            let Some(stage) = hook.strip_prefix("hook_") else {
+                continue;
+            };
+            let Some(point) = hook_for_stage(stage) else {
+                continue;
+            };
+            modification
+                .hooks
+                .push(ShaderHookPoint::append(point, format!("    {hook}(&ctx, &out);\n")));
+        }
+        Some(modification)
+    }
+
+    pub fn apply_to(&self, extension: &mut WaterMaterialExt) {
+        if self.kind == ShaderKind::EntryPoint {
+            extension.override_shader = Some(self.handle.clone());
+        }
+    }
+}
+
+pub fn hook_for_stage(stage: &str) -> Option<ShaderHook> {
+    [
+        ShaderHook::SurfaceDetail,
+        ShaderHook::DepthSample,
+        ShaderHook::BodyDye,
+        ShaderHook::RippleField,
+        ShaderHook::FoamEdge,
+        ShaderHook::FoamPattern,
+        ShaderHook::FoamRoughness,
+        ShaderHook::PreLighting,
+        ShaderHook::Caustics,
+        ShaderHook::PostLighting,
+        ShaderHook::VolumeOptics,
+        ShaderHook::FoamShade,
+        ShaderHook::PostProcess,
+    ]
+    .into_iter()
+    .find(|hook| hook.slot_name() == stage)
+}
+
+#[derive(Resource, Default, Debug)]
+pub struct ShaderCatalog {
+    pub shaders: Vec<DiscoveredShader>,
+    pub revision: u32,
+}
+
+impl ShaderCatalog {
+    pub fn find(&self, name: &str) -> Option<&DiscoveredShader> {
+        self.shaders.iter().find(|shader| shader.name == name)
+    }
+
+    pub fn entry_points(&self) -> impl Iterator<Item = &DiscoveredShader> {
+        self.shaders
+            .iter()
+            .filter(|shader| shader.kind == ShaderKind::EntryPoint)
+    }
+
+    pub fn rescan(&mut self, config: &ShaderKitConfig, assets: &AssetServer) {
+        self.shaders = discover(config, assets);
+        self.revision += 1;
+    }
+}
+
+pub fn root_base(folder: &str) -> Option<PathBuf> {
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").ok().map(PathBuf::from);
+    let candidates = [
+        PathBuf::from(folder),
+        Path::new("..").join(folder),
+        Path::new("../..").join(folder),
+    ]
+    .into_iter()
+    .chain(manifest);
+    candidates.into_iter().find(|base| base.is_dir())
+}
+
+pub fn discover(config: &ShaderKitConfig, assets: &AssetServer) -> Vec<DiscoveredShader> {
+    scan_shader_files(config)
+        .into_iter()
+        .map(|file| DiscoveredShader {
+            handle: assets.load(file.asset_path.clone()),
+            name: file.name,
+            asset_path: file.asset_path,
+            prefix: file.prefix,
+            kind: file.kind,
+            hooks: file.hooks,
+        })
+        .collect()
+}
+
+pub fn scan_shader_files(config: &ShaderKitConfig) -> Vec<DiscoveredFile> {
+    let mut found: Vec<DiscoveredFile> = Vec::new();
+    for root in &config.roots {
+        let Some(base) = root_base(&root.folder) else {
+            continue;
+        };
+        let shaders = base.join("shaders");
+        let mut files: Vec<PathBuf> = Vec::new();
+        collect(&shaders, &mut files);
+        files.sort();
+        for path in files {
+            let Some(relative) = path.strip_prefix(&shaders).ok() else {
+                continue;
+            };
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            let name = relative.trim_end_matches(".wesl").to_string();
+            let Ok(source) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let asset_path = format!("{}shaders/{relative}", root.prefix);
+            found.push(DiscoveredFile {
+                name,
+                asset_path,
+                prefix: root.prefix.clone(),
+                kind: if is_entry_point(&source) {
+                    ShaderKind::EntryPoint
+                } else {
+                    ShaderKind::Library
+                },
+                hooks: hook_names(&source),
+            });
+        }
+    }
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    found.dedup_by(|a, b| a.name == b.name);
+    found
+}
+
+fn collect(dir: &Path, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(|entry| entry.ok()) {
+        let path = entry.path();
+        if path.is_dir() {
+            collect(&path, files);
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("wesl") {
+            files.push(path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("shader_kit_{label}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn write(dir: &Path, relative: &str, source: &str) {
+        let path = dir.join("shaders").join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+
+    fn discovered(file: &DiscoveredFile) -> DiscoveredShader {
+        DiscoveredShader {
+            name: file.name.clone(),
+            asset_path: file.asset_path.clone(),
+            prefix: file.prefix.clone(),
+            handle: Handle::default(),
+            kind: file.kind,
+            hooks: file.hooks.clone(),
+        }
+    }
+
+    #[test]
+    fn nested_files_are_found_classified_and_prefixed() {
+        let root = scratch("prefixed");
+        write(&root, "water/glow.wesl", "fn hook_post_lighting(inout ctx: WaterContext) {}\n");
+        write(&root, "surface.wesl", "@fragment\nfn fragment() {}\n");
+        let config = ShaderKitConfig {
+            roots: vec![ShaderAssetRoot::new(
+                root.to_string_lossy().to_string(),
+                "mods://",
+            )],
+        };
+        let found = scan_shader_files(&config);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(found.len(), 2);
+        let surface = found.iter().find(|file| file.name == "surface").unwrap();
+        assert_eq!(surface.kind, ShaderKind::EntryPoint);
+        assert_eq!(surface.asset_path, "mods://shaders/surface.wesl");
+        let glow = found.iter().find(|file| file.name == "water/glow").unwrap();
+        assert_eq!(glow.kind, ShaderKind::Library);
+        assert_eq!(glow.hooks, vec!["hook_post_lighting".to_string()]);
+        assert_eq!(glow.asset_path, "mods://shaders/water/glow.wesl");
+    }
+
+    #[test]
+    fn a_default_root_library_imports_from_the_asset_root() {
+        let root = scratch("default");
+        write(
+            &root,
+            "water/glow.wesl",
+            "fn hook_post_lighting(inout ctx: WaterContext, inout out: FragmentOutput) {}\n",
+        );
+        let config = ShaderKitConfig {
+            roots: vec![ShaderAssetRoot::new(root.to_string_lossy().to_string(), "")],
+        };
+        let found = scan_shader_files(&config);
+        let _ = std::fs::remove_dir_all(&root);
+        let shader = discovered(found.first().unwrap());
+        let modification = shader.library_modification().unwrap();
+        assert_eq!(modification.id, "water/glow");
+        assert_eq!(
+            modification.imports,
+            vec!["import package::shaders::water::glow::{hook_post_lighting};".to_string()]
+        );
+        assert_eq!(modification.hooks.len(), 1);
+        assert_eq!(modification.hooks[0].hook, ShaderHook::PostLighting);
+        assert!(modification.hooks[0].source.contains("hook_post_lighting(&ctx, &out);"));
+    }
+
+    #[test]
+    fn a_library_without_hooks_contributes_nothing() {
+        let root = scratch("hookless");
+        write(&root, "helpers.wesl", "fn helper(x: f32) -> f32 { return x; }\n");
+        let config = ShaderKitConfig {
+            roots: vec![ShaderAssetRoot::new(root.to_string_lossy().to_string(), "")],
+        };
+        let found = scan_shader_files(&config);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(discovered(found.first().unwrap()).library_modification().is_none());
+    }
+
+    #[test]
+    fn a_prefixed_library_cannot_be_imported() {
+        let file = DiscoveredFile {
+            name: "water/glow".to_string(),
+            asset_path: "mods://shaders/water/glow.wesl".to_string(),
+            prefix: "mods://".to_string(),
+            kind: ShaderKind::Library,
+            hooks: vec!["hook_post_lighting".to_string()],
+        };
+        assert!(discovered(&file).library_modification().is_none());
+    }
+
+    #[test]
+    fn hook_stages_map_onto_blueprint_slots() {
+        assert_eq!(hook_for_stage("post_lighting"), Some(ShaderHook::PostLighting));
+        assert_eq!(hook_for_stage("foam_pattern"), Some(ShaderHook::FoamPattern));
+        assert_eq!(hook_for_stage("not_a_stage"), None);
+    }
+}

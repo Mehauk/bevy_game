@@ -1,5 +1,8 @@
 use bevy::{prelude::*, shader::Shader, shader::ShaderDefVal};
 
+use crate::params::{DynamicParamBuffer, DynamicParamSchema, ParamValue};
+use crate::water::WaterMaterial;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ShaderHook {
     SurfaceDetail,
@@ -64,26 +67,33 @@ impl ShaderHookPoint {
 
 #[derive(Clone, Debug)]
 pub struct ShaderModification {
-    pub id: &'static str,
+    pub id: String,
     pub priority: i32,
     pub enabled: bool,
     pub imports: Vec<String>,
     pub shader_defs: Vec<ShaderDefVal>,
     pub declarations: Vec<String>,
     pub hooks: Vec<ShaderHookPoint>,
+    pub params: Vec<(String, ParamValue)>,
 }
 
 impl ShaderModification {
-    pub fn new(id: &'static str) -> Self {
+    pub fn new(id: impl Into<String>) -> Self {
         Self {
-            id,
+            id: id.into(),
             priority: 0,
             enabled: true,
             imports: Vec::new(),
             shader_defs: Vec::new(),
             declarations: Vec::new(),
             hooks: Vec::new(),
+            params: Vec::new(),
         }
+    }
+
+    pub fn with_param(mut self, name: &str, value: ParamValue) -> Self {
+        self.params.push((name.to_string(), value));
+        self
     }
 }
 
@@ -107,6 +117,8 @@ pub struct ShaderBlueprint {
 pub struct ComposedShader {
     pub source: String,
     pub shader_defs: Vec<ShaderDefVal>,
+    pub params: DynamicParamSchema,
+    pub buffer: DynamicParamBuffer,
 }
 
 fn def_name(def: &ShaderDefVal) -> &str {
@@ -119,7 +131,7 @@ fn def_name(def: &ShaderDefVal) -> &str {
 
 fn enabled_sorted<'a>(modifications: &'a [ShaderModification]) -> Vec<&'a ShaderModification> {
     let mut active: Vec<&ShaderModification> = modifications.iter().filter(|m| m.enabled).collect();
-    active.sort_by(|a, b| (a.priority, a.id).cmp(&(b.priority, b.id)));
+    active.sort_by(|a, b| (a.priority, a.id.as_str()).cmp(&(b.priority, b.id.as_str())));
     active
 }
 
@@ -191,12 +203,28 @@ pub fn compose_wesl(
         }
     }
 
+    let mut params = DynamicParamSchema::new();
+    for modification in &active {
+        for (name, value) in &modification.params {
+            if params.value(name).is_some() {
+                params.set(name, *value);
+                continue;
+            }
+            let _ = params.declare(name, *value);
+        }
+    }
+    let buffer = params.buffer();
+    if !params.is_empty() && !imports.contains(&DYNAMIC_PARAMS_IMPORT) {
+        imports.push(DYNAMIC_PARAMS_IMPORT);
+    }
+
     let mut source = String::new();
     for line in &imports {
         source.push_str(line);
         source.push('\n');
     }
     source.push('\n');
+    source.push_str(&params.accessors());
     for declaration in &declarations {
         source.push_str(declaration);
         source.push('\n');
@@ -206,10 +234,17 @@ pub fn compose_wesl(
     source.push('\n');
     source.push_str(&body);
 
-    ComposedShader { source, shader_defs }
+    ComposedShader {
+        source,
+        shader_defs,
+        params,
+        buffer,
+    }
 }
 
 const WATER_FRAGMENT_ENTRY: &str = "@fragment\nfn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {";
+
+pub const DYNAMIC_PARAMS_IMPORT: &str = "import bevy_shader_kit::shaders::water::types::dynamic_params;";
 
 pub fn water_blueprint() -> ShaderBlueprint {
     ShaderBlueprint {
@@ -221,20 +256,20 @@ pub fn water_blueprint() -> ShaderBlueprint {
             "import bevy_pbr::render::pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing};",
             "import bevy_pbr::render::view_transformations::depth_ndc_to_view_z;",
             "import bevy_pbr::prepass::utils::prepass_depth;",
-            "import package::shaders::math::falloff::view_distance_fade;",
-            "import package::shaders::math::normal::tilt_normal;",
-            "import package::shaders::noise::fbm2d::scrolling_fbm_2d;",
-            "import package::shaders::sdf::volume::volume_sample_world;",
-            "import package::shaders::water::body::{body_sdf, body_volume};",
-            "import package::shaders::water::caustics::{caustic_gain, caustic_pattern};",
-            "import package::shaders::water::detail::{detail, detail_foam, detail_slope};",
-            "import package::shaders::water::dye::{depth_blend, depth_tint, dyed_base_color};",
-            "import package::shaders::water::fft::fft_surface;",
-            "import package::shaders::water::foam::{\n    apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, shore_edge_mask,\n};",
-            "import package::shaders::water::optics::water_volume_in_scatter;",
-            "import package::shaders::water::refract::{refracted_probe, refracted_uv};",
-            "import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};",
-            "import package::shaders::water::types::{WaterContext, water};",
+            "import bevy_shader_kit::shaders::math::falloff::view_distance_fade;",
+            "import bevy_shader_kit::shaders::math::normal::tilt_normal;",
+            "import bevy_shader_kit::shaders::noise::fbm2d::scrolling_fbm_2d;",
+            "import bevy_shader_kit::shaders::sdf::volume::volume_sample_world;",
+            "import bevy_shader_kit::shaders::water::body::{body_sdf, body_volume};",
+            "import bevy_shader_kit::shaders::water::caustics::{caustic_gain, caustic_pattern};",
+            "import bevy_shader_kit::shaders::water::detail::{detail, detail_foam, detail_slope};",
+            "import bevy_shader_kit::shaders::water::dye::{depth_blend, depth_tint, dyed_base_color};",
+            "import bevy_shader_kit::shaders::water::fft::fft_surface;",
+            "import bevy_shader_kit::shaders::water::foam::{\n    apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, shore_edge_mask,\n};",
+            "import bevy_shader_kit::shaders::water::optics::water_volume_in_scatter;",
+            "import bevy_shader_kit::shaders::water::refract::{refracted_probe, refracted_uv};",
+            "import bevy_shader_kit::shaders::water::ripples::{ripple_foam_edge, ripple_slope};",
+            "import bevy_shader_kit::shaders::water::types::{WaterContext, water};",
         ],
         declarations: vec![
             "const WATER_VIEW_FADE_RANGE: f32 = 60.0;",
@@ -329,6 +364,9 @@ pub struct DynamicShader {
     pub shader: Handle<Shader>,
     pub virtual_path: String,
     pub dirty: bool,
+    pub params: DynamicParamSchema,
+    pub buffer: DynamicParamBuffer,
+    pub params_dirty: bool,
 }
 
 impl DynamicShader {
@@ -338,9 +376,38 @@ impl DynamicShader {
             blueprint,
             modifications: Vec::new(),
             shader: Handle::from(bevy::asset::uuid::Uuid::new_v4()),
-            virtual_path: format!("embedded://bevy_shader_kit/shaders/water/{name}.wesl"),
+            virtual_path: format!("shaders/generated/{name}.wesl"),
             dirty: true,
+            params: DynamicParamSchema::new(),
+            buffer: DynamicParamBuffer::default(),
+            params_dirty: false,
         }
+    }
+
+    pub fn set_param(&mut self, name: &str, value: ParamValue) -> bool {
+        if !self.params.set(name, value) {
+            return false;
+        }
+        self.buffer = self.params.buffer();
+        self.params_dirty = true;
+        true
+    }
+
+    pub fn set_param_text(&mut self, name: &str, text: &str) -> bool {
+        if !self.params.set_from_text(name, text) {
+            return false;
+        }
+        self.buffer = self.params.buffer();
+        self.params_dirty = true;
+        true
+    }
+
+    pub fn param(&self, name: &str) -> Option<ParamValue> {
+        self.params.value(name)
+    }
+
+    pub fn param_names(&self) -> Vec<&str> {
+        self.params.names().collect()
     }
 
     pub fn push(&mut self, modification: ShaderModification) {
@@ -378,12 +445,31 @@ impl DynamicShaderRegistry {
     pub fn get_mut(&mut self, name: &str) -> Option<&mut DynamicShader> {
         self.entries.iter_mut().find(|entry| entry.name == name)
     }
+
+    pub fn set_param_text(&mut self, name: &str, text: &str) -> Option<String> {
+        for entry in &mut self.entries {
+            if entry.set_param_text(name, text) {
+                return Some(entry.name.clone());
+            }
+        }
+        None
+    }
+
+    pub fn param_owner(&self, name: &str) -> Option<&DynamicShader> {
+        self.entries
+            .iter()
+            .find(|entry| entry.param(name).is_some())
+    }
 }
 
 pub fn rebuild_dynamic_shaders(
     mut registry: ResMut<DynamicShaderRegistry>,
     mut shaders: ResMut<Assets<Shader>>,
 ) {
+    rebuild_registry(&mut registry, &mut shaders);
+}
+
+pub fn rebuild_registry(registry: &mut DynamicShaderRegistry, shaders: &mut Assets<Shader>) {
     for entry in &mut registry.entries {
         if !entry.dirty {
             continue;
@@ -391,7 +477,39 @@ pub fn rebuild_dynamic_shaders(
         let composed = entry.compose();
         let shader = Shader::from_wesl(composed.source, entry.virtual_path.clone());
         let _ = shaders.insert(entry.shader.id(), shader);
+        let mut params = composed.params;
+        let names: Vec<String> = params.names().map(str::to_string).collect();
+        for name in names {
+            if let Some(value) = entry.param(&name) {
+                params.set(&name, value);
+            }
+        }
+        entry.buffer = params.buffer();
+        entry.params = params;
+        entry.params_dirty = false;
         entry.dirty = false;
+    }
+}
+
+pub fn sync_dynamic_params(
+    mut registry: ResMut<DynamicShaderRegistry>,
+    mut materials: ResMut<Assets<WaterMaterial>>,
+) {
+    for entry in &mut registry.entries {
+        if !entry.params_dirty {
+            continue;
+        }
+        for (_, material) in materials.iter_mut() {
+            let uses_entry = material
+                .extension
+                .override_shader
+                .as_ref()
+                .is_some_and(|handle| handle.id() == entry.shader.id());
+            if uses_entry {
+                material.extension.dynamic_params = entry.buffer;
+            }
+        }
+        entry.params_dirty = false;
     }
 }
 
@@ -546,8 +664,17 @@ mod tests {
     fn water_blueprint_reproduces_the_shipped_shader() {
         let shipped = include_str!("shaders/water/water.wesl");
         let composed = compose_wesl(&water_blueprint(), &[]).source;
-        let glue = |source: &str| -> String { source.split_whitespace().collect() };
-        assert_eq!(glue(&composed), glue(shipped));
+        let glue = |source: &str| -> String {
+            source
+                .replace("bevy_shader_kit::shaders::", "package::shaders::")
+                .split_whitespace()
+                .collect()
+        };
+        assert_eq!(
+            glue(&composed),
+            glue(shipped),
+            "composed shaders name the kit package explicitly, otherwise they match the shipped shader"
+        );
     }
 
     #[test]
@@ -569,5 +696,85 @@ mod tests {
         assert!(!composed.source.contains("ctx.pattern = scrolling_fbm_2d"));
         assert!(composed.source.contains("wake_edge(ctx.p)"));
         assert!(composed.source.contains("apply_foam_roughness(pbr_input.material.perceptual_roughness, ctx.foam);"));
+    }
+
+    #[test]
+    fn modifier_params_become_accessors_and_initial_buffer_values() {
+        let mut wake = ShaderModification::new("wake");
+        wake.params = vec![
+            ("wake_strength".to_string(), ParamValue::F32(0.5)),
+            ("wake_tint".to_string(), ParamValue::Vec3(Vec3::new(1.0, 0.5, 0.25))),
+        ];
+        let composed = compose_wesl(&test_blueprint(), &[wake]);
+        let accessors = composed.params.accessors();
+        assert!(accessors.contains("fn param_wake_strength() -> f32 { return dynamic_params.slots[0].x; }"));
+        assert!(accessors.contains("fn param_wake_tint() -> vec3<f32> { return dynamic_params.slots[1].xyz; }"));
+        assert!(
+            composed
+                .source
+                .contains("import bevy_shader_kit::shaders::water::types::dynamic_params;")
+        );
+        assert_eq!(composed.buffer.slots[0].x, 0.5);
+        assert_eq!(composed.buffer.slots[1], Vec4::new(1.0, 0.5, 0.25, 0.0));
+    }
+
+    #[test]
+    fn a_disabled_modifier_declares_no_parameters() {
+        let mut off = ShaderModification::new("off");
+        off.enabled = false;
+        off.params = vec![("ghost".to_string(), ParamValue::F32(1.0))];
+        let composed = compose_wesl(&test_blueprint(), &[off]);
+        assert!(composed.params.is_empty());
+        assert!(!composed.source.contains("dynamic_params"));
+    }
+
+    #[test]
+    fn a_later_modifier_updates_a_shared_param_value() {
+        let mut first = ShaderModification::new("first");
+        first.params = vec![("shared".to_string(), ParamValue::F32(1.0))];
+        let mut second = ShaderModification::new("second");
+        second.priority = 1;
+        second.params = vec![("shared".to_string(), ParamValue::F32(2.0))];
+        let composed = compose_wesl(&test_blueprint(), &[first, second]);
+        assert_eq!(composed.params.len(), 1);
+        assert_eq!(composed.buffer.slots[0].x, 2.0);
+    }
+
+    #[test]
+    fn a_param_change_dirty_only_the_params() {
+        let mut shader = DynamicShader::new("test", test_blueprint());
+        let mut modification = ShaderModification::new("m");
+        modification.params = vec![("strength".to_string(), ParamValue::F32(0.5))];
+        shader.push(modification);
+        let composed = shader.compose();
+        shader.params = composed.params;
+        shader.buffer = composed.buffer;
+        shader.dirty = false;
+        shader.params_dirty = false;
+        assert!(shader.set_param_text("strength", "0.25"));
+        assert_eq!(shader.buffer.slots[0].x, 0.25);
+        assert!(shader.params_dirty);
+        assert!(!shader.dirty);
+        assert!(!shader.set_param_text("strength", "1 2 3"));
+        assert_eq!(shader.param_names(), vec!["strength"]);
+    }
+
+    #[test]
+    fn a_rebuild_keeps_values_the_player_chose() {
+        let mut shader = DynamicShader::new("test", test_blueprint());
+        let mut modification = ShaderModification::new("m");
+        modification.params = vec![("strength".to_string(), ParamValue::F32(0.5))];
+        shader.push(modification);
+        let mut registry = DynamicShaderRegistry::default();
+        registry.entries.push(shader);
+        let mut shaders = Assets::<Shader>::default();
+        rebuild_registry(&mut registry, &mut shaders);
+        let entry = registry.get_mut("test").unwrap();
+        assert!(entry.set_param_text("strength", "0.9"));
+        entry.push(ShaderModification::new("later"));
+        rebuild_registry(&mut registry, &mut shaders);
+        let entry = registry.get_mut("test").unwrap();
+        assert_eq!(entry.param("strength"), Some(ParamValue::F32(0.9)));
+        assert_eq!(entry.buffer.slots[0].x, 0.9);
     }
 }

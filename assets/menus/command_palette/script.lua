@@ -3,6 +3,7 @@ local commands  = import_namespace("commands")
 local menus     = import_namespace("menus")
 local state     = import_namespace("state")
 local clipboard = import_namespace("clipboard")
+local palette   = import_namespace("palette")
 
 function on_dom_event(handler, node, payload)
     local fn = _G[handler]
@@ -26,6 +27,7 @@ local current_raw_input = ""
 local history = {}
 local history_scroll = 0    -- entries scrolled up from the newest (0 = pinned to the bottom)
 local copy_targets = {}     -- copy-button node id -> text to copy
+local copy_labels = {}      -- copy-button node id -> its label text node
 
 local recall_step = 0       -- 0 = not recalling; >0 = how many entries up from the newest
 local recall_set = false    -- next text_change came from a recall, not from typing
@@ -131,6 +133,9 @@ end
 -- window is positioned so the selected row sits at the bottom of the popup whenever
 -- enough rows remain above it to scroll (Skyrim-console style).
 local function render_window()
+    if suggestions_el == nil then
+        return
+    end
     dom.clear(suggestions_el)
 
     local count = #visible
@@ -173,8 +178,12 @@ local function max_history_scroll()
 end
 
 local function render_history()
+    if history_el == nil then
+        return
+    end
     dom.clear(history_el)
     copy_targets = {}
+    copy_labels = {}
 
     local last = #history - history_scroll
     local first = math.max(1, last - HISTORY_ROWS + 1)
@@ -187,8 +196,9 @@ local function render_history()
             -- `button` renders no text of its own (only text/span do), so the
             -- label is a child; the click handler sits on the button itself.
             local btn = dom.create(out_row, "button", { class = "copy-btn" })
-            dom.create(btn, "text", { class = "copy-label", text = "copy" })
+            local label = dom.create(btn, "text", { class = "copy-label", text = "copy" })
             copy_targets[btn] = entry.command .. "\n" .. entry.output
+            copy_labels[btn] = label
             dom.on(btn, "click", "on_copy_click")
         end
     end
@@ -198,7 +208,17 @@ function on_copy_click(node)
     local text = copy_targets[node]
     if text ~= nil then
         clipboard.set(text)
+        local label = copy_labels[node]
+        if label ~= nil then
+            dom.set_text(label, "copied")
+        end
+        dom.add_class(node, "copied")
+        palette.copy_flash()
     end
+end
+
+function on_copy_done()
+    render_history()
 end
 
 function on_history_changed()
@@ -277,6 +297,9 @@ local function parse_input_line(raw)
 end
 
 local function rebuild_list(raw_input)
+    if suggestions_el == nil then
+        return
+    end
     current_raw_input = raw_input or ""
     local cmd_query, args = parse_input_line(current_raw_input)
     local scored = {}
@@ -313,6 +336,10 @@ local function rebuild_list(raw_input)
 end
 
 local function close_palette()
+    suggestions_el = nil
+    history_el = nil
+    search_el = nil
+    preview_el = nil
     state.resume()
     menus.close(current_menu_name)
 end

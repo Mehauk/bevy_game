@@ -2,7 +2,7 @@ use avian3d::prelude::LinearVelocity;
 use bevy::prelude::*;
 use bevy_shader_kit::WaterMaterial;
 
-use world_water::{SeaState, WaterSurface};
+use world_water::{FloodField, SeaState, WaterSurface};
 
 use crate::character::{CAPSULE_RADIUS, CAPSULE_TOTAL_HEIGHT, Character, FEET_OFFSET};
 use crate::ripples::{RippleField, RippleSystems};
@@ -124,13 +124,15 @@ fn track_character_wake(trigger: On<Add<Character>>, mut commands: Commands) {
 fn emit_character_splashes(
     time: Res<Time>,
     sea_state: Res<SeaState>,
+    flood: Res<FloodField>,
     terrain: Res<Terrain>,
     mut characters: Query<(&Transform, &LinearVelocity, &mut WaterWakeTracker), With<Character>>,
     mut field: ResMut<RippleField>,
 ) {
     let now = time.elapsed_secs();
     for (transform, velocity, mut memory) in &mut characters {
-        let surface = sea_state.flooded_surface_height_at(
+        let surface = flood.surface_at(
+            &sea_state,
             &*terrain,
             transform.translation.x,
             transform.translation.z,
@@ -271,6 +273,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<RippleField>()
             .init_resource::<Terrain>()
+            .init_resource::<FloodField>()
             .insert_resource(SeaState {
                 sea_level: 0.0,
                 swells: SwellSet::default(),
@@ -303,6 +306,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<RippleField>()
             .init_resource::<Terrain>()
+            .init_resource::<FloodField>()
             .insert_resource(SplashesToggle { enabled: false })
             .insert_resource(SeaState {
                 sea_level: 0.0,
@@ -333,6 +337,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<RippleField>()
             .init_resource::<Terrain>()
+            .init_resource::<FloodField>()
             .insert_resource(SeaState {
                 sea_level: -0.5,
                 swells: SwellSet::default(),

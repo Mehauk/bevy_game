@@ -15,6 +15,7 @@ use bevy::{
 };
 
 use crate::field::SdfVolume;
+use crate::params::DynamicParamBuffer;
 use crate::fft::{
     CHOP_FADE, CHOP_LOOP_PERIOD, CHOP_TILE_SIZE, FFT_FRAMES, SWELL_FADE, SWELL_LOOP_PERIOD,
     SWELL_TILE_SIZE,
@@ -69,15 +70,31 @@ pub struct WaterOptics {
 impl Default for WaterOptics {
     fn default() -> Self {
         Self {
-            scattering: Vec3::new(0.03, 0.045, 0.05),
-            absorption: Vec3::new(0.35, 0.12, 0.06),
+            scattering: Vec3::new(0.02, 0.03, 0.035),
+            absorption: Vec3::new(0.18, 0.055, 0.03),
             sun_direction: Vec3::new(0.707, 0.0, 0.707),
-            sun_illuminance: Vec3::splat(3.0),
-            ambient_illuminance: Vec3::new(0.15, 0.2, 0.25),
-            max_depth: 8.0,
+            sun_illuminance: Vec3::splat(4.0),
+            ambient_illuminance: Vec3::new(0.3, 0.38, 0.45),
+            max_depth: 24.0,
             phase_g: 0.6,
             pad0: 0.0,
             pad1: 0.0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
+pub struct WorldField {
+    pub bounds_min: Vec2,
+    pub inv_size: Vec2,
+}
+
+impl Default for WorldField {
+    fn default() -> Self {
+        Self {
+            bounds_min: Vec2::splat(-1.0e4),
+            inv_size: Vec2::ZERO,
         }
     }
 }
@@ -162,11 +179,11 @@ pub struct WaterDye {
 impl Default for WaterDye {
     fn default() -> Self {
         Self {
-            shallow: Vec3::new(0.35, 0.75, 0.72),
-            deep: Vec3::new(0.02, 0.13, 0.2),
-            beers_law: 2.0,
+            shallow: Vec3::new(0.4, 0.78, 0.75),
+            deep: Vec3::new(0.05, 0.22, 0.3),
+            beers_law: 1.4,
             depth_offset: -0.75,
-            tint_exponent: 2.5,
+            tint_exponent: 2.0,
             pad0: 0.0,
         }
     }
@@ -465,6 +482,16 @@ pub struct WaterMaterialExt {
     pub chop_displacement: Handle<Image>,
     #[texture(112, dimension = "2d_array")]
     pub chop_derivatives: Handle<Image>,
+    #[uniform(114)]
+    pub terrain_field: WorldField,
+    #[texture(115, sample_type = "float", filterable = false)]
+    pub terrain_height: Handle<Image>,
+    #[uniform(117)]
+    pub flood_field: WorldField,
+    #[texture(116, sample_type = "float", filterable = false)]
+    pub flood_depth: Handle<Image>,
+    #[uniform(118)]
+    pub dynamic_params: DynamicParamBuffer,
     pub foam: bool,
     pub optics: bool,
     pub ripples: bool,
@@ -493,6 +520,11 @@ impl Default for WaterMaterialExt {
             swell_derivatives: default(),
             chop_displacement: default(),
             chop_derivatives: default(),
+            terrain_field: default(),
+            terrain_height: default(),
+            flood_field: default(),
+            flood_depth: default(),
+            dynamic_params: default(),
             foam: true,
             optics: true,
             ripples: true,

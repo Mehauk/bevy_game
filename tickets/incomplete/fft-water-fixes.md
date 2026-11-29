@@ -1,2 +1,0 @@
-- [ ] seems like water is flat? is fft working?
-- [ ] ensure no water vertex goes below terrain height due to fft

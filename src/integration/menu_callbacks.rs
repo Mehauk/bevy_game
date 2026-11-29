@@ -1,7 +1,11 @@
 use bevy::prelude::*;
 use bevy_enhanced_input::prelude::ModKeys;
 use bevy_mod_scripting::{
-    bindings::script_value::ScriptValue,
+    bindings::{
+        InteropError, WorldExtensions,
+        function::{namespace::NamespaceBuilder, script_function::FunctionCallContext},
+        script_value::ScriptValue,
+    },
     core::{
         callback_labels,
         event::{IntoCallbackLabel, ScriptCallbackMessage},
@@ -17,11 +21,29 @@ use crate::utils::keys::{current_modifier_flags, modifier_map, mouse_button_name
 use crate::utils::registry::commands::CommandHistory;
 use crate::utils::{script_str, script_str_list};
 
+const COPY_FLASH_SECONDS: f32 = 1.2;
+
 callback_labels!(
     OnMenuModifiersChanged => "on_modifiers_changed",
     OnMenuRemapResult => "on_remap_result",
     OnHistoryChanged => "on_history_changed",
+    OnCopyDone => "on_copy_done",
 );
+
+#[derive(Resource)]
+struct CopyFlash {
+    timer: Timer,
+    armed: bool,
+}
+
+impl Default for CopyFlash {
+    fn default() -> Self {
+        Self {
+            timer: Timer::from_seconds(COPY_FLASH_SECONDS, TimerMode::Once),
+            armed: false,
+        }
+    }
+}
 
 #[derive(Resource, Default)]
 struct ModifierTracking {
@@ -38,19 +60,53 @@ struct HistoryTracking {
 pub(super) fn register(app: &mut App) {
     app.init_resource::<ModifierTracking>()
         .init_resource::<HistoryTracking>()
+        .init_resource::<CopyFlash>()
         .add_systems(
             Update,
             (
                 dispatch_modifier_changes,
                 dispatch_remap_results,
                 dispatch_history_changes,
+                dispatch_copy_flash,
                 event_handler::<OnMenuModifiersChanged, MenuScriptingPlugin>,
                 event_handler::<OnMenuRemapResult, MenuScriptingPlugin>,
                 event_handler::<OnHistoryChanged, MenuScriptingPlugin>,
+                event_handler::<OnCopyDone, MenuScriptingPlugin>,
             )
                 .chain()
                 .in_set(MenuSystems::UserCallbacks),
         );
+
+    NamespaceBuilder::in_namespace(app.world_mut(), "palette")
+        .register("copy_flash", |ctx: FunctionCallContext| -> Result<(), InteropError> {
+            ctx.world()?
+                .with_resource_mut(|mut flash: Mut<CopyFlash>| {
+                    flash.timer.reset();
+                    flash.armed = true;
+                })?;
+            Ok(())
+        });
+}
+
+fn dispatch_copy_flash(
+    time: Res<Time<Real>>,
+    mut flash: ResMut<CopyFlash>,
+    manager: Res<MenuManager>,
+    q_roots: Query<(Entity, &MenuRoot)>,
+    mut callbacks: MessageWriter<ScriptCallbackMessage>,
+) {
+    if !flash.armed || !manager.any_open() {
+        return;
+    }
+    if flash.timer.tick(time.delta()).just_finished() {
+        flash.armed = false;
+        broadcast_menu_callback(
+            &q_roots,
+            &mut callbacks,
+            OnCopyDone::into_callback_label(),
+            &[],
+        );
+    }
 }
 
 fn dispatch_modifier_changes(

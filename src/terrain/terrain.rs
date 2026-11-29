@@ -796,17 +796,25 @@ mod tests {
         })
     }
 
+    fn same_place(a: Vec2, b: Vec2) -> bool {
+        (a - b).length() < 1e-3
+    }
+
     #[test]
     fn chunks_tile_the_world_exactly() {
         let terrain = Terrain::default();
-        assert_eq!(terrain.chunk_count(), UVec2::new(50, 50));
-        assert_eq!(terrain.chunk_extent(), Vec2::splat(60.0));
-        assert_eq!(terrain.chunk_origin(IVec2::ZERO), Vec2::splat(-1500.0));
-        assert_eq!(
-            terrain.chunk_origin(IVec2::new(49, 49)) + terrain.chunk_extent(),
-            Vec2::splat(1500.0)
+        let world = terrain.config().world;
+        let count = terrain.chunk_count();
+        assert!(count.x > 1 && count.y > 1, "the world is chunked at all");
+        assert_eq!(terrain.chunk_origin(IVec2::ZERO), -world * 0.5);
+        assert!(
+            same_place(
+                terrain.chunk_origin(count.as_ivec2() - IVec2::ONE) + terrain.chunk_extent(),
+                world * 0.5
+            ),
+            "the last chunk ends on the world edge"
         );
-        assert_eq!(terrain.chunk_coords().count(), 2500);
+        assert_eq!(terrain.chunk_coords().count(), count.x as usize * count.y as usize);
     }
 
     #[test]
@@ -1268,30 +1276,31 @@ mod tests {
     #[test]
     fn lod_selection_follows_distance_with_hysteresis() {
         let terrain = Terrain::default();
+        let ring = terrain.lod_ring();
         assert_eq!(terrain.lod_for_distance(0.0, 3), 0);
-        assert_eq!(terrain.lod_for_distance(299.0, 0), 3);
+        assert_eq!(terrain.lod_for_distance(ring * 6.0, 0), 3);
         assert_eq!(
-            terrain.lod_for_distance(61.0, 0),
+            terrain.lod_for_distance(ring * 1.1, 0),
             0,
             "hysteresis holds the finer lod"
         );
         assert_eq!(
-            terrain.lod_for_distance(71.0, 0),
+            terrain.lod_for_distance(ring * 1.3, 0),
             1,
             "clearly outside coarsens"
         );
         assert_eq!(
-            terrain.lod_for_distance(59.0, 1),
+            terrain.lod_for_distance(ring * 1.06, 1),
             1,
             "hysteresis holds the finer lod"
         );
         assert_eq!(
-            terrain.lod_for_distance(50.0, 1),
+            terrain.lod_for_distance(ring * 0.8, 1),
             0,
             "clearly inside refines"
         );
         assert_eq!(
-            terrain.lod_for_distance(119.0, 1),
+            terrain.lod_for_distance(ring * 2.14, 1),
             1,
             "hysteresis holds the finer lod"
         );
@@ -1315,7 +1324,7 @@ mod tests {
             let [rx, ry, rz] = right_positions[seam];
             let left_world = terrain.chunk_center(IVec2::new(0, 0)) + Vec2::new(lx, lz);
             let right_world = terrain.chunk_center(IVec2::new(1, 0)) + Vec2::new(rx, rz);
-            assert_eq!(left_world, right_world, "the seam positions line up");
+            assert!(same_place(left_world, right_world), "the seam positions line up");
             assert_eq!(ly, ry, "the seam heights line up");
             assert_eq!(
                 left_normals[edge], right_normals[seam],

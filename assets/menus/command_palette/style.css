@@ -104,6 +104,12 @@
     color: #8DA0C2;
 }
 
+/* Additive state class while the button reads "copied" (Lua arms a Rust timer
+   that reverts it via on_copy_done). */
+.copy-btn.copied {
+    background-color: rgba(58, 120, 84, 0.6);
+}
+
 /* Floating autosuggest chooser: hovers over the history (covering it while active),
    directly above the typed line, and only appears once the user starts typing
    (Lua toggles .hidden). Rows keep the original flat look — full width, description

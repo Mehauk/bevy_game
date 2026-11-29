@@ -1,0 +1,317 @@
+use std::f32::consts::TAU;
+
+use bevy::prelude::*;
+use world_water::SeaState;
+
+use crate::utils::registry::commands::{CommandAppExt, CommandArgs, CommandOutput, command};
+
+pub const MODEL_SCALE: f32 = 0.35;
+pub const HULL_LENGTH: f32 = 14.0;
+pub const HULL_BEAM: f32 = 3.4;
+
+const FLOAT_STIFFNESS: f32 = 14.0;
+const FLOAT_DAMPING: f32 = 4.0;
+const SLOPE_CLAMP: f32 = 0.35;
+
+pub struct BoatPlugin;
+
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub enum BoatSystems {
+    Sail,
+}
+
+impl Plugin for BoatPlugin {
+    fn build(&self, app: &mut App) {
+        register(app);
+    }
+}
+
+#[derive(Resource)]
+pub struct BoatFleet {
+    pub enabled: bool,
+    pub speed: f32,
+    pub half: f32,
+    pub bulge: f32,
+}
+
+impl Default for BoatFleet {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            speed: 6.0,
+            half: 180.0,
+            bulge: 0.4,
+        }
+    }
+}
+
+#[derive(Component)]
+pub struct Boat {
+    pub course: f32,
+    pub heading: f32,
+    pub position: Vec2,
+    pub ride: f32,
+    pub ride_velocity: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    pub wake_tail: Option<(Vec3, f32)>,
+    pub wake_beats: u32,
+}
+
+impl Default for Boat {
+    fn default() -> Self {
+        Self {
+            course: 0.0,
+            heading: 0.0,
+            position: Vec2::ZERO,
+            ride: f32::NEG_INFINITY,
+            ride_velocity: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+            wake_tail: None,
+            wake_beats: 0,
+        }
+    }
+}
+
+fn axis(unit: f32, half: f32, bulge: f32) -> f32 {
+    if unit.abs() < 1.0e-6 {
+        return 0.0;
+    }
+    half * unit.signum() * unit.abs().powf(bulge)
+}
+
+pub fn circuit_point(course: f32, half: f32, bulge: f32) -> Vec2 {
+    let theta = course * TAU;
+    Vec2::new(
+        axis(theta.cos(), half, bulge),
+        axis(theta.sin(), half, bulge),
+    )
+}
+
+pub fn circuit_heading(course: f32, half: f32, bulge: f32) -> f32 {
+    let tangent = circuit_point(course + 1.0e-3, half, bulge) - circuit_point(course, half, bulge);
+    tangent.x.atan2(tangent.y)
+}
+
+fn circuit_pace(course: f32, half: f32, bulge: f32) -> f32 {
+    let here = circuit_point(course, half, bulge);
+    let ahead = circuit_point(course + 1.0e-3, half, bulge);
+    (ahead - here).length() / 1.0e-3
+}
+
+fn circuit_step(course: f32, half: f32, bulge: f32, distance: f32) -> f32 {
+    let pace = circuit_pace(course, half, bulge);
+    if pace <= f32::EPSILON {
+        return course;
+    }
+    (course + distance / pace).rem_euclid(1.0)
+}
+
+pub fn float_step(ride: f32, velocity: f32, target: f32, dt: f32) -> (f32, f32) {
+    if !ride.is_finite() {
+        return (target, 0.0);
+    }
+    let accel = FLOAT_STIFFNESS * (target - ride) - FLOAT_DAMPING * velocity;
+    (ride + velocity * dt, velocity + accel * dt)
+}
+
+fn slope(rise: f32, run: f32) -> f32 {
+    (rise / run).clamp(-SLOPE_CLAMP, SLOPE_CLAMP)
+}
+
+pub fn tilt_angles(bow: f32, stern: f32, starboard: f32, port: f32) -> (f32, f32) {
+    (
+        slope(stern - bow, HULL_LENGTH),
+        slope(starboard - port, HULL_BEAM),
+    )
+}
+
+fn open_water_height(sea: &SeaState, x: f32, z: f32, time: f32) -> f32 {
+    let swell = sea
+        .fft_swell_height_at(x, z, time)
+        .unwrap_or_else(|| sea.effective_swells().height_at(x, z, time));
+    sea.sea_level + swell
+}
+
+pub(super) fn register(app: &mut App) {
+    app.init_resource::<BoatFleet>()
+        .add_systems(Startup, spawn_fleet)
+        .add_systems(Update, sail_fleet.in_set(BoatSystems::Sail));
+
+    command!(app, "Toggle the circling ship", toggle_boat);
+    command!(app, "Set the circling ship speed", set_boat_speed);
+}
+
+fn spawn_fleet(mut commands: Commands, asset_server: Res<AssetServer>) {
+    let scene = asset_server.load(
+        GltfAssetLabel::Scene(0).from_asset("models/ship_pinnace/ship_pinnace_1k.gltf"),
+    );
+    commands.spawn((
+        Boat::default(),
+        WorldAssetRoot(scene),
+        Visibility::default(),
+        Name::new("Ship Pinnace"),
+        Transform::from_scale(Vec3::splat(MODEL_SCALE)),
+    ));
+}
+
+fn sail_fleet(
+    time: Res<Time>,
+    sea: Res<SeaState>,
+    fleet: Res<BoatFleet>,
+    mut boats: Query<(&mut Boat, &mut Transform, &mut Visibility)>,
+) {
+    let dt = time.delta_secs();
+    let now = time.elapsed_secs();
+    for (mut boat, mut transform, mut visibility) in &mut boats {
+        *visibility = if fleet.enabled {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if !fleet.enabled || dt <= 0.0 {
+            continue;
+        }
+
+        boat.course = circuit_step(boat.course, fleet.half, fleet.bulge, fleet.speed * dt);
+        boat.heading = circuit_heading(boat.course, fleet.half, fleet.bulge);
+        boat.position = circuit_point(boat.course, fleet.half, fleet.bulge);
+
+        let (side_x, side_z) = boat.heading.sin_cos();
+        let forward = Vec2::new(side_x, side_z);
+        let starboard = Vec2::new(side_z, -side_x);
+        let probe = |offset: Vec2| {
+            let at = boat.position + offset;
+            open_water_height(&sea, at.x, at.y, now)
+        };
+        let center = probe(Vec2::ZERO);
+        let bow = probe(forward * (HULL_LENGTH * 0.5));
+        let stern = probe(-forward * (HULL_LENGTH * 0.5));
+        let wide = probe(starboard * (HULL_BEAM * 0.5));
+        let narrow = probe(-starboard * (HULL_BEAM * 0.5));
+
+        let (ride, ride_velocity) = float_step(boat.ride, boat.ride_velocity, center, dt);
+        boat.ride = ride;
+        boat.ride_velocity = ride_velocity;
+        let (pitch, roll) = tilt_angles(bow, stern, wide, narrow);
+        boat.pitch = pitch;
+        boat.roll = roll;
+
+        transform.translation = Vec3::new(boat.position.x, boat.ride, boat.position.y);
+        transform.rotation = Quat::from_rotation_y(boat.heading)
+            * Quat::from_rotation_x(pitch)
+            * Quat::from_rotation_z(roll);
+    }
+}
+
+fn toggle_boat(mut fleet: ResMut<BoatFleet>, mut output: ResMut<CommandOutput>) {
+    fleet.enabled = !fleet.enabled;
+    output.set(format!(
+        "Ship: {}",
+        if fleet.enabled { "sailing" } else { "moored" }
+    ));
+}
+
+fn set_boat_speed(
+    args: Res<CommandArgs>,
+    mut fleet: ResMut<BoatFleet>,
+    mut output: ResMut<CommandOutput>,
+) {
+    let Some(speed) = args.get_f32(0) else {
+        output.set("Usage: set_boat_speed <metres per second>");
+        return;
+    };
+    if speed <= 0.0 {
+        output.set("Speed must be positive");
+        return;
+    }
+    fleet.speed = speed;
+    output.set(format!("Ship speed: {speed:.1} m/s"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_circuit_closes_on_itself() {
+        let start = circuit_point(0.0, 180.0, 0.4);
+        let end = circuit_point(1.0, 180.0, 0.4);
+        assert!(start.distance(end) < 1e-3);
+    }
+
+    #[test]
+    fn the_circuit_hugs_the_square_circuit() {
+        let corners = [0.0, 0.25, 0.5, 0.75];
+        for course in corners {
+            let point = circuit_point(course, 180.0, 0.4);
+            assert!(point.x.abs().max(point.y.abs()) > 170.0, "cardinals sit on the rim");
+        }
+        for course in [0.125, 0.375, 0.625, 0.875] {
+            let point = circuit_point(course, 180.0, 0.4);
+            assert!(point.x.abs() > 150.0 && point.y.abs() > 150.0, "diagonals stay off the island");
+        }
+    }
+
+    #[test]
+    fn the_heading_follows_the_path() {
+        let course = 0.1;
+        let heading = circuit_heading(course, 180.0, 0.4);
+        let forward = Vec2::new(heading.sin(), heading.cos());
+        let here = circuit_point(course, 180.0, 0.4);
+        let ahead = circuit_point(course + 0.01, 180.0, 0.4);
+        let chord = (ahead - here).normalize();
+        assert!(forward.dot(chord) > 0.99, "the bow points along the course");
+    }
+
+    #[test]
+    fn stepping_advances_by_the_distance_travelled() {
+        let half = 180.0;
+        let bulge = 0.4;
+        let pace = circuit_pace(0.0, half, bulge);
+        let advanced = circuit_step(0.0, half, bulge, pace * 0.001);
+        assert!(advanced > 0.0 && advanced < 0.01);
+
+        let wrapped = circuit_step(0.999, half, bulge, circuit_pace(0.999, half, bulge) * 0.01);
+        assert!(wrapped < 0.01, "the course wraps at the end of the lap");
+    }
+
+    #[test]
+    fn a_boat_settles_onto_the_water_it_rides() {
+        let (ride, velocity) = float_step(f32::NEG_INFINITY, 0.0, 0.4, 0.016);
+        assert_eq!((ride, velocity), (0.4, 0.0), "first contact snaps to the surface");
+
+        let mut ride = -1.0;
+        let mut velocity = 0.0;
+        for _ in 0..600 {
+            (ride, velocity) = float_step(ride, velocity, 0.4, 1.0 / 60.0);
+        }
+        assert!((ride - 0.4).abs() < 1e-2, "the spring settles on the surface");
+        assert!(velocity.abs() < 1e-2, "and stops bouncing");
+    }
+
+    #[test]
+    fn a_rising_bow_lifts_the_nose() {
+        let (pitch, _) = tilt_angles(0.5, -0.5, 0.0, 0.0);
+        assert!(pitch < 0.0, "water under the bow raises it");
+
+        let (_, roll) = tilt_angles(0.0, 0.0, 0.4, 0.0);
+        assert!(roll > 0.0, "water under starboard lifts starboard");
+    }
+
+    #[test]
+    fn absurd_slopes_are_clamped() {
+        let (pitch, _) = tilt_angles(1000.0, -1000.0, 0.0, 0.0);
+        assert!(pitch.abs() <= SLOPE_CLAMP);
+    }
+
+    #[test]
+    fn the_ship_rides_the_swell_of_the_sea() {
+        let mut sea = SeaState::default();
+        sea.swells_enabled = false;
+        sea.fft_enabled = false;
+        sea.sea_level = 0.0;
+        assert_eq!(open_water_height(&sea, 10.0, -20.0, 3.0), 0.0);
+    }
+}

@@ -52,6 +52,15 @@ fn sprint_scale(sprinting: bool) -> f32 {
     if sprinting { SWIM_SPRINT_SCALE } else { 1.0 }
 }
 
+fn steer_direction(input: &MovementInput, oriented: bool) -> Vec3 {
+    if oriented {
+        camera_relative_direction_3d(input.move_vec, input.yaw, input.pitch)
+    } else {
+        camera_relative_direction(input.move_vec, input.yaw)
+    }
+    .normalize_or_zero()
+}
+
 pub(crate) fn move_in_water(
     character: &Character,
     ground: &mut GroundState,
@@ -77,13 +86,10 @@ pub(crate) fn move_in_water(
         return MovementState::Jumping;
     }
 
-    let diving = input.crouching || submersion.is_fully_submerged();
-    let steer = if diving {
-        camera_relative_direction_3d(input.move_vec, input.yaw, input.pitch)
-    } else {
-        camera_relative_direction(input.move_vec, input.yaw)
-    }
-    .normalize_or_zero();
+    let diving = input.crouching;
+    let floating = input.jumping;
+    let moving = input.move_vec.length_squared() > 0.0;
+    let steer = steer_direction(input, diving || input.orienting);
 
     let speed = water.swim_speed * sprint_scale(input.sprinting);
     let moved = accelerate_toward(
@@ -99,9 +105,9 @@ pub(crate) fn move_in_water(
         velocity.y += steer.y * water.swim_accel * dt;
     }
 
-    if input.jumping {
+    if floating {
         velocity.y += buoyancy_accel(water, submersion.depth, velocity.y) * dt;
-    } else if input.crouching {
+    } else if diving {
         velocity.y -= water.dive_accel * sprint_scale(input.sprinting) * dt;
     } else {
         velocity.y -= water.sink_accel * dt;
@@ -113,11 +119,11 @@ pub(crate) fn move_in_water(
         drag_toward(velocity.z, water.current.z, water.drag, dt),
     );
 
-    if ground.is_grounded && !input.jumping && velocity.y < 0.0 {
+    if ground.is_grounded && !floating && velocity.y < 0.0 {
         velocity.y = 0.0;
     }
 
-    classify_water_state(diving, input.jumping)
+    classify_water_state(diving, floating, moving)
 }
 
 #[cfg(test)]
@@ -167,6 +173,24 @@ mod tests {
             0.0,
             "a step bigger than the speed stops at zero, never past it"
         );
+    }
+
+    #[test]
+    fn orienting_lets_the_camera_pitch_steer() {
+        let input = MovementInput {
+            move_vec: Vec2::Y,
+            sprinting: false,
+            jumping: false,
+            crouching: false,
+            orienting: true,
+            yaw: 0.0,
+            pitch: -0.5,
+        };
+        let oriented = steer_direction(&input, true);
+        assert!(oriented.y < 0.0, "looking down while oriented dives");
+
+        let surface = steer_direction(&input, false);
+        assert!(surface.y.abs() < 1e-6, "without orienting the surface stays flat");
     }
 
     #[test]

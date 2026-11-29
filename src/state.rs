@@ -25,12 +25,23 @@ pub enum PlayState {
 pub(crate) struct PauseTracker {
     pub(crate) menu_pauses: u32,
     pub(crate) manual_paused: bool,
+    pub(crate) focus_paused: bool,
     pub(crate) last_reload_gen: u64,
 }
 
 impl PauseTracker {
     pub(crate) fn is_paused(&self) -> bool {
-        self.menu_pauses > 0 || self.manual_paused
+        self.menu_pauses > 0 || self.manual_paused || self.focus_paused
+    }
+
+    pub(crate) fn request_focus(&mut self) -> bool {
+        self.focus_paused = true;
+        self.is_paused()
+    }
+
+    pub(crate) fn release_focus(&mut self) -> bool {
+        self.focus_paused = false;
+        !self.is_paused()
     }
 
     pub(crate) fn request(&mut self, menu_open: bool) -> bool {
@@ -113,6 +124,7 @@ fn unpause_simulation(
 fn clear_pauses(mut tracker: ResMut<PauseTracker>) {
     tracker.menu_pauses = 0;
     tracker.manual_paused = false;
+    tracker.focus_paused = false;
 }
 
 #[cfg(test)]

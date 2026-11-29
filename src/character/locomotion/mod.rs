@@ -13,7 +13,7 @@ use water::move_in_water;
 use crate::character::types::{
     CameraFacing, Character, GroundState, MovementState, SubmersionState,
 };
-use crate::character::{Crouch, Jump, Move, Sprint};
+use crate::character::{AlignToCamera, Crouch, Jump, Move, Sprint};
 
 #[derive(Clone, Copy)]
 pub(crate) struct MovementInput {
@@ -21,6 +21,7 @@ pub(crate) struct MovementInput {
     pub sprinting: bool,
     pub jumping: bool,
     pub crouching: bool,
+    pub orienting: bool,
     pub yaw: f32,
     pub pitch: f32,
 }
@@ -45,6 +46,7 @@ pub(crate) fn character_physics_move(
     sprint_action: Single<&Action<Sprint>>,
     jump_action: Single<&Action<Jump>>,
     crouch_action: Single<&Action<Crouch>>,
+    align_action: Single<&Action<AlignToCamera>>,
     facing: Single<&CameraFacing>,
     character_query: Single<(
         &Character,
@@ -64,6 +66,7 @@ pub(crate) fn character_physics_move(
         sprinting: ***sprint_action,
         jumping: ***jump_action,
         crouching: ***crouch_action,
+        orienting: ***align_action,
         yaw: facing.yaw,
         pitch: facing.pitch,
     };

@@ -26,7 +26,6 @@ struct UnderwaterSettings {
 @group(0) @binding(4) var<uniform> settings: UnderwaterSettings;
 
 const WATER_F0: f32 = 0.02;
-const MENISCUS_STRENGTH: f32 = 0.35;
 const DISTORTION_FADE: f32 = 0.35;
 const DISTORTION_WAVE_SCALE: f32 = 1.5;
 
@@ -44,7 +43,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     let surface_y = surface_height(lens.xz, settings.time);
     let submersion = surface_y - lens.y;
-    let half_band = max(settings.meniscus_thickness * 0.5, 1.0e-4);
+    let half_band = max(settings.meniscus_thickness * 0.1, 1.0e-4);
     if (submersion <= -half_band) {
         return above;
     }
@@ -80,8 +79,6 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         fresnel,
     );
 
-    var color = mix(above.rgb, scene.rgb * transmittance + in_scatter, submerged);
-    let rim = 1.0 - min(abs(submersion) / half_band, 1.0);
-    color = mix(color, settings.meniscus_color, rim * MENISCUS_STRENGTH);
+    let color = mix(above.rgb, scene.rgb * transmittance + in_scatter, submerged);
     return vec4<f32>(color, above.a);
 }

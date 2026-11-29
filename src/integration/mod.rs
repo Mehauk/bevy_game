@@ -6,17 +6,22 @@ use crate::input::InputUpdateSystems;
 use crate::state::PlayState;
 
 mod body_foam;
+mod boat_wakes;
 mod bridges;
 mod currents;
 mod debug_views;
 mod distance_field;
+mod flood_sim;
+mod focus_pause;
 mod input_wiring;
 mod menu_callbacks;
 mod menu_wiring;
 mod post_process;
 mod ripples;
+mod shader_kit;
 mod state_pause;
 mod submersion;
+mod terrain_height;
 mod terrain_viewer;
 mod water_commands;
 
@@ -46,17 +51,22 @@ impl Plugin for IntegrationPlugin {
         );
 
         body_foam::register(app);
+        boat_wakes::register(app);
         currents::register(app);
         debug_views::register(app);
+        focus_pause::register(app);
         input_wiring::register(app);
         menu_callbacks::register(app);
         menu_wiring::register(app);
         post_process::register(app);
         bridges::register(app);
         distance_field::register(app);
+        flood_sim::register(app);
         ripples::register(app);
+        shader_kit::register(app);
         state_pause::register(app);
         submersion::register(app);
+        terrain_height::register(app);
         terrain_viewer::register(app);
         water_commands::register(app);
     }

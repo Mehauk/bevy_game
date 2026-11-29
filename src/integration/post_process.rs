@@ -1,7 +1,7 @@
 use bevy::{core_pipeline::prepass::DepthPrepass, prelude::*};
 use bevy_shader_kit::UnderwaterPostProcess;
 
-use world_water::SeaState;
+use world_water::{FloodField, SeaState};
 
 use crate::camera::MainCamera;
 use crate::distance_field::DistanceFieldView;
@@ -79,12 +79,13 @@ fn mirror_underwater_capture(
 
 fn lens_surface_height(
     sea_state: &SeaState,
+    flood: &FloodField,
     terrain: &Terrain,
     camera: &GlobalTransform,
     time: f32,
 ) -> Option<f32> {
     let lens = camera.translation();
-    sea_state.flooded_surface_height_at(terrain, lens.x, lens.z, time)
+    flood.surface_at(sea_state, terrain, lens.x, lens.z, time)
 }
 
 fn sync_underwater_post_process(
@@ -92,6 +93,7 @@ fn sync_underwater_post_process(
     toggle: Res<UnderwaterToggle>,
     field_view: Res<DistanceFieldView>,
     sea_state: Res<SeaState>,
+    flood: Res<FloodField>,
     terrain: Res<Terrain>,
     cameras: Query<&GlobalTransform, With<MainCamera>>,
     mut post_processes: Query<&mut UnderwaterPostProcess, With<MainCamera>>,
@@ -115,7 +117,7 @@ fn sync_underwater_post_process(
     settings.fft_swell_height = fft_swell.unwrap_or(0.0);
     settings.fft_on = f32::from(fft_swell.is_some());
 
-    let lens_in_water = lens_surface_height(&sea_state, &terrain, camera, now)
+    let lens_in_water = lens_surface_height(&sea_state, &flood, &terrain, camera, now)
         .is_some_and(|surface| {
             lens_submerged(camera.translation().y, surface, *was_submerged)
         });
@@ -136,12 +138,13 @@ fn toggle_underwater(mut toggle: ResMut<UnderwaterToggle>, mut output: ResMut<Co
 fn submersion_debug_info(
     time: Res<Time>,
     sea_state: Res<SeaState>,
+    flood: Res<FloodField>,
     terrain: Res<Terrain>,
     cameras: Query<&GlobalTransform, With<MainCamera>>,
 ) -> Option<String> {
     let camera = cameras.iter().next()?;
     let water_height =
-        lens_surface_height(&sea_state, &terrain, camera, time.elapsed_secs())?;
+        lens_surface_height(&sea_state, &flood, &terrain, camera, time.elapsed_secs())?;
     let delta = camera.translation().y - water_height;
     Some(format!(
         "{} ({delta:+.2}m)",

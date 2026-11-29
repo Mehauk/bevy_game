@@ -1,0 +1,5 @@
+- [x] floating using space while in water
+- [x] orient player holding alt
+- [x] swiming/fast swiming if moving or shift moving while floating
+- [x] diving/fast diving oriented correctly and moving or shift moving
+- [x] sinking otherwise

@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use world_water::SeaState;
+use world_water::{FloodField, SeaState};
 
 use crate::character::{Character, CharacterSystems, SubmersionState};
 use crate::terrain::Terrain;
@@ -15,12 +15,14 @@ pub(super) fn register(app: &mut App) {
 fn sync_submersion(
     time: Res<Time<Virtual>>,
     sea_state: Res<SeaState>,
+    flood: Res<FloodField>,
     terrain: Res<Terrain>,
     mut characters: Query<(&Transform, &mut SubmersionState), With<Character>>,
 ) {
     let now = time.elapsed_secs();
     for (transform, mut submersion) in &mut characters {
-        let surface = sea_state.flooded_surface_height_at(
+        let surface = flood.surface_at(
+            &sea_state,
             &*terrain,
             transform.translation.x,
             transform.translation.z,
@@ -36,13 +38,14 @@ fn sync_submersion(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::character::FEET_OFFSET;
+    use crate::character::{CAPSULE_TOTAL_HEIGHT, FEET_OFFSET};
     use bevy::time::TimeUpdateStrategy;
 
     fn measure_at(center_y: f32, sea_level: f32) -> SubmersionState {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<Terrain>()
+            .init_resource::<FloodField>()
             .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(
                 20,
             )))
@@ -91,10 +94,10 @@ mod tests {
     fn a_floating_character_is_submerged_but_not_fully() {
         let floating = measure_at(-0.3, 0.0);
         assert!(floating.is_submerged());
-        assert!(!floating.is_fully_submerged());
+        assert!(floating.depth < CAPSULE_TOTAL_HEIGHT);
 
         let sunk = measure_at(-2.5, 0.0);
-        assert!(sunk.is_fully_submerged());
+        assert!(sunk.depth >= CAPSULE_TOTAL_HEIGHT);
     }
 
     #[test]

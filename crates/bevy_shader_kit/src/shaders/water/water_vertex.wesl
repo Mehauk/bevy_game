@@ -8,6 +8,8 @@ import bevy_pbr::render::{
     view_transformations::position_world_to_clip,
 };
 import package::shaders::water::fft::{fft_vertex_displacement, fft_vertex_normal};
+import package::shaders::water::flood::flood_depth_at;
+import package::shaders::water::terrain::terrain_height_at;
 import package::shaders::water::swell_types::{swell_normal, swell_offset};
 import package::shaders::water::swells::swells;
 import package::shaders::water::types::water;
@@ -77,6 +79,14 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     out.world_position = vec4<f32>(out.world_position.xyz + swell_offset(swells, swell_rest, water.time) * swell_atten, out.world_position.w);
 @if(!WATER_FFT && VERTEX_NORMALS && VERTEX_POSITIONS && !SKINNED)
     out.world_normal = normalize(mix(vec3(0.0, 1.0, 0.0), swell_normal(swells, swell_rest, water.time), swell_atten));
+@if(VERTEX_POSITIONS)
+    let ground = terrain_height_at(swell_rest);
+@if(VERTEX_POSITIONS)
+    let ground_floor = min(ground, water.water_height);
+@if(VERTEX_POSITIONS)
+    out.world_position.y = max(out.world_position.y, ground_floor + 0.02);
+@if(VERTEX_POSITIONS)
+    if (flood_depth_at(swell_rest) <= 0.0) { out.world_position.y = ground - 0.05; }
 @if(VERTEX_POSITIONS)
     out.position = position_world_to_clip(out.world_position.xyz);
 

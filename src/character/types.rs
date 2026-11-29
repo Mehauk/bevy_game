@@ -101,10 +101,6 @@ impl SubmersionState {
     pub fn is_submerged(&self) -> bool {
         self.depth > 0.0
     }
-
-    pub fn is_fully_submerged(&self) -> bool {
-        self.depth >= CAPSULE_TOTAL_HEIGHT
-    }
 }
 
 #[derive(Component, Default)]
@@ -128,11 +124,15 @@ pub enum MovementState {
     Floating,
     Swimming,
     Diving,
+    Sinking,
 }
 
 impl MovementState {
     pub fn is_swimming(self) -> bool {
-        matches!(self, Self::Floating | Self::Swimming | Self::Diving)
+        matches!(
+            self,
+            Self::Floating | Self::Swimming | Self::Diving | Self::Sinking
+        )
     }
 }
 
@@ -148,6 +148,7 @@ impl fmt::Display for MovementState {
             MovementState::Floating => "floating",
             MovementState::Swimming => "swimming",
             MovementState::Diving => "diving",
+            MovementState::Sinking => "sinking",
         };
         write!(f, "{name}")
     }
@@ -183,10 +184,10 @@ mod tests {
         assert!((waist.depth - FEET_OFFSET).abs() < 1e-6);
         assert_eq!(waist.water_height, 0.0);
         assert!(waist.is_submerged());
-        assert!(!waist.is_fully_submerged());
+        assert!(waist.depth < CAPSULE_TOTAL_HEIGHT, "a waist-deep head stays dry");
 
         let sunk = SubmersionState::measure(Some(0.0), -CAPSULE_TOTAL_HEIGHT);
-        assert!(sunk.is_fully_submerged());
+        assert!(sunk.depth >= CAPSULE_TOTAL_HEIGHT, "head under means fully under");
 
         let dry = SubmersionState::measure(None, -20.0);
         assert!(!dry.is_submerged());

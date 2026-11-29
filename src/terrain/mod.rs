@@ -18,7 +18,8 @@ pub mod terrain;
 
 pub(crate) use atmosphere::SkyBox;
 use atmosphere::{
-    TerrainFog, setup_atmosphere, sync_terrain_fog, toggle_atmospheric_fog,
+    TerrainFog, TimeOfDay, advance_time_of_day, apply_time_of_day, set_day_length, set_time_of_day,
+    setup_atmosphere, sync_terrain_fog, toggle_atmospheric_fog, toggle_day_night_cycle,
     toggle_fog_light_influence,
 };
 use chunks::{
@@ -46,6 +47,7 @@ pub struct TerrainPlugin;
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TerrainFog>()
+            .init_resource::<TimeOfDay>()
             .init_resource::<Terrain>()
             .init_resource::<TerrainViewer>()
             .add_plugins(MaterialPlugin::<WetSandMaterial>::default());
@@ -58,6 +60,8 @@ impl Plugin for TerrainPlugin {
             .add_systems(
                 Update,
                 (
+                    advance_time_of_day,
+                    apply_time_of_day,
                     sync_terrain_fog,
                     update_chunk_lods,
                     sync_chunk_colliders,
@@ -73,6 +77,9 @@ impl Plugin for TerrainPlugin {
             toggle_fog_light_influence
         );
         command!(app, "Toggle terrain erosion", toggle_erosion);
+        command!(app, "Set the time of day", set_time_of_day);
+        command!(app, "Toggle the day/night cycle", toggle_day_night_cycle);
+        command!(app, "Set the length of a day", set_day_length);
         command!(
             app,
             "Set the terrain generator",

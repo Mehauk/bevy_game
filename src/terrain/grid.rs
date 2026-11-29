@@ -118,12 +118,10 @@ impl HeightGrid {
         }
     }
 
-    #[cfg(test)]
     pub fn resolution(&self) -> UVec2 {
         self.resolution
     }
 
-    #[cfg(test)]
     pub fn bounds_min(&self) -> Vec2 {
         self.bounds_min
     }
@@ -132,12 +130,10 @@ impl HeightGrid {
         self.texel
     }
 
-    #[cfg(test)]
     pub fn inv_size(&self) -> Vec2 {
         self.inv_size
     }
 
-    #[cfg(test)]
     pub fn heights(&self) -> &[f32] {
         &self.heights
     }

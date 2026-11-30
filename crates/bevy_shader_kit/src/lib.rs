@@ -49,8 +49,9 @@ pub use params::{
     MAX_PARAM_SLOTS, DynamicParamBuffer, DynamicParamSchema, ParamError, ParamType, ParamValue,
 };
 pub use water::{
-    KELVIN_SLOPE, MAX_RIPPLES, MAX_SWELLS, MAX_WAKE_NODES, REFRACTION_STRENGTH, RippleSet,
-    RippleWave, ShoreContext, SHORE_ZONE, SHOAL_DEPTH, SwellSet, SwellWave, WakeNode, WakeSet,
+    KELVIN_SLOPE, MAX_RIPPLES, MAX_SWELLS, MAX_WAKE_NODES, MAX_WAKE_NODES_PER_HEAD, MAX_WAKE_RUNS,
+    MAX_WAKES, REFRACTION_STRENGTH, RippleSet, RippleWave, ShoreContext, SHORE_ZONE, SHOAL_DEPTH,
+    SwellSet, SwellWave, WakeHead, WakeNode, WakeRun, WakeSet,
     WaterCaustics, WaterDye, WorldField, WaterDetail, WaterMaterial, WaterMaterialExt,
     WaterMaterialKey, WaterOptics, WaterParams, shore_factor, shore_horiz_damp, shore_vert_damp,
     water_shader_defs,

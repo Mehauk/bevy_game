@@ -7,7 +7,6 @@ use crate::state::PlayState;
 
 mod body_foam;
 mod boat_float;
-mod boat_wakes;
 mod bridges;
 mod buoyancy;
 mod currents;
@@ -25,6 +24,7 @@ mod state_pause;
 mod submersion;
 mod terrain_height;
 mod terrain_viewer;
+mod wake;
 mod water_commands;
 mod weather;
 
@@ -55,7 +55,6 @@ impl Plugin for IntegrationPlugin {
 
         body_foam::register(app);
         boat_float::register(app);
-        boat_wakes::register(app);
         currents::register(app);
         debug_views::register(app);
         focus_pause::register(app);
@@ -73,6 +72,7 @@ impl Plugin for IntegrationPlugin {
         submersion::register(app);
         terrain_height::register(app);
         terrain_viewer::register(app);
+        wake::register(app);
         water_commands::register(app);
         weather::register(app);
     }

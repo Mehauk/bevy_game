@@ -23,7 +23,10 @@ use crate::fft::{
 
 pub const MAX_RIPPLES: usize = 32;
 pub const MAX_SWELLS: usize = 4;
-pub const MAX_WAKE_NODES: usize = 40;
+pub const MAX_WAKE_NODES: usize = 128;
+pub const MAX_WAKES: usize = 4;
+pub const MAX_WAKE_NODES_PER_HEAD: usize = 48;
+pub const MAX_WAKE_RUNS: usize = 4;
 pub const KELVIN_SLOPE: f32 = 0.354_1;
 pub const SHOAL_DEPTH: f32 = 4.0;
 pub const SHORE_ZONE: f32 = 6.0;
@@ -67,36 +70,57 @@ pub struct WakeNode {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
-pub struct WakeSet {
+#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
+pub struct WakeRun {
+    pub origin: Vec2,
+    pub dir: Vec2,
+    pub back: f32,
+    pub birth: f32,
+    pub end_birth: f32,
+    pub pad: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
+pub struct WakeHead {
+    pub runs: [WakeRun; MAX_WAKE_RUNS],
+    pub first: u32,
     pub count: u32,
+    pub run_count: u32,
     pub pad0: u32,
-    pub pad1: u32,
-    pub pad2: u32,
-    pub hull: Vec2,
-    pub time: f32,
-    pub strength: f32,
+    pub beam: f32,
+    pub length: f32,
     pub lifetime: f32,
     pub arm_slope: f32,
     pub width: f32,
     pub chop: f32,
+    pub gain: f32,
+    pub full_speed: f32,
+    pub reach: f32,
+    pub pad1: f32,
+    pub pad2: f32,
+    pub pad3: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
+pub struct WakeSet {
+    pub time: f32,
+    pub pad0: f32,
+    pub pad1: f32,
+    pub pad2: f32,
+    pub heads: [WakeHead; MAX_WAKES],
     pub nodes: [WakeNode; MAX_WAKE_NODES],
 }
 
 impl Default for WakeSet {
     fn default() -> Self {
         Self {
-            count: 0,
-            pad0: 0,
-            pad1: 0,
-            pad2: 0,
-            hull: Vec2::ZERO,
             time: 0.0,
-            strength: 0.85,
-            lifetime: 25.0,
-            arm_slope: KELVIN_SLOPE,
-            width: 1.0,
-            chop: 0.8,
+            pad0: 0.0,
+            pad1: 0.0,
+            pad2: 0.0,
+            heads: [WakeHead::default(); MAX_WAKES],
             nodes: [WakeNode::default(); MAX_WAKE_NODES],
         }
     }
@@ -682,21 +706,34 @@ mod tests {
     #[test]
     fn wake_uniform_matches_the_shader_layout() {
         assert_eq!(WakeNode::min_size().get(), 32);
+        assert_eq!(WakeRun::min_size().get(), 32);
+        assert_eq!(WakeHead::min_size().get(), 192);
         assert_eq!(
             WakeSet::min_size().get(),
-            48 + 32 * MAX_WAKE_NODES as u64
+            16 + 192 * MAX_WAKES as u64 + 32 * MAX_WAKE_NODES as u64
         );
         let source = include_str!("shaders/water/wake.wesl");
         assert!(source.contains(&format!("array<WakeNode, {MAX_WAKE_NODES}>")));
-        assert!(source.contains(&format!("min(wakes.count, {MAX_WAKE_NODES}u)")));
+        assert!(source.contains(&format!("array<WakeHead, {MAX_WAKES}>")));
+        assert!(source.contains(&format!("array<WakeRun, {MAX_WAKE_RUNS}>")));
+        assert!(source.contains(&format!("const WAKE_HEADS: u32 = {MAX_WAKES}u;")));
+        assert!(source.contains(&format!("const WAKE_RUNS: u32 = {MAX_WAKE_RUNS}u;")));
+        assert!(source
+            .contains(&format!("const WAKE_NODES_PER_HEAD: u32 = {MAX_WAKE_NODES_PER_HEAD}u;")));
         assert!(source.contains("@binding(119)"));
+
+        let head = &source[source.find("struct WakeHead {").unwrap()..];
+        assert!(
+            head.find("runs:").unwrap() < head.find("first:").unwrap(),
+            "an array member must lead the struct, or the uniform alignment will not match Rust"
+        );
     }
 
     #[test]
     fn an_empty_wake_set_rests_on_the_surface() {
         let set = WakeSet::default();
-        assert_eq!(set.count, 0);
-        assert_eq!(set.hull, Vec2::ZERO);
+        assert!(set.heads.iter().all(|head| head.count == 0));
+        assert_eq!(set.time, 0.0);
     }
 
     #[test]

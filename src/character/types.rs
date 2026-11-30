@@ -95,6 +95,10 @@ impl SubmersionState {
     pub fn is_submerged(&self) -> bool {
         self.depth > 0.0
     }
+
+    pub fn breaks_surface(&self) -> bool {
+        self.is_submerged() && self.depth < CAPSULE_TOTAL_HEIGHT
+    }
 }
 
 #[derive(Component, Default)]
@@ -186,6 +190,22 @@ mod tests {
         let dry = SubmersionState::measure(None, -20.0);
         assert!(!dry.is_submerged());
         assert_eq!(dry.water_height, f32::NEG_INFINITY);
+    }
+
+    #[test]
+    fn only_a_body_that_breaks_the_surface_can_raise_a_wake() {
+        assert!(
+            SubmersionState::measure(Some(0.0), -0.3).breaks_surface(),
+            "a floating body displaces water at the surface"
+        );
+        assert!(
+            !SubmersionState::measure(Some(0.0), -4.0).breaks_surface(),
+            "a sunk body moves water below the surface, not on it"
+        );
+        assert!(
+            !SubmersionState::measure(Some(0.0), 2.0).breaks_surface(),
+            "a body clear of the water displaces none"
+        );
     }
 
     #[test]

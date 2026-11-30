@@ -42,15 +42,6 @@ impl Default for RippleField {
 
 impl RippleField {
     pub fn splash(&mut self, at: Vec3, strength: f32, radius: f32) {
-        let birth = self.time;
-        self.push(at, at, birth, strength, radius);
-    }
-
-    pub fn wake(&mut self, from: Vec3, to: Vec3, birth: f32, strength: f32, radius: f32) {
-        self.push(from, to, birth, strength, radius);
-    }
-
-    fn push(&mut self, from: Vec3, to: Vec3, birth: f32, strength: f32, radius: f32) {
         let strength = strength.clamp(0.0, MAX_STRENGTH);
         if strength <= 0.0 {
             return;
@@ -59,10 +50,10 @@ impl RippleField {
             self.waves.remove(0);
         }
         self.waves.push(RippleWave {
-            origin: Vec2::new(from.x, from.z),
-            delta: Vec2::new(to.x - from.x, to.z - from.z),
-            birth,
-            birth_span: (self.time - birth).max(0.0),
+            origin: Vec2::new(at.x, at.z),
+            delta: Vec2::ZERO,
+            birth: self.time,
+            birth_span: 0.0,
             strength,
             frequency: self.frequency,
             speed: self.speed,
@@ -156,20 +147,6 @@ mod tests {
         assert_eq!(wave.strength, 0.1);
         assert_eq!(wave.radius, 0.5);
         assert_eq!(wave.frequency, field.frequency);
-    }
-
-    #[test]
-    fn wake_spans_the_path_and_its_emission_window() {
-        let mut field = RippleField::default();
-        field.age(10.0);
-        field.wake(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, -1.5), 8.0, 0.1, 1.2);
-
-        let wave = field.waves.first().unwrap();
-        assert_eq!(wave.origin, Vec2::ZERO);
-        assert_eq!(wave.delta, Vec2::new(0.0, -1.5));
-        assert_eq!(wave.birth, 8.0);
-        assert_eq!(wave.birth_span, 2.0);
-        assert_eq!(wave.radius, 1.2);
     }
 
     #[test]

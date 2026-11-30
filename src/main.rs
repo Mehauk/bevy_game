@@ -15,6 +15,7 @@ mod screenshot;
 mod state;
 mod terrain;
 mod utils;
+mod wake;
 mod weather;
 
 use avian3d::prelude::*;
@@ -45,6 +46,7 @@ use ripples::RipplePlugin;
 use screenshot::ScreenshotPlugin;
 use state::StatePlugin;
 use terrain::TerrainPlugin;
+use wake::WakePlugin;
 use weather::WeatherPlugin;
 
 fn main() {
@@ -86,6 +88,7 @@ fn main() {
             WeatherPlugin,
             WaterPlugin,
             RipplePlugin,
+            WakePlugin,
             ScreenshotPlugin,
             DocgenPlugin,
             IntegrationPlugin,

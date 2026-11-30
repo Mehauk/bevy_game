@@ -2,11 +2,10 @@ use avian3d::prelude::LinearVelocity;
 use bevy::prelude::*;
 use bevy_shader_kit::WaterMaterial;
 
-use world_water::{FloodField, SeaState, WaterSurface};
+use world_water::WaterSurface;
 
-use crate::character::{CAPSULE_RADIUS, CAPSULE_TOTAL_HEIGHT, Character, FEET_OFFSET};
+use crate::character::{CAPSULE_RADIUS, Character, SubmersionState};
 use crate::ripples::{RippleField, RippleSystems};
-use crate::terrain::Terrain;
 use crate::utils::registry::commands::{CommandAppExt, CommandOutput, command};
 
 #[derive(Resource)]
@@ -25,39 +24,26 @@ fn splashes_enabled(toggle: Res<SplashesToggle>) -> bool {
 }
 
 const HULL_RADIUS: f32 = CAPSULE_RADIUS + 0.15;
-const STRADDLE_MARGIN: f32 = 0.05;
-const WAKE_MIN_SPEED: f32 = 1.2;
-const WAKE_SPACING: f32 = 1.0;
 const IMPACT_BASE: f32 = 0.06;
 const IMPACT_GAIN: f32 = 0.02;
-const WAKE_GAIN: f32 = 0.02;
+const TREAD_MAX_SPEED: f32 = 1.2;
 const TREAD_INTERVAL: f32 = 0.7;
 const TREAD_STRENGTH: f32 = 0.02;
 const EXIT_BASE: f32 = 0.03;
 const EXIT_GAIN: f32 = 0.02;
 
 #[derive(Component, Default)]
-struct WaterWakeTracker {
+struct WaterContact {
     straddling: bool,
-    last_wake: Option<(Vec3, f32)>,
     last_tread: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Splash {
     Impact(f32),
-    Wake(f32),
     Tread(f32),
     Exit(f32),
     None,
-}
-
-fn straddles(feet_y: f32, head_y: f32, water_y: f32) -> bool {
-    feet_y < water_y + STRADDLE_MARGIN && head_y > water_y - STRADDLE_MARGIN
-}
-
-fn hull_fraction(feet_y: f32, water_y: f32) -> f32 {
-    ((water_y - feet_y) / CAPSULE_TOTAL_HEIGHT).clamp(0.0, 1.0)
 }
 
 fn plan_splash(
@@ -65,9 +51,7 @@ fn plan_splash(
     was_straddling: bool,
     vertical: f32,
     horizontal_speed: f32,
-    moved_since_wake: f32,
     since_tread: f32,
-    hull: f32,
 ) -> Splash {
     if !straddling {
         if was_straddling && vertical > 0.0 {
@@ -81,10 +65,10 @@ fn plan_splash(
         }
         return Splash::None;
     }
-    if horizontal_speed > WAKE_MIN_SPEED && moved_since_wake > WAKE_SPACING {
-        return Splash::Wake(WAKE_GAIN * horizontal_speed * hull);
+    if horizontal_speed > TREAD_MAX_SPEED {
+        return Splash::None;
     }
-    if horizontal_speed <= WAKE_MIN_SPEED && since_tread >= TREAD_INTERVAL {
+    if since_tread >= TREAD_INTERVAL {
         return Splash::Tread(TREAD_STRENGTH);
     }
     Splash::None
@@ -92,7 +76,7 @@ fn plan_splash(
 
 pub(super) fn register(app: &mut App) {
     app.init_resource::<SplashesToggle>()
-        .add_observer(track_character_wake)
+        .add_observer(track_water_contact)
         .add_systems(
             Update,
             (
@@ -115,75 +99,41 @@ fn toggle_splashes(mut toggle: ResMut<SplashesToggle>, mut output: ResMut<Comman
     });
 }
 
-fn track_character_wake(trigger: On<Add<Character>>, mut commands: Commands) {
-    commands
-        .entity(trigger.entity)
-        .insert(WaterWakeTracker::default());
+fn track_water_contact(trigger: On<Add<Character>>, mut commands: Commands) {
+    commands.entity(trigger.entity).insert(WaterContact::default());
 }
 
 fn emit_character_splashes(
     time: Res<Time>,
-    sea_state: Res<SeaState>,
-    flood: Res<FloodField>,
-    terrain: Res<Terrain>,
-    mut characters: Query<(&Transform, &LinearVelocity, &mut WaterWakeTracker), With<Character>>,
+    mut characters: Query<
+        (
+            &Transform,
+            &LinearVelocity,
+            &SubmersionState,
+            &mut WaterContact,
+        ),
+        With<Character>,
+    >,
     mut field: ResMut<RippleField>,
 ) {
     let now = time.elapsed_secs();
-    for (transform, velocity, mut memory) in &mut characters {
-        let surface = flood.surface_at(
-            &sea_state,
-            &*terrain,
-            transform.translation.x,
-            transform.translation.z,
-            now,
-        );
-        let feet_y = transform.translation.y - FEET_OFFSET;
-        let head_y = transform.translation.y + CAPSULE_TOTAL_HEIGHT - FEET_OFFSET;
-        let straddling = surface.is_some_and(|surface| straddles(feet_y, head_y, surface));
-        let hull = surface
-            .map(|surface| hull_fraction(feet_y, surface))
-            .unwrap_or(0.0);
+    for (transform, velocity, submersion, mut memory) in &mut characters {
+        let straddling = submersion.breaks_surface();
         let horizontal_speed = Vec2::new(velocity.x, velocity.z).length();
-        let here = Vec3::new(transform.translation.x, 0.0, transform.translation.z);
-        let moved_since_wake = memory
-            .last_wake
-            .map(|(last, _)| here.distance(last))
-            .unwrap_or(f32::MAX);
-        let since_tread = now - memory.last_tread;
-
-        match plan_splash(
+        let splash = plan_splash(
             straddling,
             memory.straddling,
             velocity.y,
             horizontal_speed,
-            moved_since_wake,
-            since_tread,
-            hull,
-        ) {
-            Splash::None => {}
-            Splash::Impact(strength) => {
+            now - memory.last_tread,
+        );
+        memory.last_tread = match splash {
+            Splash::Impact(strength) | Splash::Tread(strength) | Splash::Exit(strength) => {
                 field.splash(transform.translation, strength, HULL_RADIUS);
-                memory.last_wake = Some((here, now));
-                memory.last_tread = now;
+                now
             }
-            Splash::Wake(strength) => {
-                if let Some((from, birth)) = memory.last_wake {
-                    field.wake(from, here, birth, strength, HULL_RADIUS);
-                }
-                memory.last_wake = Some((here, now));
-                memory.last_tread = now;
-            }
-            Splash::Tread(strength) => {
-                field.splash(transform.translation, strength, HULL_RADIUS);
-                memory.last_tread = now;
-            }
-            Splash::Exit(strength) => {
-                field.splash(transform.translation, strength, HULL_RADIUS);
-                memory.last_wake = Some((here, now));
-                memory.last_tread = now;
-            }
-        }
+            Splash::None => memory.last_tread,
+        };
         memory.straddling = straddling;
     }
 }
@@ -205,28 +155,11 @@ fn publish_ripples(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy_shader_kit::SwellSet;
-
-    #[test]
-    fn only_the_surface_straddle_makes_waves() {
-        assert!(straddles(-0.5, 1.3, 0.0), "waist deep");
-        assert!(straddles(-1.7, 0.1, 0.0), "head just above");
-        assert!(!straddles(-20.0, -18.2, 0.0), "on the sea floor");
-        assert!(!straddles(0.5, 2.3, 0.0), "airborne");
-    }
-
-    #[test]
-    fn the_hull_grows_as_the_water_rises_the_body() {
-        assert!((hull_fraction(-0.9, 0.0) - 0.5).abs() < 1e-6);
-        assert!((hull_fraction(-1.8, 0.0) - 1.0).abs() < 1e-6);
-        assert!((hull_fraction(-20.0, 0.0) - 1.0).abs() < 1e-6);
-        assert!((hull_fraction(0.5, 0.0)).abs() < 1e-6);
-    }
 
     #[test]
     fn entering_the_water_splashes_harder_the_faster_you_fall() {
-        let gentle = plan_splash(true, false, -1.0, 0.0, f32::MAX, 0.0, 1.0);
-        let dive = plan_splash(true, false, -10.0, 0.0, f32::MAX, 0.0, 1.0);
+        let gentle = plan_splash(true, false, -1.0, 0.0, 0.0);
+        let dive = plan_splash(true, false, -10.0, 0.0, 0.0);
 
         assert!(matches!(gentle, Splash::Impact(v) if (v - 0.08).abs() < 1e-6));
         assert!(matches!(dive, Splash::Impact(v) if (v - 0.26).abs() < 1e-6));
@@ -234,67 +167,76 @@ mod tests {
 
     #[test]
     fn crossing_the_straddle_downward_or_upward_without_leaving_is_silent() {
-        assert_eq!(plan_splash(true, false, 5.0, 0.0, f32::MAX, 0.0, 1.0), Splash::None);
-        assert_eq!(plan_splash(false, true, -5.0, 0.0, f32::MAX, 0.0, 1.0), Splash::None);
-        assert_eq!(plan_splash(false, false, 0.0, 0.0, f32::MAX, 9.0, 1.0), Splash::None);
+        assert_eq!(plan_splash(true, false, 5.0, 0.0, 0.0), Splash::None);
+        assert_eq!(plan_splash(false, true, -5.0, 0.0, 0.0), Splash::None);
+        assert_eq!(plan_splash(false, false, 0.0, 0.0, 9.0), Splash::None);
     }
 
     #[test]
     fn breaching_out_of_the_water_splashes() {
-        let exit = plan_splash(false, true, 5.0, 0.0, f32::MAX, 0.0, 1.0);
+        let exit = plan_splash(false, true, 5.0, 0.0, 0.0);
         assert!(matches!(exit, Splash::Exit(v) if (v - (EXIT_BASE + EXIT_GAIN * 5.0)).abs() < 1e-6));
     }
 
     #[test]
-    fn wakes_need_speed_and_distance_and_scale_with_hull() {
-        assert_eq!(plan_splash(true, true, 0.0, 0.5, f32::MAX, 0.0, 1.0), Splash::None);
-        assert_eq!(plan_splash(true, true, 0.0, 6.0, WAKE_SPACING * 0.5, 0.0, 1.0), Splash::None);
-
-        let full = plan_splash(true, true, 0.0, 6.0, WAKE_SPACING * 2.0, 0.0, 1.0);
-        assert!(matches!(full, Splash::Wake(v) if (v - WAKE_GAIN * 6.0).abs() < 1e-6));
-
-        let shallow = plan_splash(true, true, 0.0, 6.0, WAKE_SPACING * 2.0, 0.0, 0.5);
-        assert!(matches!(shallow, Splash::Wake(v) if (v - WAKE_GAIN * 3.0).abs() < 1e-6));
-    }
-
-    #[test]
     fn treading_pulses_on_a_timer() {
-        assert_eq!(plan_splash(true, true, 0.0, 0.0, f32::MAX, 0.3, 1.0), Splash::None);
+        assert_eq!(plan_splash(true, true, 0.0, 0.0, 0.3), Splash::None);
 
-        let pulse = plan_splash(true, true, 0.0, 0.0, f32::MAX, TREAD_INTERVAL, 1.0);
+        let pulse = plan_splash(true, true, 0.0, 0.0, TREAD_INTERVAL);
         assert_eq!(pulse, Splash::Tread(TREAD_STRENGTH));
-
-        assert_eq!(plan_splash(true, true, 0.0, 6.0, f32::MAX, 9.0, 1.0), Splash::Wake(WAKE_GAIN * 6.0));
     }
 
     #[test]
-    fn every_swimmer_keeps_its_own_wake() {
+    fn swimming_fast_makes_no_ripples() {
+        assert_eq!(
+            plan_splash(true, true, 0.0, TREAD_MAX_SPEED + 0.1, 9.0),
+            Splash::None,
+            "the wake system draws the swimmer's wake, not the ripple field"
+        );
+    }
+
+    fn swimmer_app(
+        straddling: bool,
+        toggle: SplashesToggle,
+    ) -> (App, Vec<Entity>) {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<RippleField>()
-            .init_resource::<Terrain>()
-            .init_resource::<FloodField>()
-            .insert_resource(SeaState {
-                sea_level: 0.0,
-                swells: SwellSet::default(),
-                ..default()
+            .insert_resource(toggle)
+            .add_observer(track_water_contact)
+            .add_systems(
+                Update,
+                emit_character_splashes.run_if(splashes_enabled),
+            );
+
+        let depth = if straddling { 0.6 } else { 0.0 };
+        let spawned = [0.0, 6.0]
+            .into_iter()
+            .map(|x| {
+                app.world_mut()
+                    .spawn((
+                        Transform::from_xyz(x, -0.3, 0.0),
+                        LinearVelocity(Vec3::new(0.0, -4.0, 0.0)),
+                        SubmersionState {
+                            depth,
+                            water_height: 0.0,
+                        },
+                        Character::default(),
+                    ))
+                    .id()
             })
-            .add_observer(track_character_wake)
-            .add_systems(Update, emit_character_splashes);
+            .collect();
+        (app, spawned)
+    }
 
-        for x in [0.0, 6.0] {
-            app.world_mut().spawn((
-                Transform::from_xyz(x, 0.0, 0.0),
-                LinearVelocity(Vec3::new(0.0, -4.0, 0.0)),
-                Character::default(),
-            ));
-        }
+    #[test]
+    fn every_swimmer_keeps_its_own_splash() {
+        let (mut app, _) = swimmer_app(true, SplashesToggle::default());
         app.update();
         app.update();
 
-        let field = app.world().resource::<RippleField>();
         assert_eq!(
-            field.waves.len(),
+            app.world().resource::<RippleField>().waves.len(),
             2,
             "both swimmers enter the water and neither erases the other"
         );
@@ -302,25 +244,7 @@ mod tests {
 
     #[test]
     fn splashes_off_silence_the_swimmers() {
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .init_resource::<RippleField>()
-            .init_resource::<Terrain>()
-            .init_resource::<FloodField>()
-            .insert_resource(SplashesToggle { enabled: false })
-            .insert_resource(SeaState {
-                sea_level: 0.0,
-                swells: SwellSet::default(),
-                ..default()
-            })
-            .add_observer(track_character_wake)
-            .add_systems(Update, emit_character_splashes.run_if(splashes_enabled));
-
-        app.world_mut().spawn((
-            Transform::from_xyz(0.0, 0.0, 0.0),
-            LinearVelocity(Vec3::new(0.0, -4.0, 0.0)),
-            Character::default(),
-        ));
+        let (mut app, _) = swimmer_app(true, SplashesToggle { enabled: false });
         app.update();
         app.update();
 
@@ -333,24 +257,7 @@ mod tests {
 
     #[test]
     fn dry_ground_swallows_the_splash() {
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .init_resource::<RippleField>()
-            .init_resource::<Terrain>()
-            .init_resource::<FloodField>()
-            .insert_resource(SeaState {
-                sea_level: -0.5,
-                swells: SwellSet::default(),
-                ..default()
-            })
-            .add_observer(track_character_wake)
-            .add_systems(Update, emit_character_splashes);
-
-        app.world_mut().spawn((
-            Transform::from_xyz(0.0, -0.5, 0.0),
-            LinearVelocity(Vec3::new(0.0, -4.0, 0.0)),
-            Character::default(),
-        ));
+        let (mut app, _) = swimmer_app(false, SplashesToggle::default());
         app.update();
         app.update();
 

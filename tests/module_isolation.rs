@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const FEATURES: [&str; 15] = [
+const FEATURES: [&str; 16] = [
     "boat",
     "buoyancy",
     "camera",
@@ -17,6 +17,7 @@ const FEATURES: [&str; 15] = [
     "screenshot",
     "state",
     "terrain",
+    "weather",
 ];
 
 const EXEMPT: [&str; 2] = ["integration", "main"];

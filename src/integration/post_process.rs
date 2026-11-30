@@ -113,9 +113,9 @@ fn sync_underwater_post_process(
     settings.swells = sea_state.effective_swells();
     settings.optics = sea_state.optics;
     let lens = camera.translation();
-    let fft_swell = sea_state.fft_swell_height_at(lens.x, lens.z, now);
-    settings.fft_swell_height = fft_swell.unwrap_or(0.0);
-    settings.fft_on = f32::from(fft_swell.is_some());
+    let fft_wave = sea_state.fft_wave_height_at(lens.x, lens.z, now);
+    settings.fft_swell_height = fft_wave.unwrap_or(0.0);
+    settings.fft_on = f32::from(fft_wave.is_some());
 
     let lens_in_water = lens_surface_height(&sea_state, &flood, &terrain, camera, now)
         .is_some_and(|surface| {

@@ -26,6 +26,7 @@ mod submersion;
 mod terrain_height;
 mod terrain_viewer;
 mod water_commands;
+mod weather;
 
 pub struct IntegrationPlugin;
 
@@ -73,5 +74,6 @@ impl Plugin for IntegrationPlugin {
         terrain_height::register(app);
         terrain_viewer::register(app);
         water_commands::register(app);
+        weather::register(app);
     }
 }

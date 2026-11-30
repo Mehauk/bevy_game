@@ -15,6 +15,7 @@ mod screenshot;
 mod state;
 mod terrain;
 mod utils;
+mod weather;
 
 use avian3d::prelude::*;
 use bevy::{
@@ -44,6 +45,7 @@ use ripples::RipplePlugin;
 use screenshot::ScreenshotPlugin;
 use state::StatePlugin;
 use terrain::TerrainPlugin;
+use weather::WeatherPlugin;
 
 fn main() {
     let _ = std::fs::create_dir_all("mods");
@@ -77,8 +79,11 @@ fn main() {
             CameraPlugin,
             CharacterPlugin,
             DebugViewPlugin,
+        ))
+        .add_plugins((
             DistanceFieldPlugin,
             TerrainPlugin,
+            WeatherPlugin,
             WaterPlugin,
             RipplePlugin,
             ScreenshotPlugin,

@@ -17,8 +17,9 @@ mod grid;
 pub mod terrain;
 
 pub(crate) use atmosphere::SkyBox;
+pub use atmosphere::TerrainFog;
 use atmosphere::{
-    TerrainFog, TimeOfDay, advance_time_of_day, apply_time_of_day, set_day_length, set_time_of_day,
+    TimeOfDay, advance_time_of_day, apply_time_of_day, set_day_length, set_time_of_day,
     setup_atmosphere, sync_terrain_fog, toggle_atmospheric_fog, toggle_day_night_cycle,
     toggle_fog_light_influence,
 };
@@ -44,6 +45,11 @@ fn sync_spawn_ground_height(
 
 pub struct TerrainPlugin;
 
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TerrainSystems {
+    Atmosphere,
+}
+
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TerrainFog>()
@@ -56,13 +62,14 @@ impl Plugin for TerrainPlugin {
             .resource::<Terrain>()
             .sample_ground_height(0.0, 0.0);
         app.insert_resource(SpawnGroundHeight(spawn_ground));
-        app.add_systems(Startup, (spawn_terrain_chunks, setup_atmosphere).chain())
+        app.configure_sets(Update, TerrainSystems::Atmosphere.chain())
+            .add_systems(Startup, (spawn_terrain_chunks, setup_atmosphere).chain())
             .add_systems(
                 Update,
                 (
-                    advance_time_of_day,
-                    apply_time_of_day,
-                    sync_terrain_fog,
+                    advance_time_of_day.in_set(TerrainSystems::Atmosphere),
+                    apply_time_of_day.in_set(TerrainSystems::Atmosphere),
+                    sync_terrain_fog.in_set(TerrainSystems::Atmosphere),
                     update_chunk_lods,
                     sync_chunk_colliders,
                     attach_finished_chunk_meshes,

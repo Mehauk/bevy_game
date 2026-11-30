@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 use bevy_shader_kit::WaterMaterial;
-use world_water::{DyeBand, SeaState, WaterSurface, WeatherPreset, flip_material_flag};
+use world_water::{DyeBand, SeaState, WaterSurface, flip_material_flag};
 
 use crate::utils::registry::commands::{CommandAppExt, CommandArgs, CommandOutput, command};
 
@@ -21,7 +21,6 @@ pub(super) fn register(app: &mut App) {
     command!(app, "Toggle the tides", toggle_water_tides);
     command!(app, "Toggle ocean swells", toggle_water_swells);
     command!(app, "Toggle FFT water", toggle_water_fft);
-    command!(app, "Set the water weather", set_water_weather);
     command!(app, "Set the FFT swell strength", set_swell_strength);
     command!(app, "Set the FFT chop strength", set_chop_strength);
     command!(app, "Toggle wet sand", toggle_water_wetness);
@@ -234,23 +233,6 @@ fn toggle_water_wetness(
     mut output: ResMut<CommandOutput>,
 ) {
     output.set(sea_state.toggle_wetness());
-}
-
-fn set_water_weather(
-    args: Res<CommandArgs>,
-    mut sea_state: ResMut<SeaState>,
-    mut output: ResMut<CommandOutput>,
-) {
-    let preset = match args.args.first().map(|name| name.as_str()) {
-        Some("calm") => WeatherPreset::Calm,
-        Some("moderate") => WeatherPreset::Moderate,
-        Some("storm") => WeatherPreset::Storm,
-        _ => {
-            output.set("Usage: set_water_weather <calm|moderate|storm>");
-            return;
-        }
-    };
-    output.set(sea_state.apply_weather(preset));
 }
 
 fn set_swell_strength(

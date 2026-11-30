@@ -10,6 +10,10 @@ pub const HULL_BEAM: f32 = 3.4;
 
 const FLOAT_STIFFNESS: f32 = 14.0;
 const FLOAT_DAMPING: f32 = 4.0;
+const PITCH_STIFFNESS: f32 = 8.0;
+const PITCH_DAMPING: f32 = 2.0;
+const ROLL_STIFFNESS: f32 = 9.0;
+const ROLL_DAMPING: f32 = 1.5;
 const SLOPE_CLAMP: f32 = 0.35;
 
 pub struct BoatPlugin;
@@ -53,6 +57,8 @@ pub struct Boat {
     pub ride_velocity: f32,
     pub pitch: f32,
     pub roll: f32,
+    pub pitch_velocity: f32,
+    pub roll_velocity: f32,
 }
 
 impl Default for Boat {
@@ -65,6 +71,8 @@ impl Default for Boat {
             ride_velocity: 0.0,
             pitch: 0.0,
             roll: 0.0,
+            pitch_velocity: 0.0,
+            roll_velocity: 0.0,
         }
     }
 }
@@ -137,12 +145,31 @@ fn circuit_step(course: f32, half: f32, bulge: f32, distance: f32) -> f32 {
     (course + distance / pace).rem_euclid(1.0)
 }
 
-pub fn float_step(ride: f32, velocity: f32, target: f32, dt: f32) -> (f32, f32) {
-    if !ride.is_finite() {
+fn spring(
+    value: f32,
+    velocity: f32,
+    target: f32,
+    dt: f32,
+    stiffness: f32,
+    damping: f32,
+) -> (f32, f32) {
+    if !value.is_finite() || !target.is_finite() {
         return (target, 0.0);
     }
-    let accel = FLOAT_STIFFNESS * (target - ride) - FLOAT_DAMPING * velocity;
-    (ride + velocity * dt, velocity + accel * dt)
+    let accel = stiffness * (target - value) - damping * velocity;
+    (value + velocity * dt, velocity + accel * dt)
+}
+
+pub fn float_step(ride: f32, velocity: f32, target: f32, dt: f32) -> (f32, f32) {
+    spring(ride, velocity, target, dt, FLOAT_STIFFNESS, FLOAT_DAMPING)
+}
+
+pub fn pitch_step(pitch: f32, velocity: f32, target: f32, dt: f32) -> (f32, f32) {
+    spring(pitch, velocity, target, dt, PITCH_STIFFNESS, PITCH_DAMPING)
+}
+
+pub fn roll_step(roll: f32, velocity: f32, target: f32, dt: f32) -> (f32, f32) {
+    spring(roll, velocity, target, dt, ROLL_STIFFNESS, ROLL_DAMPING)
 }
 
 fn slope(rise: f32, run: f32) -> f32 {
@@ -200,16 +227,20 @@ fn sail_fleet(
         boat.position = circuit_point(boat.course, fleet.half, fleet.bulge);
 
         let (ride, ride_velocity) = float_step(boat.ride, boat.ride_velocity, waterline.center, dt);
-        boat.ride = ride;
-        boat.ride_velocity = ride_velocity;
-        let (pitch, roll) = tilt_angles(
+        let (wanted_pitch, wanted_roll) = tilt_angles(
             waterline.bow,
             waterline.stern,
             waterline.starboard,
             waterline.port,
         );
+        let (pitch, pitch_velocity) = pitch_step(boat.pitch, boat.pitch_velocity, wanted_pitch, dt);
+        let (roll, roll_velocity) = roll_step(boat.roll, boat.roll_velocity, wanted_roll, dt);
+        boat.ride = ride;
+        boat.ride_velocity = ride_velocity;
         boat.pitch = pitch;
         boat.roll = roll;
+        boat.pitch_velocity = pitch_velocity;
+        boat.roll_velocity = roll_velocity;
 
         transform.translation = Vec3::new(boat.position.x, boat.ride, boat.position.y);
         transform.rotation = Quat::from_rotation_y(boat.heading)
@@ -302,6 +333,43 @@ mod tests {
         }
         assert!((ride - 0.4).abs() < 1e-2, "the spring settles on the surface");
         assert!(velocity.abs() < 1e-2, "and stops bouncing");
+    }
+
+    #[test]
+    fn a_swell_lays_the_hull_over_and_lets_it_up_again() {
+        let mut roll = 0.0;
+        let mut velocity = 0.0;
+        let mut peak: f32 = 0.0;
+        for _ in 0..600 {
+            (roll, velocity) = roll_step(roll, velocity, 0.2, 1.0 / 60.0);
+            peak = peak.max(roll);
+        }
+        assert!(
+            peak > 0.2,
+            "the hull rolls past the slope it is handed, got {peak}"
+        );
+        assert!((roll - 0.2).abs() < 1e-2, "and settles on it, got {roll}");
+        assert!(velocity.abs() < 1e-2, "without ringing");
+    }
+
+    #[test]
+    fn a_hull_does_not_snap_to_the_first_wave() {
+        let (roll, _) = roll_step(0.0, 0.0, 0.3, 1.0 / 60.0);
+        assert!(
+            roll < 0.03,
+            "one frame of swell barely moves the hull, got {roll}"
+        );
+    }
+
+    #[test]
+    fn a_dry_waterline_never_poisons_the_hull() {
+        let (roll, velocity) = roll_step(0.0, 0.0, f32::NAN, 1.0 / 60.0);
+        assert!(roll.is_nan(), "there is nothing to lean on yet");
+        let (roll, _) = roll_step(roll, velocity, 0.1, 1.0 / 60.0);
+        assert!(
+            (roll - 0.1).abs() < 1e-5,
+            "and it recovers the moment the water comes back, got {roll}"
+        );
     }
 
     #[test]

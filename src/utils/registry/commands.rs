@@ -29,6 +29,10 @@ impl CommandArgs {
     pub fn get_f32(&self, index: usize) -> Option<f32> {
         self.args.get(index).and_then(|s| s.parse::<f32>().ok())
     }
+
+    pub fn get_str(&self, index: usize) -> Option<&str> {
+        self.args.get(index).map(|s| s.as_str())
+    }
 }
 
 #[derive(Resource, Default)]

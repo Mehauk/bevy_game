@@ -43,6 +43,11 @@ impl Plugin for CameraPlugin {
             place_camera
         );
         command!(app, "Release the camera back to following the character", follow_camera);
+        command!(
+            app,
+            "Track a named entity from behind: <name> [back] [height]",
+            follow_entity
+        );
     }
 }
 
@@ -69,6 +74,8 @@ pub struct CameraRig {
     pub view_mode: ViewMode,
     pub target: Option<Entity>,
     pub anchor: Option<Vec3>,
+    pub follow: Option<String>,
+    pub follow_offset: Vec3,
 }
 
 impl Default for CameraRig {
@@ -82,6 +89,8 @@ impl Default for CameraRig {
             view_mode: ViewMode::ThirdPerson,
             target: None,
             anchor: None,
+            follow: None,
+            follow_offset: Vec3::ZERO,
         }
     }
 }
@@ -220,6 +229,7 @@ fn place_camera(
     if let (Some(yaw_deg), Some(pitch_deg)) = (args.get_f32(3), args.get_f32(4)) {
         rig.set_angles_deg(yaw_deg, pitch_deg);
     }
+    rig.follow = None;
     rig.anchor = Some(Vec3::new(x, y, z));
     output.set(format!(
         "Camera pinned at ({x:.1}, {y:.1}, {z:.1}), yaw: {:.1}°, pitch: {:.1}°",
@@ -230,7 +240,48 @@ fn place_camera(
 
 fn follow_camera(mut rig: Single<&mut CameraRig>, mut output: ResMut<CommandOutput>) {
     rig.anchor = None;
+    rig.follow = None;
     output.set("Camera follows the character again");
+}
+
+fn follow_entity(
+    args: Res<CommandArgs>,
+    mut output: ResMut<CommandOutput>,
+    mut rig: Single<&mut CameraRig>,
+    names: Query<(Entity, &Name)>,
+) {
+    let Some(needle) = args.get_str(0) else {
+        output.set("Usage: follow_entity <name> [back] [height]");
+        return;
+    };
+    let needle = needle.to_lowercase();
+    let mut exact: Option<String> = None;
+    let mut shortest: Option<(usize, String)> = None;
+    for (_, n) in names.iter() {
+        let name = n.as_str();
+        let lowered = name.to_lowercase();
+        if lowered == needle {
+            exact = Some(name.to_string());
+            break;
+        }
+        if lowered.contains(&needle)
+            && shortest.as_ref().is_none_or(|(len, _)| name.len() < *len)
+        {
+            shortest = Some((name.len(), name.to_string()));
+        }
+    }
+    let Some(followed) = exact.or_else(|| shortest.map(|(_, name)| name)) else {
+        output.set(format!("No entity named '{needle}'"));
+        return;
+    };
+    let back = args.get_f32(1).unwrap_or(16.0);
+    let height = args.get_f32(2).unwrap_or(10.0);
+    rig.anchor = None;
+    rig.follow = Some(followed.clone());
+    rig.follow_offset = Vec3::new(0.0, height, back);
+    output.set(format!(
+        "Camera follows '{followed}' from {back:.1}m back, {height:.1}m up"
+    ));
 }
 
 const MIN_THIRD_PERSON_DIST: f32 = 1.2;
@@ -241,10 +292,21 @@ fn sync_camera_transform(
     spatial_query: SpatialQuery,
     camera_query: Single<(&mut CameraRig, &mut Transform), Without<CameraTarget>>,
     target_query: Query<(Entity, &Transform, &CameraTarget), Without<MainCamera>>,
+    name_query: Query<(Entity, &Name, &GlobalTransform), Without<CameraRig>>,
 ) {
     let (mut rig, mut cam_transform) = camera_query.into_inner();
     let cam_yaw_rot = Quat::from_rotation_y(rig.yaw);
     let cam_pitch_rot = Quat::from_rotation_x(rig.pitch);
+
+    if let Some(followed) = rig.follow.as_deref()
+        && let Some((_, _, followed_transform)) =
+            name_query.iter().find(|(_, n, _)| n.as_str() == followed)
+    {
+        let (_, rot, focus) = followed_transform.to_scale_rotation_translation();
+        cam_transform.translation = focus + rot * rig.follow_offset;
+        cam_transform.look_at(focus + Vec3::Y, Vec3::Y);
+        return;
+    }
 
     if let Some(anchor) = rig.anchor {
         cam_transform.translation = anchor;
@@ -534,5 +596,86 @@ mod tests {
         let system = app.world_mut().register_system(follow_camera);
         app.world_mut().run_system(system).unwrap();
         assert_eq!(app.world().get::<CameraRig>(entity).unwrap().anchor, None);
+    }
+
+    fn follow(
+        args: Vec<String>,
+        start: CameraRig,
+        named: &[&str],
+    ) -> (Option<String>, Vec3, Option<Vec3>, Option<String>) {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(CommandArgs { args })
+            .init_resource::<CommandOutput>();
+        let rig_entity = app.world_mut().spawn(start).id();
+        for name in named {
+            app.world_mut().spawn(Name::new(name.to_string()));
+        }
+        let system = app.world_mut().register_system(follow_entity);
+        app.world_mut().run_system(system).unwrap();
+        let rig = app.world().get::<CameraRig>(rig_entity).unwrap();
+        let out = (
+            rig.follow.clone(),
+            rig.follow_offset,
+            rig.anchor,
+            app.world_mut().resource_mut::<CommandOutput>().take(),
+        );
+        out
+    }
+
+    #[test]
+    fn follow_entity_tracks_a_named_entity_and_clears_the_anchor() {
+        let (followed, offset, anchor, _) = follow(
+            vec!["pinnace".to_string(), "20".to_string(), "12".to_string()],
+            CameraRig {
+                anchor: Some(Vec3::X),
+                ..default()
+            },
+            &["Ship Pinnace"],
+        );
+        assert_eq!(
+            followed.as_deref(),
+            Some("Ship Pinnace"),
+            "a substring match stores the entity's full name"
+        );
+        assert_eq!(offset, Vec3::new(0.0, 12.0, 20.0));
+        assert_eq!(anchor, None, "following a mover releases any pinned anchor");
+    }
+
+    #[test]
+    fn follow_entity_without_a_name_leaves_the_rig_alone() {
+        let (followed, _, _, output) = follow(vec![], CameraRig::default(), &["Ship Pinnace"]);
+        assert_eq!(followed, None);
+        assert_eq!(
+            output.as_deref(),
+            Some("Usage: follow_entity <name> [back] [height]")
+        );
+    }
+
+    #[test]
+    fn follow_entity_with_an_unknown_name_leaves_the_rig_alone() {
+        let (followed, _, _, output) = follow(
+            vec!["ghost".to_string()],
+            CameraRig::default(),
+            &["Ship Pinnace"],
+        );
+        assert_eq!(followed, None, "an unmatched name must not change the follow target");
+        assert_eq!(output.as_deref(), Some("No entity named 'ghost'"));
+    }
+
+    #[test]
+    fn follow_camera_releases_a_follow_target() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).init_resource::<CommandOutput>();
+        let entity = app
+            .world_mut()
+            .spawn(CameraRig {
+                follow: Some("Ship Pinnace".to_string()),
+                ..default()
+            })
+            .id();
+        let system = app.world_mut().register_system(follow_camera);
+        app.world_mut().run_system(system).unwrap();
+        assert_eq!(app.world().get::<CameraRig>(entity).unwrap().follow, None);
     }
 }

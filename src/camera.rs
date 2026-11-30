@@ -37,6 +37,12 @@ impl Plugin for CameraPlugin {
             "Show the camera view mode, angles, distance and position",
             camera_info
         );
+        command!(
+            app,
+            "Pin the camera at a world point: <x> <y> <z> [yaw_deg] [pitch_deg]",
+            place_camera
+        );
+        command!(app, "Release the camera back to following the character", follow_camera);
     }
 }
 
@@ -62,6 +68,7 @@ pub struct CameraRig {
     pub camera_radius: f32,
     pub view_mode: ViewMode,
     pub target: Option<Entity>,
+    pub anchor: Option<Vec3>,
 }
 
 impl Default for CameraRig {
@@ -74,6 +81,7 @@ impl Default for CameraRig {
             camera_radius: 0.2,
             view_mode: ViewMode::ThirdPerson,
             target: None,
+            anchor: None,
         }
     }
 }
@@ -200,6 +208,31 @@ fn toggle_view_mode(mut rig: Single<&mut CameraRig>) {
     rig.toggle_view_mode();
 }
 
+fn place_camera(
+    args: Res<CommandArgs>,
+    mut output: ResMut<CommandOutput>,
+    mut rig: Single<&mut CameraRig>,
+) {
+    let (Some(x), Some(y), Some(z)) = (args.get_f32(0), args.get_f32(1), args.get_f32(2)) else {
+        output.set("Usage: place_camera <x> <y> <z> [yaw_deg] [pitch_deg]");
+        return;
+    };
+    if let (Some(yaw_deg), Some(pitch_deg)) = (args.get_f32(3), args.get_f32(4)) {
+        rig.set_angles_deg(yaw_deg, pitch_deg);
+    }
+    rig.anchor = Some(Vec3::new(x, y, z));
+    output.set(format!(
+        "Camera pinned at ({x:.1}, {y:.1}, {z:.1}), yaw: {:.1}°, pitch: {:.1}°",
+        rig.yaw.to_degrees(),
+        rig.pitch.to_degrees()
+    ));
+}
+
+fn follow_camera(mut rig: Single<&mut CameraRig>, mut output: ResMut<CommandOutput>) {
+    rig.anchor = None;
+    output.set("Camera follows the character again");
+}
+
 const MIN_THIRD_PERSON_DIST: f32 = 1.2;
 const MAX_ZOOM_DIST: f32 = 36.0;
 const ZOOM_STEP: f32 = 2.0;
@@ -212,6 +245,12 @@ fn sync_camera_transform(
     let (mut rig, mut cam_transform) = camera_query.into_inner();
     let cam_yaw_rot = Quat::from_rotation_y(rig.yaw);
     let cam_pitch_rot = Quat::from_rotation_x(rig.pitch);
+
+    if let Some(anchor) = rig.anchor {
+        cam_transform.translation = anchor;
+        cam_transform.rotation = cam_yaw_rot * cam_pitch_rot;
+        return;
+    }
 
     let target = rig
         .target
@@ -418,5 +457,82 @@ mod tests {
             occluded_distance(MIN_CAMERA_CLIP + CAMERA_CLIP_MARGIN),
             MIN_CAMERA_CLIP
         );
+    }
+
+    fn place(args: Vec<String>, start: CameraRig) -> (Option<Vec3>, f32, f32, Option<String>) {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(CommandArgs { args })
+            .init_resource::<CommandOutput>();
+        let entity = app.world_mut().spawn(start).id();
+        let system = app.world_mut().register_system(place_camera);
+        app.world_mut().run_system(system).unwrap();
+        let rig = app.world().get::<CameraRig>(entity).unwrap();
+        let pinned = (rig.anchor, rig.yaw, rig.pitch);
+        let output = app.world_mut().resource_mut::<CommandOutput>().take();
+        (pinned.0, pinned.1, pinned.2, output)
+    }
+
+    #[test]
+    fn place_camera_pins_the_world_point_and_angles() {
+        let (anchor, yaw, pitch, _) = place(
+            vec![
+                "10".to_string(),
+                "5".to_string(),
+                "-30".to_string(),
+                "90".to_string(),
+                "-45".to_string(),
+            ],
+            CameraRig::default(),
+        );
+        assert_eq!(anchor, Some(Vec3::new(10.0, 5.0, -30.0)));
+        assert!((yaw - 90f32.to_radians()).abs() < 1e-6);
+        assert!((pitch - (-45f32).to_radians()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn place_camera_keeps_the_current_angles_without_a_direction() {
+        let start = CameraRig {
+            yaw: 0.5,
+            pitch: -0.3,
+            ..default()
+        };
+        let (anchor, yaw, pitch, _) = place(
+            vec!["1".to_string(), "2".to_string(), "3".to_string()],
+            start,
+        );
+        assert_eq!(anchor, Some(Vec3::new(1.0, 2.0, 3.0)));
+        assert!((yaw - 0.5).abs() < 1e-6, "yaw is left alone when no direction is given");
+        assert!((pitch + 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn place_camera_without_a_position_leaves_the_rig_alone() {
+        let (anchor, _, _, output) = place(
+            vec!["1".to_string(), "2".to_string()],
+            CameraRig::default(),
+        );
+        assert_eq!(anchor, None, "an incomplete position must not pin the camera");
+        assert_eq!(
+            output.as_deref(),
+            Some("Usage: place_camera <x> <y> <z> [yaw_deg] [pitch_deg]"),
+            "a short command must report the usage"
+        );
+    }
+
+    #[test]
+    fn follow_camera_releases_the_anchor() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).init_resource::<CommandOutput>();
+        let entity = app
+            .world_mut()
+            .spawn(CameraRig {
+                anchor: Some(Vec3::X),
+                ..default()
+            })
+            .id();
+        let system = app.world_mut().register_system(follow_camera);
+        app.world_mut().run_system(system).unwrap();
+        assert_eq!(app.world().get::<CameraRig>(entity).unwrap().anchor, None);
     }
 }

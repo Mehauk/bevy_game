@@ -89,12 +89,24 @@ impl WakeTrail {
     fn settle(&mut self) {
         let mut arc = 0.0;
         let mut last: Option<Vec2> = None;
-        for node in self.nodes.iter_mut() {
+        for index in 0..self.nodes.len() {
             if let Some(behind) = last {
-                arc += behind.distance(node.position);
+                arc += behind.distance(self.nodes[index].position);
             }
-            node.arc = arc;
-            last = Some(node.position);
+            self.nodes[index].arc = arc;
+            last = Some(self.nodes[index].position);
+            let forward = match index {
+                0 => self
+                    .nodes
+                    .get(1)
+                    .map(|behind| self.nodes[0].position - behind.position),
+                _ => Some(self.nodes[index - 1].position - self.nodes[index].position),
+            };
+            if let Some(step) = forward
+                && step.length_squared() > 1.0e-8
+            {
+                self.nodes[index].tangent = step.normalize();
+            }
         }
     }
 
@@ -454,6 +466,21 @@ mod tests {
         assert_eq!(nodes[0].arc, 0.0, "the bow is the zero of the trail");
         assert_eq!(nodes[1].arc, 4.0);
         assert_eq!(nodes[2].arc, 8.0, "the arc follows the corner the mover turned");
+    }
+
+    #[test]
+    fn the_wake_runs_along_the_path_not_a_stale_heading() {
+        let mut app = app_with(rig());
+        app.update();
+
+        sail(&mut app, 4.0, 0.0);
+        let nodes = trail_of(&mut app);
+        assert_eq!(nodes[0].position, Vec2::new(4.0, 0.0));
+        assert_eq!(
+            nodes[0].tangent,
+            Vec2::X,
+            "a mover that slides east leaves an east-running wake, even while it still faces north"
+        );
     }
 
     #[test]

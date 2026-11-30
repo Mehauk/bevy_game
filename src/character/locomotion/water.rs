@@ -4,12 +4,11 @@ use bevy::prelude::*;
 use super::MovementInput;
 use super::land::accelerate_toward;
 use super::state::classify_water_state;
-use crate::character::WaterPhysics;
 use crate::character::camera_relative_direction;
 use crate::character::camera_relative_direction_3d;
 use crate::character::types::{Character, GroundState, MovementState, SubmersionState};
 
-const FLOAT_TARGET_DEPTH: f32 = 1.2;
+const FLOAT_GRAVITY_SCALE: f32 = 1.0;
 const BREACH_MAX_DEPTH: f32 = 1.5;
 const SWIM_SPRINT_SCALE: f32 = 1.6;
 
@@ -21,31 +20,6 @@ fn breach_fires(
     depth: f32,
 ) -> bool {
     jumping && !held_last_frame && grounded && cooldown_left <= 0.0 && depth <= BREACH_MAX_DEPTH
-}
-
-fn buoyancy_accel(water: &WaterPhysics, depth: f32, vertical_velocity: f32) -> f32 {
-    let lift = water.buoy_stiffness * (depth - FLOAT_TARGET_DEPTH).max(0.0);
-    (lift - water.buoy_damping * vertical_velocity)
-        .clamp(-water.buoy_max_accel, water.buoy_max_accel)
-}
-
-fn drag_toward_zero(value: f32, drag: f32, dt: f32) -> f32 {
-    let loss = drag * value * value * dt;
-    if loss >= value.abs() {
-        0.0
-    } else {
-        value - value.signum() * loss
-    }
-}
-
-fn drag_toward(value: f32, target: f32, drag: f32, dt: f32) -> f32 {
-    let relative = value - target;
-    let loss = drag * relative * relative * dt;
-    if loss >= relative.abs() {
-        target
-    } else {
-        value - relative.signum() * loss
-    }
 }
 
 fn sprint_scale(sprinting: bool) -> f32 {
@@ -71,7 +45,7 @@ pub(crate) fn move_in_water(
     dt: f32,
 ) -> MovementState {
     let water = &character.water;
-    gravity_scale.0 = 0.0;
+    gravity_scale.0 = FLOAT_GRAVITY_SCALE;
 
     if breach_fires(
         input.jumping,
@@ -103,24 +77,7 @@ pub(crate) fn move_in_water(
 
     if diving {
         velocity.y += steer.y * water.swim_accel * dt;
-    }
-
-    if floating {
-        velocity.y += buoyancy_accel(water, submersion.depth, velocity.y) * dt;
-    } else if diving {
         velocity.y -= water.dive_accel * sprint_scale(input.sprinting) * dt;
-    } else {
-        velocity.y -= water.sink_accel * dt;
-    }
-
-    velocity.0 = Vec3::new(
-        drag_toward(velocity.x, water.current.x, water.drag, dt),
-        drag_toward_zero(velocity.y, water.drag, dt),
-        drag_toward(velocity.z, water.current.z, water.drag, dt),
-    );
-
-    if ground.is_grounded && !floating && velocity.y < 0.0 {
-        velocity.y = 0.0;
     }
 
     classify_water_state(diving, floating, moving)
@@ -130,49 +87,75 @@ pub(crate) fn move_in_water(
 mod tests {
     use super::*;
 
-    #[test]
-    fn buoyancy_lifts_only_from_below_the_float_line() {
-        let water = WaterPhysics::default();
-        assert_eq!(buoyancy_accel(&water, FLOAT_TARGET_DEPTH, 0.0), 0.0);
-        assert!(
-            buoyancy_accel(&water, FLOAT_TARGET_DEPTH - 0.3, 0.0) <= 0.0,
-            "buoyancy never pulls you under"
+    fn input() -> MovementInput {
+        MovementInput {
+            move_vec: Vec2::ZERO,
+            sprinting: false,
+            jumping: false,
+            crouching: false,
+            orienting: false,
+            yaw: 0.0,
+            pitch: 0.0,
+        }
+    }
+
+    fn swim(input: MovementInput, velocity: &mut LinearVelocity) -> MovementState {
+        let character = Character::default();
+        let mut ground = GroundState::default();
+        let submersion = SubmersionState {
+            depth: 2.0,
+            water_height: 1.1,
+        };
+        let mut gravity = GravityScale(3.5);
+        let state = move_in_water(
+            &character,
+            &mut ground,
+            &submersion,
+            &input,
+            velocity,
+            &mut gravity,
+            1.0 / 60.0,
         );
-        assert!(buoyancy_accel(&water, 2.0, 0.0) > 0.0, "deep means lifted");
         assert_eq!(
-            buoyancy_accel(&water, 100.0, 0.0),
-            water.buoy_max_accel,
-            "a hard clamp stops the spring launching you"
+            gravity.0, FLOAT_GRAVITY_SCALE,
+            "the water takes over with ordinary gravity, not the gamey air gravity"
         );
-        assert!(
-            buoyancy_accel(&water, FLOAT_TARGET_DEPTH, 5.0) < 0.0,
-            "damping opposes a rise"
+        state
+    }
+
+    #[test]
+    fn letting_go_leaves_the_sinking_to_the_water() {
+        let mut velocity = LinearVelocity::ZERO;
+        assert_eq!(swim(input(), &mut velocity), MovementState::Sinking);
+        assert_eq!(
+            velocity.0,
+            Vec3::ZERO,
+            "no fake sink acceleration is stacked on top of gravity"
         );
     }
 
     #[test]
-    fn drag_bleeds_speed_without_crossing_zero() {
-        assert_eq!(drag_toward_zero(0.0, 0.15, 0.016), 0.0);
+    fn swimming_thrust_stays_horizontal() {
+        let mut velocity = LinearVelocity::ZERO;
+        let moving = MovementInput {
+            move_vec: Vec2::Y,
+            jumping: true,
+            ..input()
+        };
+        assert_eq!(swim(moving, &mut velocity), MovementState::Swimming);
+        assert!(velocity.z < 0.0, "the swim drives you where the camera looks");
+        assert_eq!(velocity.y, 0.0, "lift is not the locomotion's business");
+    }
 
-        let plunge = drag_toward_zero(10.0, 0.15, 1.0 / 64.0);
-        assert!(plunge > 0.0 && plunge < 9.9, "a fast entry bleeds hard");
-
-        let glide = drag_toward_zero(0.2, 0.15, 1.0 / 64.0);
-        assert!(
-            glide > 0.0 && glide < 0.2,
-            "a slow glide still loses something"
-        );
-        assert!(
-            plunge / 10.0 < glide / 0.2,
-            "drag bites harder the faster you go"
-        );
-
-        assert!(drag_toward_zero(-10.0, 0.15, 1.0 / 64.0) > -10.0);
-        assert_eq!(
-            drag_toward_zero(0.01, 0.15, 1000.0),
-            0.0,
-            "a step bigger than the speed stops at zero, never past it"
-        );
+    #[test]
+    fn crouching_pushes_you_down() {
+        let mut velocity = LinearVelocity::ZERO;
+        let diving = MovementInput {
+            crouching: true,
+            ..input()
+        };
+        assert_eq!(swim(diving, &mut velocity), MovementState::Diving);
+        assert!(velocity.y < 0.0, "the dive stroke still belongs to the controls");
     }
 
     #[test]

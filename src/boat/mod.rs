@@ -1,7 +1,6 @@
 use std::f32::consts::TAU;
 
 use bevy::prelude::*;
-use world_water::SeaState;
 
 use crate::utils::registry::commands::{CommandAppExt, CommandArgs, CommandOutput, command};
 
@@ -70,6 +69,40 @@ impl Default for Boat {
     }
 }
 
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Waterline {
+    pub center: f32,
+    pub bow: f32,
+    pub stern: f32,
+    pub starboard: f32,
+    pub port: f32,
+}
+
+impl Default for Waterline {
+    fn default() -> Self {
+        Self {
+            center: f32::NEG_INFINITY,
+            bow: f32::NEG_INFINITY,
+            stern: f32::NEG_INFINITY,
+            starboard: f32::NEG_INFINITY,
+            port: f32::NEG_INFINITY,
+        }
+    }
+}
+
+pub fn waterline_probes(boat: &Boat) -> [Vec2; 5] {
+    let (side_x, side_z) = boat.heading.sin_cos();
+    let forward = Vec2::new(side_x, side_z);
+    let starboard = Vec2::new(side_z, -side_x);
+    [
+        boat.position,
+        boat.position + forward * (HULL_LENGTH * 0.5),
+        boat.position - forward * (HULL_LENGTH * 0.5),
+        boat.position + starboard * (HULL_BEAM * 0.5),
+        boat.position - starboard * (HULL_BEAM * 0.5),
+    ]
+}
+
 fn axis(unit: f32, half: f32, bulge: f32) -> f32 {
     if unit.abs() < 1.0e-6 {
         return 0.0;
@@ -123,13 +156,6 @@ pub fn tilt_angles(bow: f32, stern: f32, starboard: f32, port: f32) -> (f32, f32
     )
 }
 
-fn open_water_height(sea: &SeaState, x: f32, z: f32, time: f32) -> f32 {
-    let swell = sea
-        .fft_swell_height_at(x, z, time)
-        .unwrap_or_else(|| sea.effective_swells().height_at(x, z, time));
-    sea.sea_level + swell
-}
-
 pub(super) fn register(app: &mut App) {
     app.init_resource::<BoatFleet>()
         .add_systems(Startup, spawn_fleet)
@@ -145,6 +171,7 @@ fn spawn_fleet(mut commands: Commands, asset_server: Res<AssetServer>) {
     );
     commands.spawn((
         Boat::default(),
+        Waterline::default(),
         WorldAssetRoot(scene),
         Visibility::default(),
         Name::new("Ship Pinnace"),
@@ -154,13 +181,11 @@ fn spawn_fleet(mut commands: Commands, asset_server: Res<AssetServer>) {
 
 fn sail_fleet(
     time: Res<Time>,
-    sea: Res<SeaState>,
     fleet: Res<BoatFleet>,
-    mut boats: Query<(&mut Boat, &mut Transform, &mut Visibility)>,
+    mut boats: Query<(&mut Boat, &Waterline, &mut Transform, &mut Visibility)>,
 ) {
     let dt = time.delta_secs();
-    let now = time.elapsed_secs();
-    for (mut boat, mut transform, mut visibility) in &mut boats {
+    for (mut boat, waterline, mut transform, mut visibility) in &mut boats {
         *visibility = if fleet.enabled {
             Visibility::Visible
         } else {
@@ -174,23 +199,15 @@ fn sail_fleet(
         boat.heading = circuit_heading(boat.course, fleet.half, fleet.bulge);
         boat.position = circuit_point(boat.course, fleet.half, fleet.bulge);
 
-        let (side_x, side_z) = boat.heading.sin_cos();
-        let forward = Vec2::new(side_x, side_z);
-        let starboard = Vec2::new(side_z, -side_x);
-        let probe = |offset: Vec2| {
-            let at = boat.position + offset;
-            open_water_height(&sea, at.x, at.y, now)
-        };
-        let center = probe(Vec2::ZERO);
-        let bow = probe(forward * (HULL_LENGTH * 0.5));
-        let stern = probe(-forward * (HULL_LENGTH * 0.5));
-        let wide = probe(starboard * (HULL_BEAM * 0.5));
-        let narrow = probe(-starboard * (HULL_BEAM * 0.5));
-
-        let (ride, ride_velocity) = float_step(boat.ride, boat.ride_velocity, center, dt);
+        let (ride, ride_velocity) = float_step(boat.ride, boat.ride_velocity, waterline.center, dt);
         boat.ride = ride;
         boat.ride_velocity = ride_velocity;
-        let (pitch, roll) = tilt_angles(bow, stern, wide, narrow);
+        let (pitch, roll) = tilt_angles(
+            waterline.bow,
+            waterline.stern,
+            waterline.starboard,
+            waterline.port,
+        );
         boat.pitch = pitch;
         boat.roll = roll;
 
@@ -303,11 +320,31 @@ mod tests {
     }
 
     #[test]
-    fn the_ship_rides_the_swell_of_the_sea() {
-        let mut sea = SeaState::default();
-        sea.swells_enabled = false;
-        sea.fft_enabled = false;
-        sea.sea_level = 0.0;
-        assert_eq!(open_water_height(&sea, 10.0, -20.0, 3.0), 0.0);
+    fn the_hull_is_probed_at_its_four_extremes() {
+        let boat = Boat {
+            position: Vec2::new(100.0, 50.0),
+            heading: 0.0,
+            ..default()
+        };
+        let [center, bow, stern, starboard, port] = waterline_probes(&boat);
+        assert_eq!(center, Vec2::new(100.0, 50.0));
+        assert!(
+            (bow - stern).length() > HULL_LENGTH * 0.9,
+            "the fore-and-aft probes span the hull"
+        );
+        assert!(
+            (starboard - port).length() > HULL_BEAM * 0.9,
+            "the athwart probes span the beam"
+        );
+        assert!(
+            bow.y > center.y && stern.y < center.y,
+            "heading 0 runs along z"
+        );
+        assert!(
+            (bow.x - center.x).abs() < 1e-4 && (stern.x - center.x).abs() < 1e-4,
+            "a heading of zero keeps the ship on its x"
+        );
+        assert!((starboard.y - 50.0).abs() < 1e-4);
+        assert!((port.y - 50.0).abs() < 1e-4);
     }
 }

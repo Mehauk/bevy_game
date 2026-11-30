@@ -6,8 +6,10 @@ use crate::input::InputUpdateSystems;
 use crate::state::PlayState;
 
 mod body_foam;
+mod boat_float;
 mod boat_wakes;
 mod bridges;
+mod buoyancy;
 mod currents;
 mod debug_views;
 mod distance_field;
@@ -51,6 +53,7 @@ impl Plugin for IntegrationPlugin {
         );
 
         body_foam::register(app);
+        boat_float::register(app);
         boat_wakes::register(app);
         currents::register(app);
         debug_views::register(app);
@@ -60,6 +63,7 @@ impl Plugin for IntegrationPlugin {
         menu_wiring::register(app);
         post_process::register(app);
         bridges::register(app);
+        buoyancy::register(app);
         distance_field::register(app);
         flood_sim::register(app);
         ripples::register(app);

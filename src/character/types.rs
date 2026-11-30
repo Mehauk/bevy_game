@@ -54,26 +54,14 @@ impl Character {
 #[derive(Clone, Copy, Debug)]
 pub struct WaterPhysics {
     pub swim_accel: f32,
-    pub drag: f32,
-    pub buoy_stiffness: f32,
-    pub buoy_damping: f32,
-    pub buoy_max_accel: f32,
-    pub sink_accel: f32,
     pub dive_accel: f32,
-    pub current: Vec3,
 }
 
 impl Default for WaterPhysics {
     fn default() -> Self {
         Self {
             swim_accel: 10.0,
-            drag: 0.15,
-            buoy_stiffness: 24.0,
-            buoy_damping: 6.0,
-            buoy_max_accel: 24.0,
-            sink_accel: 0.8,
             dive_accel: 3.0,
-            current: Vec3::ZERO,
         }
     }
 }

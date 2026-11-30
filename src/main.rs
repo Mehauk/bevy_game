@@ -1,4 +1,5 @@
 mod boat;
+mod buoyancy;
 mod camera;
 mod character;
 mod commands;
@@ -28,6 +29,7 @@ use bevy_shader_kit::ShaderKitPlugin;
 use world_water::WaterPlugin;
 
 use boat::BoatPlugin;
+use buoyancy::BuoyancyPlugin;
 use camera::CameraPlugin;
 use character::CharacterPlugin;
 use commands::CommandsPlugin;
@@ -59,6 +61,7 @@ fn main() {
             DefaultPlugins,
             BrpExtrasPlugin::default(),
             PhysicsPlugins::default(),
+            BuoyancyPlugin,
             BMSPlugin,
             FpsOverlayPlugin::default(),
             CommandsPlugin,

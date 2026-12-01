@@ -99,33 +99,24 @@ fn spawn_translation(ground_height: f32) -> Vec3 {
     Vec3::new(0.0, ground_height + CHARACTER_SPAWN_OFFSET_Y, 0.0)
 }
 
-fn setup_character(world: &mut World) {
-    let capsule_mesh = world
-        .resource_mut::<Assets<Mesh>>()
-        .add(Capsule3d::new(CAPSULE_RADIUS, CAPSULE_HEIGHT));
-    let visor_mesh = world
-        .resource_mut::<Assets<Mesh>>()
-        .add(Cuboid::new(0.45, 0.18, 0.2));
-    let body_mat = world
-        .resource_mut::<Assets<StandardMaterial>>()
-        .add(Color::srgb(0.2, 0.45, 0.85));
-    let visor_mat = world
-        .resource_mut::<Assets<StandardMaterial>>()
-        .add(Color::srgb(0.1, 0.12, 0.18));
+fn setup_character(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    ground_height: Option<Res<SpawnGroundHeight>>,
+) {
+    let capsule_mesh = meshes.add(Capsule3d::new(CAPSULE_RADIUS, CAPSULE_HEIGHT));
+    let visor_mesh = meshes.add(Cuboid::new(0.45, 0.18, 0.2));
+    let body_mat = materials.add(Color::srgb(0.2, 0.45, 0.85));
+    let visor_mat = materials.add(Color::srgb(0.1, 0.12, 0.18));
 
-    let spawn_translation = spawn_translation(
-        world
-            .get_resource::<SpawnGroundHeight>()
-            .map_or(0.0, |height| height.0),
-    );
+    let spawn_translation = spawn_translation(ground_height.map_or(0.0, |height| height.0));
 
-    let mut char_entity = world
-        .spawn_scene(bsn! {
-            Character
-            Transform::from_translation(spawn_translation)
-            Visibility::default()
-        })
-        .unwrap();
+    let mut char_entity = commands.spawn_scene(bsn! {
+        Character
+        Transform::from_translation(spawn_translation)
+        Visibility::default()
+    });
 
     let entity_id = char_entity.id();
 

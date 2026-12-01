@@ -135,23 +135,86 @@ fn enabled_sorted<'a>(modifications: &'a [ShaderModification]) -> Vec<&'a Shader
     active
 }
 
+#[derive(Clone, Debug)]
+struct Import {
+    module: String,
+    names: Vec<String>,
+}
+
+fn parse_import(line: &str) -> Option<Import> {
+    let body = line
+        .trim()
+        .strip_prefix("import")?
+        .trim()
+        .trim_end_matches(';')
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if body.is_empty() {
+        return None;
+    }
+    if let Some(open) = body.find("::{") {
+        let names = body[open + 3..]
+            .trim()
+            .trim_end_matches('}')
+            .split(',')
+            .map(|name| name.trim())
+            .filter(|name| !name.is_empty())
+            .map(|name| name.to_string())
+            .collect();
+        return Some(Import {
+            module: body[..open].trim_end().to_string(),
+            names,
+        });
+    }
+    let (module, name) = match body.rsplit_once("::") {
+        Some((module, name)) => (module, name),
+        None => ("", body.as_str()),
+    };
+    Some(Import {
+        module: module.to_string(),
+        names: vec![name.to_string()],
+    })
+}
+
+fn render_import(import: &Import) -> String {
+    if import.module.is_empty() {
+        return format!("import {};", import.names.join(", "));
+    }
+    if import.names.len() == 1 {
+        return format!("import {}::{};", import.module, import.names[0]);
+    }
+    format!("import {}::{{{}}};", import.module, import.names.join(", "))
+}
+
+fn merge_imports<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut merged: Vec<Import> = Vec::new();
+    for line in lines {
+        let Some(parsed) = parse_import(line) else {
+            continue;
+        };
+        match merged
+            .iter_mut()
+            .find(|existing| existing.module == parsed.module)
+        {
+            Some(existing) => {
+                for name in parsed.names {
+                    if !existing.names.contains(&name) {
+                        existing.names.push(name);
+                    }
+                }
+            }
+            None => merged.push(parsed),
+        }
+    }
+    merged.iter().map(render_import).collect()
+}
+
 pub fn compose_wesl(
     blueprint: &ShaderBlueprint,
     modifications: &[ShaderModification],
 ) -> ComposedShader {
     let active = enabled_sorted(modifications);
-
-    let mut imports: Vec<&str> = Vec::new();
-    let mut candidates: Vec<&str> = blueprint.imports.iter().copied().collect();
-    for modification in &active {
-        candidates.extend(modification.imports.iter().map(|line| line.as_str()));
-    }
-    for line in candidates {
-        let trimmed = line.trim();
-        if !trimmed.is_empty() && !imports.contains(&trimmed) {
-            imports.push(trimmed);
-        }
-    }
 
     let mut declarations: Vec<String> = blueprint
         .declarations
@@ -214,9 +277,15 @@ pub fn compose_wesl(
         }
     }
     let buffer = params.buffer();
-    if !params.is_empty() && !imports.contains(&DYNAMIC_PARAMS_IMPORT) {
-        imports.push(DYNAMIC_PARAMS_IMPORT);
+
+    let mut candidates: Vec<&str> = blueprint.imports.iter().copied().collect();
+    for modification in &active {
+        candidates.extend(modification.imports.iter().map(|line| line.as_str()));
     }
+    if !params.is_empty() {
+        candidates.push(DYNAMIC_PARAMS_IMPORT);
+    }
+    let imports = merge_imports(candidates);
 
     let mut source = String::new();
     for line in &imports {
@@ -688,7 +757,8 @@ mod tests {
             source
                 .replace("bevy_shader_kit::shaders::", "package::shaders::")
                 .split_whitespace()
-                .collect()
+                .collect::<String>()
+                .replace(",}", "}")
         };
         assert_eq!(
             glue(&composed),

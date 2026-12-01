@@ -5,7 +5,6 @@ import package::shaders::sdf::volume::{
 
 struct DistanceFieldViewUniform {
     volume: SdfVolume,
-    time: f32,
     glow_range: f32,
     clay_alpha: f32,
 }

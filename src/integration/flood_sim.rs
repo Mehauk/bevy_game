@@ -1,6 +1,9 @@
 use bevy::prelude::*;
 use bevy_shader_kit::{WaterMaterial, WetSandMaterial, WorldField};
-use world_water::{FloodField, SeaState, WaterSurface, WetSandSurface, scalar_field_image};
+use world_water::{
+    FloodField, SeaState, WaterSurface, WetSandSurface, scalar_field_image, scalar_field_matches,
+    write_scalar_field,
+};
 
 use crate::terrain::Terrain;
 use crate::utils::registry::commands::{CommandAppExt, CommandArgs, CommandOutput, command};
@@ -45,9 +48,10 @@ fn reset_flood_field(
 }
 
 fn rain_falls(rain: Res<Rain>, time: Res<Time<Virtual>>, mut field: ResMut<FloodField>) {
-    if rain.rate > 0.0 {
-        field.rain(rain.rate, time.delta_secs());
+    if rain.rate <= 0.0 || time.delta_secs() <= 0.0 {
+        return;
     }
+    field.rain(rain.rate, time.delta_secs());
 }
 
 fn step_flood_field(
@@ -56,6 +60,9 @@ fn step_flood_field(
     sea_state: Res<SeaState>,
     mut field: ResMut<FloodField>,
 ) {
+    if time.delta_secs() <= 0.0 {
+        return;
+    }
     field.step(&*terrain, sea_state.sea_level, time.delta_secs());
 }
 
@@ -65,17 +72,20 @@ fn upload_flood_depth(
     mut water_materials: ResMut<Assets<WaterMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut held: Local<Option<(Handle<Image>, UVec2)>>,
+    mut seen: Local<u64>,
+    mut scratch: Local<Vec<f32>>,
 ) {
-    if !field.is_simulated() || !field.is_changed() {
+    if !field.is_simulated() || *seen == field.revision() {
         return;
     }
+    *seen = field.revision();
     let Some(surface) = surface else {
         return;
     };
-    let rendered = field.render_depths();
+    field.render_depths_into(&mut scratch);
     let fresh = held.as_ref().is_none_or(|(_, res)| *res != field.resolution);
     if fresh {
-        let handle = images.add(scalar_field_image(field.resolution, &rendered));
+        let handle = images.add(scalar_field_image(field.resolution, &scratch));
         *held = Some((handle.clone(), field.resolution));
         if let Some(mut material) = water_materials.get_mut(&surface.material) {
             material.extension.flood_field = WorldField {
@@ -86,14 +96,16 @@ fn upload_flood_depth(
         }
         return;
     }
-    if let Some((handle, _)) = held.as_ref()
-        && let Some(mut image) = images.get_mut(handle)
+    let Some((handle, _)) = held.as_ref() else {
+        return;
+    };
+    if !images
+        .get(handle)
+        .is_some_and(|image| scalar_field_matches(image, &scratch))
     {
-        let bytes: Vec<u8> = rendered
-            .iter()
-            .flat_map(|depth| depth.to_le_bytes())
-            .collect();
-        image.data = Some(bytes);
+        if let Some(mut image) = images.get_mut(handle) {
+            write_scalar_field(&mut image, &scratch);
+        }
     }
 }
 
@@ -103,10 +115,12 @@ fn upload_flood_wetness(
     mut sand_materials: ResMut<Assets<WetSandMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut held: Local<Option<(Handle<Image>, UVec2)>>,
+    mut seen: Local<u64>,
 ) {
-    if !field.is_simulated() || !field.is_changed() {
+    if !field.is_simulated() || *seen == field.revision() {
         return;
     }
+    *seen = field.revision();
     let Some(surface) = surface else {
         return;
     };
@@ -123,15 +137,16 @@ fn upload_flood_wetness(
         }
         return;
     }
-    if let Some((handle, _)) = held.as_ref()
-        && let Some(mut image) = images.get_mut(handle)
+    let Some((handle, _)) = held.as_ref() else {
+        return;
+    };
+    if !images
+        .get(handle)
+        .is_some_and(|image| scalar_field_matches(image, field.wetness()))
     {
-        let bytes: Vec<u8> = field
-            .wetness()
-            .iter()
-            .flat_map(|value| value.to_le_bytes())
-            .collect();
-        image.data = Some(bytes);
+        if let Some(mut image) = images.get_mut(handle) {
+            write_scalar_field(&mut image, field.wetness());
+        }
     }
 }
 
@@ -241,6 +256,27 @@ mod tests {
         }
         let field = app.world().resource::<FloodField>();
         assert!(field.depths().iter().all(|depth| *depth == 0.0));
+    }
+
+    #[test]
+    fn a_dry_sky_leaves_the_field_at_the_same_revision() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(100),
+            ))
+            .insert_resource(dry_field())
+            .init_resource::<Rain>()
+            .add_systems(FixedUpdate, rain_falls);
+        let settled = app.world().resource::<FloodField>().revision();
+        for _ in 0..10 {
+            app.update();
+        }
+        assert_eq!(
+            app.world().resource::<FloodField>().revision(),
+            settled,
+            "nothing fell, so nothing needs repainting"
+        );
     }
 
     fn run_command(app: &mut App, name: &str, args: Vec<String>) -> Option<String> {

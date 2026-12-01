@@ -48,66 +48,20 @@ impl Default for BoatFleet {
     }
 }
 
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct Boat {
     pub course: f32,
     pub heading: f32,
     pub position: Vec2,
-    pub ride: f32,
-    pub ride_velocity: f32,
-    pub pitch: f32,
-    pub roll: f32,
-    pub pitch_velocity: f32,
-    pub roll_velocity: f32,
 }
 
-impl Default for Boat {
-    fn default() -> Self {
-        Self {
-            course: 0.0,
-            heading: 0.0,
-            position: Vec2::ZERO,
-            ride: f32::NEG_INFINITY,
-            ride_velocity: 0.0,
-            pitch: 0.0,
-            roll: 0.0,
-            pitch_velocity: 0.0,
-            roll_velocity: 0.0,
-        }
-    }
-}
-
-#[derive(Component, Clone, Copy, Debug)]
-pub struct Waterline {
-    pub center: f32,
-    pub bow: f32,
-    pub stern: f32,
-    pub starboard: f32,
-    pub port: f32,
-}
-
-impl Default for Waterline {
-    fn default() -> Self {
-        Self {
-            center: f32::NEG_INFINITY,
-            bow: f32::NEG_INFINITY,
-            stern: f32::NEG_INFINITY,
-            starboard: f32::NEG_INFINITY,
-            port: f32::NEG_INFINITY,
-        }
-    }
-}
-
-pub fn waterline_probes(boat: &Boat) -> [Vec2; 5] {
-    let (side_x, side_z) = boat.heading.sin_cos();
-    let forward = Vec2::new(side_x, side_z);
-    let starboard = Vec2::new(side_z, -side_x);
+pub fn hull_probes() -> [Vec3; 5] {
     [
-        boat.position,
-        boat.position + forward * (HULL_LENGTH * 0.5),
-        boat.position - forward * (HULL_LENGTH * 0.5),
-        boat.position + starboard * (HULL_BEAM * 0.5),
-        boat.position - starboard * (HULL_BEAM * 0.5),
+        Vec3::ZERO,
+        Vec3::new(0.0, 0.0, HULL_LENGTH * 0.5),
+        Vec3::new(0.0, 0.0, -HULL_LENGTH * 0.5),
+        Vec3::new(HULL_BEAM * 0.5, 0.0, 0.0),
+        Vec3::new(-HULL_BEAM * 0.5, 0.0, 0.0),
     ]
 }
 
@@ -202,7 +156,6 @@ fn spawn_fleet(mut commands: Commands, asset_server: Res<AssetServer>, fleet: Re
     boat.heading = circuit_heading(0.0, fleet.half, fleet.bulge);
     commands.spawn((
         boat,
-        Waterline::default(),
         WorldAssetRoot(scene),
         Visibility::default(),
         Name::new("Ship Pinnace"),
@@ -213,10 +166,10 @@ fn spawn_fleet(mut commands: Commands, asset_server: Res<AssetServer>, fleet: Re
 fn sail_fleet(
     time: Res<Time>,
     fleet: Res<BoatFleet>,
-    mut boats: Query<(&mut Boat, &Waterline, &mut Transform, &mut Visibility)>,
+    mut boats: Query<(&mut Boat, &mut Visibility)>,
 ) {
     let dt = time.delta_secs();
-    for (mut boat, waterline, mut transform, mut visibility) in &mut boats {
+    for (mut boat, mut visibility) in &mut boats {
         *visibility = if fleet.enabled {
             Visibility::Visible
         } else {
@@ -229,27 +182,6 @@ fn sail_fleet(
         boat.course = circuit_step(boat.course, fleet.half, fleet.bulge, fleet.speed * dt);
         boat.heading = circuit_heading(boat.course, fleet.half, fleet.bulge);
         boat.position = circuit_point(boat.course, fleet.half, fleet.bulge);
-
-        let (ride, ride_velocity) = float_step(boat.ride, boat.ride_velocity, waterline.center, dt);
-        let (wanted_pitch, wanted_roll) = tilt_angles(
-            waterline.bow,
-            waterline.stern,
-            waterline.starboard,
-            waterline.port,
-        );
-        let (pitch, pitch_velocity) = pitch_step(boat.pitch, boat.pitch_velocity, wanted_pitch, dt);
-        let (roll, roll_velocity) = roll_step(boat.roll, boat.roll_velocity, wanted_roll, dt);
-        boat.ride = ride;
-        boat.ride_velocity = ride_velocity;
-        boat.pitch = pitch;
-        boat.roll = roll;
-        boat.pitch_velocity = pitch_velocity;
-        boat.roll_velocity = roll_velocity;
-
-        transform.translation = Vec3::new(boat.position.x, boat.ride, boat.position.y);
-        transform.rotation = Quat::from_rotation_y(boat.heading)
-            * Quat::from_rotation_x(pitch)
-            * Quat::from_rotation_z(roll);
     }
 }
 
@@ -393,13 +325,8 @@ mod tests {
 
     #[test]
     fn the_hull_is_probed_at_its_four_extremes() {
-        let boat = Boat {
-            position: Vec2::new(100.0, 50.0),
-            heading: 0.0,
-            ..default()
-        };
-        let [center, bow, stern, starboard, port] = waterline_probes(&boat);
-        assert_eq!(center, Vec2::new(100.0, 50.0));
+        let [center, bow, stern, starboard, port] = hull_probes();
+        assert_eq!(center, Vec3::ZERO);
         assert!(
             (bow - stern).length() > HULL_LENGTH * 0.9,
             "the fore-and-aft probes span the hull"
@@ -408,15 +335,21 @@ mod tests {
             (starboard - port).length() > HULL_BEAM * 0.9,
             "the athwart probes span the beam"
         );
-        assert!(
-            bow.y > center.y && stern.y < center.y,
-            "heading 0 runs along z"
-        );
-        assert!(
-            (bow.x - center.x).abs() < 1e-4 && (stern.x - center.x).abs() < 1e-4,
-            "a heading of zero keeps the ship on its x"
-        );
-        assert!((starboard.y - 50.0).abs() < 1e-4);
-        assert!((port.y - 50.0).abs() < 1e-4);
+        assert!(bow.z > 0.0 && stern.z < 0.0, "the bow sits forward");
+        assert!(starboard.x > 0.0 && port.x < 0.0, "starboard sits to starboard");
+        for probe in hull_probes() {
+            assert_eq!(probe.y, 0.0, "every probe rides the keel line");
+        }
+    }
+
+    #[test]
+    fn a_heading_turns_the_hull_with_its_probes() {
+        let heading = std::f32::consts::FRAC_PI_2;
+        let rotation = Quat::from_rotation_y(heading);
+        let [_, bow, _, starboard, _] = hull_probes();
+        let forward = rotation * bow;
+        let athwart = rotation * starboard;
+        assert!(forward.x.abs() > HULL_LENGTH * 0.49 && forward.z.abs() < 1e-3);
+        assert!(athwart.x.abs() < 1e-3 && athwart.z < 0.0, "a quarter turn puts starboard aft");
     }
 }

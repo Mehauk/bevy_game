@@ -2,6 +2,7 @@ use std::f32::consts::TAU;
 
 use bevy::prelude::*;
 
+use crate::utils::math::ease;
 use crate::utils::registry::commands::{CommandAppExt, CommandArgs, CommandOutput, command};
 use crate::utils::registry::debug_info::{DebugInfoAppExt, debug_info};
 
@@ -48,8 +49,7 @@ pub fn surge_at(severity: f32) -> f32 {
 }
 
 pub fn gloom_at(severity: f32) -> f32 {
-    let severity = severity.clamp(0.0, 1.0);
-    severity * severity * (3.0 - 2.0 * severity)
+    ease(severity.clamp(0.0, 1.0))
 }
 
 impl Default for Weather {

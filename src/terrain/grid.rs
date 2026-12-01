@@ -5,11 +5,8 @@ use std::sync::Arc;
 use bevy::prelude::*;
 
 use super::erosion;
-use super::terrain::TerrainConfig;
-
-pub(crate) fn mix(a: f32, b: f32, t: f32) -> f32 {
-    a * (1.0 - t) + b * t
-}
+use super::generator::TerrainConfig;
+use crate::utils::math::mix;
 
 fn sortable(level: f32) -> u32 {
     let bits = level.to_bits();
@@ -205,7 +202,7 @@ pub(crate) fn bilinear(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terrain::terrain::{Generator, TerrainConfig};
+    use crate::terrain::{Generator, TerrainConfig};
 
     fn asymmetric_grid(resolution: u32) -> HeightGrid {
         let texel = Vec2::splat(2.0);

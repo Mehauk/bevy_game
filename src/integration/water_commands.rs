@@ -4,27 +4,73 @@ use world_water::{DyeBand, SeaState, WaterSurface, flip_material_flag};
 
 use crate::utils::registry::commands::{CommandAppExt, CommandArgs, CommandOutput, command};
 
+macro_rules! material_flag_command {
+    ($app:expr, $name:ident, $desc:literal, $label:literal, $field:ident) => {
+        fn $name(
+            surface: Option<Res<WaterSurface>>,
+            mut materials: ResMut<Assets<WaterMaterial>>,
+            mut output: ResMut<CommandOutput>,
+        ) {
+            if let Some(text) =
+                flip_material_flag(surface.as_deref(), &mut materials, $label, |ext| {
+                    &mut ext.$field
+                })
+            {
+                output.set(text);
+            }
+        }
+        command!($app, $desc, $name);
+    };
+}
+
+macro_rules! sea_state_toggle_command {
+    ($app:expr, $name:ident, $desc:literal, $method:ident) => {
+        fn $name(mut sea_state: ResMut<SeaState>, mut output: ResMut<CommandOutput>) {
+            output.set(sea_state.$method());
+        }
+        command!($app, $desc, $name);
+    };
+}
+
 pub(super) fn register(app: &mut App) {
     command!(app, "Set the water level", set_water_level);
     command!(app, "Set the wave energy", set_wave_energy);
     command!(app, "Set the water dye color", set_water_color);
     command!(app, "Set the water refraction", set_water_refraction);
     command!(app, "Set the caustic strength", set_caustic_strength);
-    command!(app, "Toggle water ripples", toggle_water_ripples);
-    command!(app, "Toggle water foam", toggle_water_foam);
-    command!(app, "Toggle underwater light optics", toggle_water_optics);
-    command!(app, "Toggle body foam", toggle_water_body_foam);
-    command!(app, "Toggle surface detail", toggle_water_detail);
-    command!(app, "Toggle water dye", toggle_water_dye);
-    command!(app, "Toggle water caustics", toggle_water_caustics);
-    command!(app, "Toggle water refraction", toggle_water_refraction);
-    command!(app, "Toggle the tides", toggle_water_tides);
-    command!(app, "Toggle ocean swells", toggle_water_swells);
-    command!(app, "Toggle FFT water", toggle_water_fft);
+    material_flag_command!(app, toggle_water_ripples, "Toggle water ripples", "Water ripples", ripples);
+    material_flag_command!(app, toggle_water_foam, "Toggle water foam", "Water foam", foam);
+    material_flag_command!(
+        app,
+        toggle_water_optics,
+        "Toggle underwater light optics",
+        "Water optics",
+        optics
+    );
+    material_flag_command!(app, toggle_water_body_foam, "Toggle body foam", "Body foam", body_foam);
+    material_flag_command!(app, toggle_water_detail, "Toggle surface detail", "Water detail", detail);
+    material_flag_command!(app, toggle_water_dye, "Toggle water dye", "Water dye", dye);
+    material_flag_command!(
+        app,
+        toggle_water_caustics,
+        "Toggle water caustics",
+        "Water caustics",
+        caustics
+    );
+    material_flag_command!(
+        app,
+        toggle_water_refraction,
+        "Toggle water refraction",
+        "Water refraction",
+        refract
+    );
+    sea_state_toggle_command!(app, toggle_water_tides, "Toggle the tides", toggle_tides);
+    sea_state_toggle_command!(app, toggle_water_swells, "Toggle ocean swells", toggle_swells);
+    sea_state_toggle_command!(app, toggle_water_fft, "Toggle FFT water", toggle_fft);
     command!(app, "Set the FFT swell strength", set_swell_strength);
     command!(app, "Set the FFT chop strength", set_chop_strength);
-    command!(app, "Toggle wet sand", toggle_water_wetness);
-    command!(app, "Toggle coastal waves", toggle_water_coast);
+    sea_state_toggle_command!(app, toggle_water_wetness, "Toggle wet sand", toggle_wetness);
+    sea_state_toggle_command!(app, toggle_water_coast, "Toggle coastal waves", toggle_coast);
     command!(app, "Set the coastal swash height", set_coast_swash);
     command!(app, "Set the shore feather depth", set_feather_depth);
 }
@@ -96,153 +142,6 @@ fn set_caustic_strength(
         return;
     };
     output.set(sea_state.set_caustic_strength(strength));
-}
-
-fn toggle_water_ripples(
-    surface: Option<Res<WaterSurface>>,
-    mut materials: ResMut<Assets<WaterMaterial>>,
-    mut output: ResMut<CommandOutput>,
-) {
-    if let Some(text) =
-        flip_material_flag(surface.as_deref(), &mut materials, "Water ripples", |ext| {
-            &mut ext.ripples
-        })
-    {
-        output.set(text);
-    }
-}
-
-fn toggle_water_foam(
-    surface: Option<Res<WaterSurface>>,
-    mut materials: ResMut<Assets<WaterMaterial>>,
-    mut output: ResMut<CommandOutput>,
-) {
-    if let Some(text) =
-        flip_material_flag(surface.as_deref(), &mut materials, "Water foam", |ext| {
-            &mut ext.foam
-        })
-    {
-        output.set(text);
-    }
-}
-
-fn toggle_water_optics(
-    surface: Option<Res<WaterSurface>>,
-    mut materials: ResMut<Assets<WaterMaterial>>,
-    mut output: ResMut<CommandOutput>,
-) {
-    if let Some(text) =
-        flip_material_flag(surface.as_deref(), &mut materials, "Water optics", |ext| {
-            &mut ext.optics
-        })
-    {
-        output.set(text);
-    }
-}
-
-fn toggle_water_body_foam(
-    surface: Option<Res<WaterSurface>>,
-    mut materials: ResMut<Assets<WaterMaterial>>,
-    mut output: ResMut<CommandOutput>,
-) {
-    if let Some(text) =
-        flip_material_flag(surface.as_deref(), &mut materials, "Body foam", |ext| {
-            &mut ext.body_foam
-        })
-    {
-        output.set(text);
-    }
-}
-
-fn toggle_water_detail(
-    surface: Option<Res<WaterSurface>>,
-    mut materials: ResMut<Assets<WaterMaterial>>,
-    mut output: ResMut<CommandOutput>,
-) {
-    if let Some(text) =
-        flip_material_flag(surface.as_deref(), &mut materials, "Water detail", |ext| {
-            &mut ext.detail
-        })
-    {
-        output.set(text);
-    }
-}
-
-fn toggle_water_dye(
-    surface: Option<Res<WaterSurface>>,
-    mut materials: ResMut<Assets<WaterMaterial>>,
-    mut output: ResMut<CommandOutput>,
-) {
-    if let Some(text) =
-        flip_material_flag(surface.as_deref(), &mut materials, "Water dye", |ext| {
-            &mut ext.dye
-        })
-    {
-        output.set(text);
-    }
-}
-
-fn toggle_water_caustics(
-    surface: Option<Res<WaterSurface>>,
-    mut materials: ResMut<Assets<WaterMaterial>>,
-    mut output: ResMut<CommandOutput>,
-) {
-    if let Some(text) =
-        flip_material_flag(surface.as_deref(), &mut materials, "Water caustics", |ext| {
-            &mut ext.caustics
-        })
-    {
-        output.set(text);
-    }
-}
-
-fn toggle_water_refraction(
-    surface: Option<Res<WaterSurface>>,
-    mut materials: ResMut<Assets<WaterMaterial>>,
-    mut output: ResMut<CommandOutput>,
-) {
-    if let Some(text) =
-        flip_material_flag(surface.as_deref(), &mut materials, "Water refraction", |ext| {
-            &mut ext.refract
-        })
-    {
-        output.set(text);
-    }
-}
-
-fn toggle_water_tides(
-    mut sea_state: ResMut<SeaState>,
-    mut output: ResMut<CommandOutput>,
-) {
-    output.set(sea_state.toggle_tides());
-}
-
-fn toggle_water_swells(
-    mut sea_state: ResMut<SeaState>,
-    mut output: ResMut<CommandOutput>,
-) {
-    output.set(sea_state.toggle_swells());
-}
-
-fn toggle_water_fft(
-    mut sea_state: ResMut<SeaState>,
-    mut output: ResMut<CommandOutput>,
-) {
-    output.set(sea_state.toggle_fft());
-}
-
-fn toggle_water_wetness(
-    mut sea_state: ResMut<SeaState>,
-    mut output: ResMut<CommandOutput>,
-) {
-    output.set(sea_state.toggle_wetness());
-}
-
-fn toggle_water_coast(
-    mut sea_state: ResMut<SeaState>,
-    mut output: ResMut<CommandOutput>,
-) {
-    output.set(sea_state.toggle_coast());
 }
 
 fn set_coast_swash(

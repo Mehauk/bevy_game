@@ -7,7 +7,7 @@ use bevy::prelude::*;
 
 use crate::utils::registry::debug_info::{DebugInfoAppExt, debug_info};
 
-pub use body::{Buoyant, BuoyancyWaterSamples, WaterPointSample};
+pub use body::{Buoyant, BuoyancyProbe, BuoyancyWaterSamples, WaterPointSample};
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BuoyancySystems {

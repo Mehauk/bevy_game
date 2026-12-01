@@ -15,6 +15,7 @@ use bevy::{
 };
 
 use crate::field::SdfVolume;
+use crate::math::{lerp, smoothstep};
 use crate::params::DynamicParamBuffer;
 use crate::fft::{
     CHOP_FADE, CHOP_LOOP_PERIOD, CHOP_TILE_SIZE, FFT_FRAMES, SWELL_FADE, SWELL_LOOP_PERIOD,
@@ -301,7 +302,7 @@ impl WaterCoast {
 
     pub fn vert_damp(&self, rest_depth: f32) -> f32 {
         let deep = smoothstep(0.0, SHOAL_DEPTH, rest_depth);
-        let shallow = mix_f32(self.lap_scale, 1.0, deep);
+        let shallow = lerp(self.lap_scale, 1.0, deep);
         shallow * smoothstep(-self.reach(), COAST_LAP_DEPTH, rest_depth)
     }
 
@@ -514,15 +515,6 @@ pub fn shore_horiz_damp(rest_depth: f32) -> f32 {
 
 pub fn shore_factor(rest_depth: f32) -> f32 {
     1.0 - smoothstep(0.0, SHORE_ZONE, rest_depth)
-}
-
-fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-fn mix_f32(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -1183,7 +1175,11 @@ mod tests {
             swash_reach: 0.2,
             ..default()
         };
-        assert_eq!(coast.swash_at(-0.5, 1.5708), 0.0, "past the run-up the sand stays dry");
+        assert_eq!(
+            coast.swash_at(-0.5, std::f32::consts::FRAC_PI_2),
+            0.0,
+            "past the run-up the sand stays dry"
+        );
         assert!(coast.swash_at(0.0, std::f32::consts::FRAC_PI_2) > 0.0);
         assert_eq!(coast.swash_at(10.0, std::f32::consts::FRAC_PI_2), 0.0, "no lap in deep water");
     }

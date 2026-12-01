@@ -330,7 +330,7 @@ fn curtain_mesh(terrain: &Terrain, segments: &[CurtainSegment]) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terrain::terrain::TerrainConfig;
+    use crate::terrain::TerrainConfig;
 
     fn lod_registry() -> DebugViewRegistry {
         let mut registry = DebugViewRegistry::default();

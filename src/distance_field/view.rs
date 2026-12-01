@@ -7,7 +7,6 @@ use super::{
 };
 
 pub fn animate_distance_field(
-    time: Res<Time>,
     sources: Query<(&GlobalTransform, &DistanceFieldSource)>,
     mut view_materials: ResMut<Assets<DistanceFieldViewMaterial>>,
 ) {
@@ -20,7 +19,6 @@ pub fn animate_distance_field(
                 field_from_world: global.to_matrix().inverse(),
                 ..source.volume
             },
-            time: time.elapsed_secs(),
             glow_range: source.glow_range,
             clay_alpha: source.clay_alpha,
         };

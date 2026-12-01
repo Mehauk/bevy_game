@@ -44,7 +44,6 @@ impl SdfVolume {
 #[derive(Clone, Copy, Debug, ShaderType, Reflect)]
 pub struct DistanceFieldViewUniform {
     pub volume: SdfVolume,
-    pub time: f32,
     pub glow_range: f32,
     pub clay_alpha: f32,
 }
@@ -53,7 +52,6 @@ impl Default for DistanceFieldViewUniform {
     fn default() -> Self {
         Self {
             volume: SdfVolume::default(),
-            time: 0.0,
             glow_range: 0.0,
             clay_alpha: 1.0,
         }

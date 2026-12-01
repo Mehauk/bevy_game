@@ -46,12 +46,14 @@ pub(crate) fn debug_movement_speed(
 }
 
 pub(crate) fn debug_water_depth(
-    submersion: Single<&SubmersionState, With<Character>>,
+    submersions: Query<&SubmersionState, With<Character>>,
 ) -> Option<String> {
-    Some(if submersion.is_submerged() {
-        format!("{:.2} m", submersion.depth)
-    } else {
-        "dry".to_string()
+    submersions.iter().next().map(|submersion| {
+        if submersion.is_submerged() {
+            format!("{:.2} m", submersion.depth)
+        } else {
+            "dry".to_string()
+        }
     })
 }
 

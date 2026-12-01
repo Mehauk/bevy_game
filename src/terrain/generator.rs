@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::f32::consts::{FRAC_1_SQRT_2, SQRT_2};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use avian3d::prelude::Collider;
 use bevy::{
@@ -7,10 +9,11 @@ use bevy::{
     prelude::*,
 };
 
+use crate::utils::math::{ease, mix};
 use crate::utils::registry::commands::{CommandArgs, CommandOutput};
 
 use super::erosion::ErosionConfig;
-use super::grid::{HeightGrid, mix};
+use super::grid::HeightGrid;
 
 const CRATER_DEPTH: f32 = 30.0;
 const CRATER_RIM_X: f32 = 30.0;
@@ -23,17 +26,13 @@ const NOISE_AMPLITUDE: f32 = 10.0;
 const NOISE_EDGE_MARGIN: f32 = 0.08;
 const NOISE_EDGE_DEPTH: f32 = -4.0;
 const NOISE_MAX_OCTAVES: u32 = 16;
+const DIAGONAL_GRADIENT: f32 = FRAC_1_SQRT_2;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Generator {
+    #[default]
     Crater,
     Noise { seed: u32, octaves: u32, scale: f32 },
-}
-
-impl Default for Generator {
-    fn default() -> Self {
-        Self::Crater
-    }
 }
 
 impl Generator {
@@ -53,7 +52,7 @@ fn crater_height(world: Vec2, x: f32, z: f32) -> f32 {
     let over_x = (x.abs() - (world.x / 2.0 - CRATER_INSET)).max(0.0) / CRATER_RIM_X;
     let over_z = (z.abs() - (world.y / 2.0 - CRATER_INSET)).max(0.0) / CRATER_RIM_Z;
     let t = over_x.hypot(over_z).clamp(0.0, 1.0);
-    -CRATER_DEPTH * t * t * (3.0 - 2.0 * t)
+    -CRATER_DEPTH * ease(t)
 }
 
 const NOISE_GRADIENTS: [(f32, f32); 8] = [
@@ -61,10 +60,10 @@ const NOISE_GRADIENTS: [(f32, f32); 8] = [
     (-1.0, 0.0),
     (0.0, 1.0),
     (0.0, -1.0),
-    (0.70710678, 0.70710678),
-    (-0.70710678, 0.70710678),
-    (0.70710678, -0.70710678),
-    (-0.70710678, -0.70710678),
+    (DIAGONAL_GRADIENT, DIAGONAL_GRADIENT),
+    (-DIAGONAL_GRADIENT, DIAGONAL_GRADIENT),
+    (DIAGONAL_GRADIENT, -DIAGONAL_GRADIENT),
+    (-DIAGONAL_GRADIENT, -DIAGONAL_GRADIENT),
 ];
 
 fn hash2(seed: u32, x: i32, z: i32) -> u32 {
@@ -102,7 +101,7 @@ fn gradient_noise(seed: u32, x: f32, z: f32) -> f32 {
         corner(x1, z1, x - x1 as f32, z - z1 as f32),
         fx,
     );
-    mix(low, high, fz) * 1.4142135
+    mix(low, high, fz) * SQRT_2
 }
 
 fn fbm(seed: u32, octaves: u32, scale: f32, x: f32, z: f32) -> f32 {
@@ -128,7 +127,7 @@ fn noise_height(world: Vec2, seed: u32, octaves: u32, scale: f32, x: f32, z: f32
     let margin = (world.min_element() * NOISE_EDGE_MARGIN).max(1.0);
     let inside = (half.x - x.abs()).min(half.y - z.abs()).max(0.0);
     let t = (inside / margin).clamp(0.0, 1.0);
-    let t = t * t * (3.0 - 2.0 * t);
+    let t = ease(t);
     fbm(seed, octaves, scale, x, z) * NOISE_AMPLITUDE * t + NOISE_EDGE_DEPTH * (1.0 - t)
 }
 
@@ -354,7 +353,7 @@ pub(super) fn regenerate_terrain(
     ));
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct StitchFlags(u8);
 
 impl StitchFlags {
@@ -426,17 +425,15 @@ impl ChunkGrid {
     }
 }
 
-fn chunk_heights(terrain: &Terrain, grid: &ChunkGrid) -> Vec<Vec<f32>> {
-    (0..grid.lines)
-        .map(|iz| {
-            (0..grid.lines)
-                .map(|ix| {
-                    let world = grid.world(ix, iz);
-                    terrain.sample_ground_height(world.x, world.y)
-                })
-                .collect()
-        })
-        .collect()
+fn chunk_heights(terrain: &Terrain, grid: &ChunkGrid) -> Vec<f32> {
+    let mut heights = Vec::with_capacity(grid.lines * grid.lines);
+    for iz in 0..grid.lines {
+        for ix in 0..grid.lines {
+            let world = grid.world(ix, iz);
+            heights.push(terrain.sample_ground_height(world.x, world.y));
+        }
+    }
+    heights
 }
 
 fn chunk_collider_heights(terrain: &Terrain, grid: &ChunkGrid) -> Vec<Vec<f32>> {
@@ -718,6 +715,26 @@ pub fn chunk_indices(lines: usize, flags: StitchFlags) -> Vec<u32> {
     grid.finish()
 }
 
+static INDEX_TEMPLATES: OnceLock<Mutex<HashMap<(usize, StitchFlags), Arc<[u32]>>>> =
+    OnceLock::new();
+
+fn index_template(lines: usize, flags: StitchFlags) -> Arc<[u32]> {
+    let cache = INDEX_TEMPLATES.get_or_init(Default::default);
+    let key = (lines, flags);
+    {
+        let templates = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(template) = templates.get(&key) {
+            return template.clone();
+        }
+    }
+    let template: Arc<[u32]> = chunk_indices(lines, flags).into();
+    cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(key, template.clone());
+    template
+}
+
 pub fn build_chunk_mesh(terrain: &Terrain, coord: IVec2, lod: u8, flags: StitchFlags) -> Mesh {
     let grid = ChunkGrid::new(terrain, coord, terrain.lod_subdivisions(lod));
     let heights = chunk_heights(terrain, &grid);
@@ -728,12 +745,12 @@ pub fn build_chunk_mesh(terrain: &Terrain, coord: IVec2, lod: u8, flags: StitchF
         for ix in 0..grid.lines {
             let local = grid.local(ix, iz);
             let world = grid.world(ix, iz);
-            positions.push([local.x, heights[iz][ix], local.y]);
+            positions.push([local.x, heights[iz * grid.lines + ix], local.y]);
             normals.push(terrain.ground_normal(world.x, world.y).to_array());
         }
     }
 
-    let indices = chunk_indices(grid.lines, flags);
+    let indices = index_template(grid.lines, flags);
 
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
@@ -741,7 +758,7 @@ pub fn build_chunk_mesh(terrain: &Terrain, coord: IVec2, lod: u8, flags: StitchF
     );
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_indices(Indices::U32(indices));
+    mesh.insert_indices(Indices::U32(indices.to_vec()));
     mesh
 }
 
@@ -1342,12 +1359,10 @@ mod tests {
         let mesh = build_chunk_mesh(&terrain, coord, 0, StitchFlags::NONE);
         let positions = mesh_positions(&mesh);
 
-        assert_eq!(heights.len(), grid.lines);
-        for (iz, row) in heights.iter().enumerate() {
-            for (ix, height) in row.iter().enumerate() {
-                let [_, y, _] = positions[iz * grid.lines + ix];
-                assert_eq!(y, *height, "collision rests on exactly the drawn ground");
-            }
+        assert_eq!(heights.len(), grid.lines * grid.lines);
+        for (index, height) in heights.iter().enumerate() {
+            let [_, y, _] = positions[index];
+            assert_eq!(y, *height, "collision rests on exactly the drawn ground");
         }
     }
 

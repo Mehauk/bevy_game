@@ -8,7 +8,7 @@ use bevy::{
 use bevy_shader_kit::{WetSandExt, WetSandMaterial};
 use world_water::{WetSandSurface, wetness_placeholder_image};
 
-use super::terrain::{StitchFlags, Terrain, build_chunk_collider, build_chunk_mesh};
+use super::generator::{StitchFlags, Terrain, build_chunk_collider, build_chunk_mesh};
 
 const UNBUILT: u8 = u8::MAX;
 const NEIGHBOUR_OFFSETS: [IVec2; 4] = [
@@ -124,7 +124,17 @@ pub(super) fn update_chunk_lods(
     terrain: Res<Terrain>,
     viewer: Res<TerrainViewer>,
     chunks: Query<(Entity, &TerrainChunk, Option<&ChunkMeshTask>)>,
+    mut seen: Local<Option<(Vec3, Option<Vec3>, u64)>>,
 ) {
+    let watched = (viewer.position, viewer.physics, terrain.revision());
+    let settled = chunks
+        .iter()
+        .all(|(_, chunk, pending)| chunk.built_lod().is_some() && pending.is_none());
+    if settled && *seen == Some(watched) {
+        return;
+    }
+    *seen = Some(watched);
+
     let sampler = terrain.clone();
     let revision = sampler.revision();
     let mut desired: HashMap<IVec2, u8> = HashMap::new();
@@ -172,11 +182,11 @@ fn relax_lods(desired: &mut HashMap<IVec2, u8>) {
         for coord in &coords {
             let lod = desired[coord];
             for offset in NEIGHBOUR_OFFSETS {
-                if let Some(neighbor) = desired.get_mut(&(*coord + offset)) {
-                    if *neighbor > lod + 1 {
-                        *neighbor = lod + 1;
-                        changed = true;
-                    }
+                if let Some(neighbor) = desired.get_mut(&(*coord + offset))
+                    && *neighbor > lod + 1
+                {
+                    *neighbor = lod + 1;
+                    changed = true;
                 }
             }
         }
@@ -299,7 +309,7 @@ pub(super) fn chunk_debug_info(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terrain::terrain::TerrainConfig;
+    use crate::terrain::TerrainConfig;
 
     fn count<T: Component>(world: &World) -> usize {
         world
@@ -415,6 +425,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_moving_viewer_still_rebuilds_the_meshes() {
+        let mut app = lod_app();
+        app.update();
+        settle(&mut app);
+
+        let built = app.world().resource::<Assets<Mesh>>().len();
+        app.world_mut()
+            .resource_mut::<TerrainViewer>()
+            .position = Vec3::new(150.0, 1.0, 150.0);
+        settle(&mut app);
+
+        assert_eq!(count::<ChunkMeshTask>(app.world()), 0);
+        assert!(
+            app.world().resource::<Assets<Mesh>>().len() > built,
+            "a viewer that travels must still rebuild the chunks it reached"
+        );
     }
 
     #[test]

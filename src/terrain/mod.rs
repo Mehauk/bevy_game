@@ -13,11 +13,11 @@ use crate::{
 mod atmosphere;
 mod chunks;
 mod erosion;
+mod generator;
 mod grid;
-pub mod terrain;
 
 pub(crate) use atmosphere::SkyBox;
-pub use atmosphere::TerrainFog;
+pub use atmosphere::{SkyGloom, TerrainFog};
 use atmosphere::{
     TimeOfDay, advance_time_of_day, apply_time_of_day, set_day_length, set_time_of_day,
     setup_atmosphere, sync_terrain_fog, toggle_atmospheric_fog, toggle_day_night_cycle,
@@ -28,8 +28,10 @@ use chunks::{
     update_chunk_lods,
 };
 pub use chunks::{TerrainChunk, TerrainSurfaceMaterial, TerrainViewer};
-use terrain::{regenerate_terrain, set_terrain_generator, toggle_erosion};
-pub use terrain::Terrain;
+use generator::{regenerate_terrain, set_terrain_generator, toggle_erosion};
+pub use generator::Terrain;
+#[cfg(test)]
+pub use generator::{Generator, TerrainConfig};
 
 fn sync_spawn_ground_height(
     terrain: Res<Terrain>,
@@ -53,6 +55,7 @@ pub enum TerrainSystems {
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TerrainFog>()
+            .init_resource::<SkyGloom>()
             .init_resource::<TimeOfDay>()
             .init_resource::<Terrain>()
             .init_resource::<TerrainViewer>()
@@ -102,7 +105,6 @@ impl Plugin for TerrainPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::terrain::Generator;
 
     #[test]
     fn spawn_height_follows_regeneration() {

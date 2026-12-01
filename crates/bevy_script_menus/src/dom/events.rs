@@ -47,10 +47,45 @@ impl DomEventCtx<'_, '_> {
         self.find_handler(target, event).is_some()
     }
 
+    fn resolve_handler_with_depth(
+        &self,
+        target: Entity,
+        event: &str,
+    ) -> Option<(Entity, usize, String)> {
+        let mut found: Option<(Entity, usize, String)> = None;
+        let mut len = 0usize;
+        for (index, entity) in std::iter::once(target)
+            .chain(self.parents.iter_ancestors(target))
+            .enumerate()
+        {
+            if found.is_none() {
+                if let Some(handler) = self
+                    .handlers
+                    .get(entity)
+                    .ok()
+                    .and_then(|h| h.0.get(event))
+                {
+                    found = Some((entity, index, handler.clone()));
+                }
+            }
+            len = index + 1;
+        }
+        found.map(|(entity, index, handler)| (entity, len - 1 - index, handler))
+    }
+
     fn emit(&mut self, target: Entity, event: &str, payload: ScriptValue) -> bool {
         let Some((handler_entity, handler)) = self.find_handler(target, event) else {
             return false;
         };
+        self.emit_to_handler(handler_entity, handler, payload)
+    }
+
+    fn emit_to_handler(
+        &mut self,
+        handler_entity: Entity,
+        handler: String,
+        payload: ScriptValue,
+    ) -> bool {
         let Ok(meta) = self.metas.get(handler_entity) else {
             return false;
         };
@@ -114,19 +149,19 @@ pub(crate) fn dispatch_dom_wheel(
         return;
     };
 
-    let mut best: Option<(usize, Entity)> = None;
+    let mut best: Option<(usize, Entity, String)> = None;
     for &entity in hovered.keys() {
-        let Some((handler_entity, _)) = ctx.find_handler(entity, "wheel") else {
+        let Some((handler_entity, depth, handler)) = ctx.resolve_handler_with_depth(entity, "wheel")
+        else {
             continue;
         };
-        let depth = ctx.parents.iter_ancestors(handler_entity).count();
-        if best.is_none_or(|(best_depth, _)| depth > best_depth) {
-            best = Some((depth, handler_entity));
+        if best.as_ref().is_none_or(|(best_depth, _, _)| depth > *best_depth) {
+            best = Some((depth, handler_entity, handler));
         }
     }
-    if let Some((_, target)) = best {
+    if let Some((_, handler_entity, handler)) = best {
         let payload = script_map([("delta_y", ScriptValue::Float(delta_y as f64))]);
-        ctx.emit(target, "wheel", payload);
+        ctx.emit_to_handler(handler_entity, handler, payload);
     }
 }
 

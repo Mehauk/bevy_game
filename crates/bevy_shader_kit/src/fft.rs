@@ -9,6 +9,8 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
 };
 
+use crate::math::smoothstep;
+
 pub const FFT_FRAMES: u32 = 64;
 pub const FFT_RESOLUTION: u32 = 128;
 pub const SWELL_TILE_SIZE: f32 = 120.0;
@@ -76,11 +78,6 @@ pub fn quantized_omega(wavenumber: f32, loop_period: f32) -> f32 {
     let delta = TAU / loop_period;
     let omega = (GRAVITY * wavenumber).sqrt();
     (omega / delta).round().max(1.0) * delta
-}
-
-fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 fn wave_frequency(index: usize, resolution: usize) -> f32 {

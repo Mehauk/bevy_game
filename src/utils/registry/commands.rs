@@ -2,6 +2,8 @@ use std::collections::VecDeque;
 
 use bevy::{ecs::system::SystemId, prelude::*};
 
+use super::by_name::{find_by_name, find_unique_suffix, upsert_sorted};
+
 #[macro_export]
 macro_rules! command {
     ($app:expr, $desc:expr, $path:path) => {{
@@ -109,49 +111,38 @@ pub struct CommandRegistry {
 
 impl CommandRegistry {
     pub fn register(&mut self, name: String, description: &'static str, system_id: SystemId) {
-        if let Some(existing) = self
-            .commands
-            .iter_mut()
-            .find(|c| c.name.eq_ignore_ascii_case(&name))
-        {
-            existing.name = name;
-            existing.description = description;
-            existing.system_id = system_id;
-        } else {
-            self.commands.push(CommandEntry {
+        upsert_sorted(
+            &mut self.commands,
+            name,
+            |entry| entry.name.as_str(),
+            |entry, name| {
+                entry.name = name;
+                entry.description = description;
+                entry.system_id = system_id;
+            },
+            |name| CommandEntry {
                 name,
                 description,
                 system_id,
-            });
-            self.commands.sort_by(|a, b| a.name.cmp(&b.name));
-        }
+            },
+        );
     }
 
     pub fn get(&self, name: &str) -> Option<&CommandEntry> {
-        self.commands
-            .iter()
-            .find(|c| c.name.eq_ignore_ascii_case(name))
+        find_by_name(&self.commands, name, |entry| entry.name.as_str())
     }
 
     pub fn find_command(&self, name: &str) -> Option<&CommandEntry> {
         if let Some(entry) = self.get(name) {
             return Some(entry);
         }
-
-        let mut matches = self.commands.iter().filter(|c| {
-            c.name
-                .rsplit('>')
-                .next()
-                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(name))
-        });
-        let found = matches.next()?;
-        if matches.next().is_some() {
-            warn!(
-                "Ambiguous command shorthand '{name}': several commands end with this name; use the full name"
-            );
-            return None;
-        }
-        Some(found)
+        find_unique_suffix(
+            &self.commands,
+            name,
+            "command",
+            "commands",
+            |entry| entry.name.as_str(),
+        )
     }
 }
 

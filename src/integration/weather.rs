@@ -1,12 +1,8 @@
 use bevy::prelude::*;
 use world_water::{SeaState, weather_gains};
 
-use crate::terrain::{TerrainFog, TerrainSystems};
+use crate::terrain::{SkyGloom, TerrainSystems};
 use crate::weather::{Weather, WeatherSystems};
-
-const SUN_SHADE: f32 = 0.55;
-const FOG_SHADE: f32 = 0.15;
-const FOG_GREY: f32 = 0.85;
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(
@@ -15,7 +11,7 @@ pub(super) fn register(app: &mut App) {
             weather_the_sea.after(WeatherSystems::Forecast),
             gloom_the_sky
                 .after(WeatherSystems::Forecast)
-                .after(TerrainSystems::Atmosphere),
+                .before(TerrainSystems::Atmosphere),
         ),
     );
 }
@@ -28,27 +24,10 @@ fn weather_the_sea(weather: Res<Weather>, mut sea: ResMut<SeaState>) {
     sea.storm_surge_rate = weather.surge_rate;
 }
 
-fn gloom_the_sky(
-    weather: Res<Weather>,
-    mut fog: ResMut<TerrainFog>,
-    mut sun: Query<&mut DirectionalLight>,
-) {
-    let gloom = weather.gloom;
-    if gloom <= 0.0 {
-        return;
+fn gloom_the_sky(weather: Res<Weather>, mut gloom: ResMut<SkyGloom>) {
+    if gloom.0 != weather.gloom {
+        gloom.0 = weather.gloom;
     }
-    for mut light in &mut sun {
-        light.illuminance *= 1.0 - SUN_SHADE * gloom;
-    }
-    fog.0.color = stormy(fog.0.color, gloom);
-    fog.0.directional_light_color = stormy(fog.0.directional_light_color, gloom);
-}
-
-fn stormy(color: Color, gloom: f32) -> Color {
-    let rgb = color.to_linear().to_vec3();
-    let grey = rgb.dot(Vec3::splat(1.0 / 3.0));
-    let shaded = rgb.lerp(Vec3::splat(grey), FOG_GREY * gloom) * (1.0 - FOG_SHADE * gloom);
-    Color::linear_rgb(shaded.x, shaded.y, shaded.z).with_alpha(color.alpha())
 }
 
 #[cfg(test)]
@@ -103,24 +82,16 @@ mod tests {
     }
 
     #[test]
-    fn gloom_greys_the_sky_without_washing_it_out() {
-        let daylight = Color::srgb(0.35, 0.48, 0.66);
-        let overcast = stormy(daylight, 1.0);
-        assert!(
-            overcast.to_linear().to_vec3().length() < daylight.to_linear().to_vec3().length(),
-            "a storm darkens the distance"
-        );
-        assert_eq!(overcast.alpha(), daylight.alpha(), "fog stays switched on");
-
-        let clear = stormy(daylight, 0.0).to_srgba();
-        let expected = daylight.to_srgba();
-        let drift = (clear.red - expected.red)
-            .abs()
-            .max((clear.green - expected.green).abs())
-            .max((clear.blue - expected.blue).abs());
-        assert!(
-            drift < 1e-3,
-            "clear weather changes nothing, got {clear:?} against {expected:?}"
-        );
+    fn the_sky_is_handed_the_gloom_the_weather_made() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<SkyGloom>()
+            .insert_resource(Weather {
+                gloom: 0.75,
+                ..default()
+            })
+            .add_systems(Update, gloom_the_sky);
+        app.update();
+        assert_eq!(app.world().resource::<SkyGloom>().0, 0.75);
     }
 }

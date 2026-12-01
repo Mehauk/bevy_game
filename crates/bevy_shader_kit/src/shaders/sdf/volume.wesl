@@ -1,4 +1,4 @@
-import package::shaders::sdf::texture3d::{df_gradient, df_sample};
+import package::shaders::sdf::texture3d::df_sample;
 
 const SDF_OUTSIDE: f32 = 1.0e6;
 
@@ -45,20 +45,6 @@ fn volume_sample_at(volume: SdfVolume, tex: texture_3d<f32>, uvw: vec3<f32>, to_
 fn volume_sample_world(volume: SdfVolume, tex: texture_3d<f32>, world_pos: vec3<f32>) -> f32 {
     let uvw = volume_uvw(volume, world_pos);
     return volume_sample_at(volume, tex, uvw, volume_box_distance(volume, uvw));
-}
-
-fn volume_gradient(volume: SdfVolume, tex: texture_3d<f32>, uvw: vec3<f32>) -> vec3<f32> {
-    let world_per_texel = (volume.bounds_max - volume.bounds_min) / volume.resolution;
-    return df_gradient(
-        tex,
-        volume.resolution,
-        clamp(uvw, vec3<f32>(0.0), vec3<f32>(1.0)),
-        world_per_texel,
-    );
-}
-
-fn volume_gradient_world(volume: SdfVolume, tex: texture_3d<f32>, world_pos: vec3<f32>) -> vec3<f32> {
-    return volume_gradient(volume, tex, volume_uvw(volume, world_pos));
 }
 
 fn line_box_intersect(ro: vec3<f32>, re: vec3<f32>, box_min: vec3<f32>, box_max: vec3<f32>) -> vec2<f32> {

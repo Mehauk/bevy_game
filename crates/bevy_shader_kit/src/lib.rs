@@ -19,6 +19,8 @@ pub mod underwater;
 pub mod water;
 pub mod wet;
 
+mod math;
+
 pub use bake::{GpuBakeSdfRequest, GpuSdfBakePlugin, SdfBakeQueue, uninit_sdf_image};
 pub use fft::{
     CHOP_FADE, CHOP_LOOP_PERIOD, CHOP_TILE_SIZE, FftBandConfig, FftBakeReceiver, FftBakedBand,

@@ -81,8 +81,9 @@ pub(crate) fn character_ground_check(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f32::consts::FRAC_1_SQRT_2;
 
-    const SLOPE_45: Vec3 = Vec3::new(0.707_106_8, 0.707_106_8, 0.0);
+    const SLOPE_45: Vec3 = Vec3::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0);
     const SLOPE_60: Vec3 = Vec3::new(0.866_025_4, 0.5, 0.0);
 
     #[test]

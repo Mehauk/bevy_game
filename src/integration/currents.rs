@@ -3,6 +3,7 @@ use bevy::prelude::*;
 use world_water::{SeaState, terrain_gradient};
 
 use crate::terrain::Terrain;
+use crate::utils::math::smoothstep;
 use crate::utils::registry::commands::{CommandAppExt, CommandOutput, command};
 
 const STRAIT_DEPTH: f32 = 3.0;
@@ -18,11 +19,6 @@ impl Default for CurrentsToggle {
     fn default() -> Self {
         Self { enabled: true }
     }
-}
-
-fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 pub(super) fn register(app: &mut App) {
@@ -62,7 +58,7 @@ pub(super) fn tidal_flow(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terrain::terrain::TerrainConfig;
+    use crate::terrain::TerrainConfig;
 
     fn current_at(sea_level: f32, rate: f32, at: Vec2) -> Vec3 {
         current_at_with(sea_level, rate, at, true)

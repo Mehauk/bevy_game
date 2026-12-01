@@ -1,6 +1,7 @@
 use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::prelude::*;
 
+use crate::utils::math::{ease, lerp};
 use crate::utils::registry::commands::{CommandArgs, CommandOutput};
 
 const DAY_SKY: [f32; 3] = [0.53, 0.53, 0.53];
@@ -9,8 +10,15 @@ const DAY_FOG: [f32; 3] = [0.35, 0.48, 0.66];
 const NIGHT_FOG: [f32; 3] = [0.05, 0.07, 0.13];
 const DAY_SUN: [f32; 3] = [0.98, 0.95, 0.82];
 const NIGHT_SUN: [f32; 3] = [0.45, 0.55, 0.8];
+const FOG_SUN: [f32; 3] = [1.0, 0.95, 0.85];
 const DAY_ILLUMINANCE: f32 = 12000.0;
 const NIGHT_ILLUMINANCE: f32 = 150.0;
+const SUN_SHADE: f32 = 0.55;
+const FOG_SHADE: f32 = 0.15;
+const FOG_GREY: f32 = 0.85;
+
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Default)]
+pub struct SkyGloom(pub f32);
 
 #[derive(Resource)]
 pub struct TimeOfDay {
@@ -44,12 +52,7 @@ fn sun_direction(hour: f32) -> Vec3 {
 }
 
 fn daylight_factor(sun_dir: Vec3) -> f32 {
-    let t = ((sun_dir.y + 0.08) / 0.26).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
+    ease(((sun_dir.y + 0.08) / 0.26).clamp(0.0, 1.0))
 }
 
 fn lerp_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> Color {
@@ -139,35 +142,52 @@ pub(super) fn advance_time_of_day(time: Res<Time>, mut tod: ResMut<TimeOfDay>) {
     tod.advance(time.delta_secs());
 }
 
+fn dim(color: Color, gloom: f32) -> Color {
+    if gloom <= 0.0 {
+        return color;
+    }
+    let rgb = color.to_linear().to_vec3();
+    let grey = rgb.dot(Vec3::splat(1.0 / 3.0));
+    let shaded = rgb.lerp(Vec3::splat(grey), FOG_GREY * gloom) * (1.0 - FOG_SHADE * gloom);
+    Color::linear_rgb(shaded.x, shaded.y, shaded.z).with_alpha(color.alpha())
+}
+
 pub(super) fn apply_time_of_day(
     tod: Res<TimeOfDay>,
+    gloom: Res<SkyGloom>,
     mut sun: Query<(&mut Transform, &mut DirectionalLight), With<SunLight>>,
     sky: Option<Single<&MeshMaterial3d<StandardMaterial>, With<SkyBox>>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut fog: ResMut<TerrainFog>,
+    mut applied: Local<Option<(f32, f32)>>,
 ) {
+    if applied.as_ref() == Some(&(tod.hour, gloom.0)) {
+        return;
+    }
+    *applied = Some((tod.hour, gloom.0));
+
     let dir = sun_direction(tod.hour);
     let daylight = daylight_factor(dir);
+    let shade = gloom.0.clamp(0.0, 1.0);
+    let fog_alpha = fog.0.color.alpha();
+    let light_alpha = fog.0.directional_light_color.alpha();
 
     if let Ok((mut transform, mut light)) = sun.single_mut() {
         *transform = Transform::from_translation(dir * 100.0).looking_at(Vec3::ZERO, Vec3::Y);
         light.color = lerp_rgb(NIGHT_SUN, DAY_SUN, daylight);
-        light.illuminance = lerp(NIGHT_ILLUMINANCE, DAY_ILLUMINANCE, daylight);
+        light.illuminance =
+            lerp(NIGHT_ILLUMINANCE, DAY_ILLUMINANCE, daylight) * (1.0 - SUN_SHADE * shade);
     }
 
-    if let Some(sky_mat) = sky.map(|sky| sky.0.id()) {
-        if let Some(mut mat) = materials.get_mut(sky_mat) {
-            mat.base_color = lerp_rgb(NIGHT_SKY, DAY_SKY, daylight);
-        }
+    if let Some(sky_mat) = sky.map(|sky| sky.0.id())
+        && let Some(mut mat) = materials.get_mut(sky_mat)
+    {
+        mat.base_color = lerp_rgb(NIGHT_SKY, DAY_SKY, daylight);
     }
 
-    let fog_alpha = fog.0.color.alpha();
-    let light_alpha = fog.0.directional_light_color.alpha();
-    fog.0.color = lerp_rgb(NIGHT_FOG, DAY_FOG, daylight).with_alpha(fog_alpha);
-    fog.0.directional_light_color = fog
-        .0
-        .directional_light_color
-        .with_alpha(light_alpha);
+    fog.0.color = dim(lerp_rgb(NIGHT_FOG, DAY_FOG, daylight), shade).with_alpha(fog_alpha);
+    fog.0.directional_light_color =
+        dim(Color::srgb(FOG_SUN[0], FOG_SUN[1], FOG_SUN[2]), shade).with_alpha(light_alpha);
 }
 
 pub(super) fn set_time_of_day(
@@ -234,6 +254,130 @@ pub(super) fn toggle_fog_light_influence(mut terrain_fog: ResMut<TerrainFog>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn noon_sky(gloom: f32) -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<TerrainFog>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .insert_resource(SkyGloom(gloom))
+            .insert_resource(TimeOfDay {
+                hour: 12.0,
+                day_length_secs: 240.0,
+                enabled: false,
+            })
+            .add_systems(Update, apply_time_of_day);
+        let sun = app
+            .world_mut()
+            .spawn((SunLight, DirectionalLight::default(), Transform::default()))
+            .id();
+        (app, sun)
+    }
+
+    fn fog_light(app: &App) -> Vec3 {
+        app.world()
+            .resource::<TerrainFog>()
+            .0
+            .directional_light_color
+            .to_linear()
+            .to_vec3()
+    }
+
+    fn sun_of(app: &App, sun: Entity) -> DirectionalLight {
+        *app.world().entity(sun).get::<DirectionalLight>().unwrap()
+    }
+
+    #[test]
+    fn a_held_storm_stops_greying_the_sky_further() {
+        let (mut app, sun) = noon_sky(1.0);
+        app.update();
+        let greyed = fog_light(&app);
+        let dimmed = sun_of(&app, sun).illuminance;
+        let clear = Color::srgb(FOG_SUN[0], FOG_SUN[1], FOG_SUN[2])
+            .to_linear()
+            .to_vec3();
+        assert!(
+            greyed.length() < clear.length(),
+            "the storm really did grey the fog light, got {greyed:?}"
+        );
+        for _ in 0..100 {
+            app.update();
+        }
+        let settled = fog_light(&app);
+        assert!(
+            (settled - greyed).length() < 1e-6,
+            "a storm that holds does not keep darkening, {greyed:?} then {settled:?}"
+        );
+        assert!(
+            (sun_of(&app, sun).illuminance - dimmed).abs() < 1e-3,
+            "and the sun stops dimming too"
+        );
+    }
+
+    #[test]
+    fn the_sky_recovers_when_the_storm_passes() {
+        let (mut app, sun) = noon_sky(1.0);
+        for _ in 0..100 {
+            app.update();
+        }
+        app.world_mut().resource_mut::<SkyGloom>().0 = 0.0;
+        app.update();
+        let clear = Color::srgb(FOG_SUN[0], FOG_SUN[1], FOG_SUN[2])
+            .to_linear()
+            .to_vec3();
+        assert!(
+            (fog_light(&app) - clear).length() < 1e-6,
+            "clear skies hand the fog light back, got {:?}",
+            fog_light(&app)
+        );
+        assert!(
+            (sun_of(&app, sun).illuminance - DAY_ILLUMINANCE).abs() < 1e-3,
+            "and the sun back in full"
+        );
+    }
+
+    #[test]
+    fn an_unchanged_sky_is_left_alone() {
+        let (mut app, _) = noon_sky(0.0);
+        app.update();
+        let painted = Color::srgb(0.1, 0.2, 0.3);
+        app.world_mut().resource_mut::<TerrainFog>().0.color = painted;
+        app.update();
+        assert_eq!(
+            app.world().resource::<TerrainFog>().0.color,
+            painted,
+            "a sky that has not moved is not repainted"
+        );
+    }
+
+    #[test]
+    fn a_fog_toggle_survives_the_next_sky_change() {
+        let (mut app, _) = noon_sky(0.0);
+        app.update();
+        {
+            let mut fog = app.world_mut().resource_mut::<TerrainFog>();
+            toggle_fog_alpha(&mut fog.0.color, DEFAULT_FOG_ALPHA);
+        }
+        app.world_mut().resource_mut::<TimeOfDay>().hour = 18.0;
+        app.update();
+        assert_eq!(
+            app.world().resource::<TerrainFog>().0.color.alpha(),
+            0.0,
+            "a switched-off fog stays off as the sun moves"
+        );
+    }
+
+    #[test]
+    fn gloom_greys_the_distance_without_washing_it_out() {
+        let daylight = Color::srgb(0.35, 0.48, 0.66);
+        let overcast = dim(daylight, 1.0);
+        assert!(
+            overcast.to_linear().to_vec3().length() < daylight.to_linear().to_vec3().length(),
+            "a storm darkens the distance"
+        );
+        assert_eq!(overcast.alpha(), daylight.alpha(), "fog stays switched on");
+        assert_eq!(dim(daylight, 0.0), daylight, "clear weather changes nothing");
+    }
 
     #[test]
     fn fog_toggle_round_trips() {

@@ -1,34 +1,19 @@
 use bevy::prelude::*;
 use bevy_shader_kit::{
-    DynamicShaderRegistry, ParamValue, ShaderCatalog, ShaderHook, ShaderHookPoint, ShaderKitConfig,
-    ShaderModification, ShaderKind, WaterMaterial, water_blueprint,
+    DynamicShaderRegistry, ShaderCatalog, ShaderKitConfig, ShaderKind, WaterMaterial,
+    water_blueprint,
 };
 use world_water::WaterSurface;
 
-use crate::utils::registry::commands::{CommandAppExt, CommandArgs, CommandOutput};
+use crate::utils::registry::commands::{CommandAppExt, CommandArgs, CommandOutput, command};
+
+const WATER_SHADER: &str = "water";
 
 pub(super) fn register(app: &mut App) {
-    app.register_command("shader>list", "List discovered shaders and live parameters", list_shaders);
-    app.register_command("shader>rescan", "Rescan assets and mods for shaders", rescan_shaders);
-    app.register_command("shader>use", "Switch the water shader", use_shader);
-    app.register_command("shader>param", "Set a live shader parameter", set_shader_param);
-    app.add_systems(Startup, seed_tide_shader);
-}
-
-fn seed_tide_shader(mut registry: ResMut<DynamicShaderRegistry>) {
-    let mut tint = ShaderModification::new("tide_tint");
-    tint.params = vec![
-        (
-            "tide_tint".to_string(),
-            ParamValue::Color(LinearRgba::new(0.1, 0.3, 0.6, 1.0)),
-        ),
-        ("tide_pulse".to_string(), ParamValue::F32(0.3)),
-    ];
-    tint.hooks = vec![ShaderHookPoint::append(
-        ShaderHook::PostLighting,
-        "    out.color = vec4<f32>(out.color.rgb + param_tide_tint().rgb * param_tide_pulse(), out.color.a);\n",
-    )];
-    registry.add("tide", water_blueprint()).push(tint);
+    command!(app, "List discovered shaders and live parameters", list_shaders);
+    command!(app, "Rescan assets and mods for shaders", rescan_shaders);
+    command!(app, "Switch the water shader", use_shader);
+    command!(app, "Set a live shader parameter", set_shader_param);
 }
 
 fn list_shaders(
@@ -110,7 +95,10 @@ fn use_shader(
                     output.set(format!("{name}: declares no shader hooks"));
                     return;
                 };
-                let Some(entry) = registry.entries.first_mut() else {
+                if registry.get(WATER_SHADER).is_none() {
+                    registry.add(WATER_SHADER, water_blueprint());
+                }
+                let Some(entry) = registry.get_mut(WATER_SHADER) else {
                     output.set("no dynamic shader to attach to");
                     return;
                 };

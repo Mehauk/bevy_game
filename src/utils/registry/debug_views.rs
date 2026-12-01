@@ -1,5 +1,7 @@
 use bevy::prelude::*;
 
+use super::by_name::{find_by_name, find_unique_suffix, upsert_sorted};
+
 #[macro_export]
 macro_rules! debug_view {
     ($app:expr, $name:expr, $desc:expr) => {{
@@ -70,22 +72,21 @@ pub struct DebugViewRegistry {
 
 impl DebugViewRegistry {
     pub fn register(&mut self, name: String, description: &'static str) {
-        if let Some(existing) = self
-            .layers
-            .iter_mut()
-            .find(|layer| layer.name.eq_ignore_ascii_case(&name))
-        {
-            existing.name = name;
-            existing.description = description;
-            existing.level = DebugViewLevel::Off;
-        } else {
-            self.layers.push(DebugViewLayer {
+        upsert_sorted(
+            &mut self.layers,
+            name,
+            |entry| entry.name.as_str(),
+            |entry, name| {
+                entry.name = name;
+                entry.description = description;
+                entry.level = DebugViewLevel::Off;
+            },
+            |name| DebugViewLayer {
                 name,
                 description,
                 level: DebugViewLevel::Off,
-            });
-            self.layers.sort_by(|a, b| a.name.cmp(&b.name));
-        }
+            },
+        );
     }
 
     pub fn layers(&self) -> &[DebugViewLayer] {
@@ -93,30 +94,20 @@ impl DebugViewRegistry {
     }
 
     pub fn get(&self, name: &str) -> Option<&DebugViewLayer> {
-        self.layers
-            .iter()
-            .find(|layer| layer.name.eq_ignore_ascii_case(name))
+        find_by_name(&self.layers, name, |entry| entry.name.as_str())
     }
 
     pub fn find(&self, name: &str) -> Option<&DebugViewLayer> {
         if let Some(layer) = self.get(name) {
             return Some(layer);
         }
-        let mut matches = self.layers.iter().filter(|layer| {
-            layer
-                .name
-                .rsplit('>')
-                .next()
-                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(name))
-        });
-        let found = matches.next()?;
-        if matches.next().is_some() {
-            warn!(
-                "Ambiguous debug view shorthand '{name}': several layers end with this name; use the full name"
-            );
-            return None;
-        }
-        Some(found)
+        find_unique_suffix(
+            &self.layers,
+            name,
+            "debug view",
+            "layers",
+            |entry| entry.name.as_str(),
+        )
     }
 
     pub fn level(&self, name: &str) -> DebugViewLevel {

@@ -64,16 +64,12 @@ pub struct DiscoveredShader {
     pub source: String,
 }
 
+const KIT_PACKAGE: &str = "bevy_shader_kit";
+
 impl DiscoveredShader {
-    pub fn library_import(&self) -> Option<String> {
-        if !self.prefix.is_empty() || self.hooks.is_empty() {
-            return None;
-        }
-        let module = self.asset_path.trim_end_matches(".wesl").replace('/', "::");
-        Some(format!(
-            "import package::{module}::{{{}}};",
-            self.hooks.join(", ")
-        ))
+    fn inlined_source(&self) -> String {
+        self.source
+            .replace("package::", &format!("{KIT_PACKAGE}::"))
     }
 
     pub fn library_modification(&self) -> Option<ShaderModification> {
@@ -81,14 +77,9 @@ impl DiscoveredShader {
             return None;
         }
         let mut modification = ShaderModification::new(self.name.clone());
-        match self.library_import() {
-            Some(import) => modification.imports.push(import),
-            None => {
-                let (imports, body) = split_imports(&self.source);
-                modification.imports = imports;
-                modification.declarations.push(body);
-            }
-        }
+        let (imports, body) = split_imports(&self.inlined_source());
+        modification.imports = imports;
+        modification.declarations.push(body);
         for hook in &self.hooks {
             let Some(stage) = hook.strip_prefix("hook_") else {
                 continue;
@@ -236,6 +227,7 @@ fn collect(dir: &Path, files: &mut Vec<PathBuf>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compose::{compose_wesl, water_blueprint};
 
     fn scratch(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("shader_kit_{label}"));
@@ -285,7 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn a_default_root_library_imports_from_the_asset_root() {
+    fn a_default_root_library_is_inlined_rather_than_imported() {
         let root = scratch("default");
         write(
             &root,
@@ -300,10 +292,12 @@ mod tests {
         let shader = discovered(found.first().unwrap());
         let modification = shader.library_modification().unwrap();
         assert_eq!(modification.id, "water/glow");
-        assert_eq!(
-            modification.imports,
-            vec!["import package::shaders::water::glow::{hook_post_lighting};".to_string()]
+        assert!(
+            modification.imports.is_empty(),
+            "a runtime file is not a library module, so it cannot be imported"
         );
+        assert_eq!(modification.declarations.len(), 1);
+        assert!(modification.declarations[0].contains("fn hook_post_lighting"));
         assert_eq!(modification.hooks.len(), 1);
         assert_eq!(modification.hooks[0].hook, ShaderHook::PostLighting);
         assert!(modification.hooks[0].source.contains("hook_post_lighting(&ctx, &out);"));
@@ -337,12 +331,45 @@ mod tests {
         let modification = discovered(&file).library_modification().unwrap();
         assert_eq!(
             modification.imports,
-            vec!["import package::shaders::math::glow::glow_amount;".to_string()]
+            vec!["import bevy_shader_kit::shaders::math::glow::glow_amount;".to_string()],
+            "a bare `package::` is the kit's own namespace once inlined"
         );
         assert_eq!(modification.declarations.len(), 1);
         assert!(modification.declarations[0].contains("fn hook_post_lighting"));
         assert!(!modification.declarations[0].contains("import "));
         assert_eq!(modification.hooks[0].hook, ShaderHook::PostLighting);
+    }
+
+    #[test]
+    fn an_inlined_library_merges_into_the_imports_it_reuses() {
+        let file = DiscoveredFile {
+            name: "water/tide_tint".to_string(),
+            asset_path: "shaders/water/tide_tint.wesl".to_string(),
+            prefix: String::new(),
+            kind: ShaderKind::Library,
+            hooks: vec!["hook_post_lighting".to_string()],
+            source: "import bevy_pbr::render::forward_io::FragmentOutput;\n\
+                     import bevy_shader_kit::shaders::water::types::WaterContext;\n\n\
+                     fn hook_post_lighting(ctx: ptr<function, WaterContext>, out: ptr<function, FragmentOutput>) {}\n"
+                .to_string(),
+        };
+        let modification = discovered(&file).library_modification().unwrap();
+        let composed = compose_wesl(&water_blueprint(), &[modification]);
+        let imports: Vec<&str> = composed
+            .source
+            .lines()
+            .take_while(|line| !line.is_empty())
+            .collect();
+        for name in ["WaterContext", "FragmentOutput"] {
+            let lines = imports
+                .iter()
+                .filter(|line| line.rsplit("::").next().is_some_and(|tail| tail.contains(name)))
+                .count();
+            assert_eq!(
+                lines, 1,
+                "{name} must be imported exactly once, got {imports:?}"
+            );
+        }
     }
 
     #[test]

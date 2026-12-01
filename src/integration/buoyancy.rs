@@ -49,22 +49,42 @@ fn sync_character_buoyancy(
     }
 }
 
-fn sample_water(
+fn body_pose(
+    position: Option<&Position>,
+    rotation: Option<&Rotation>,
+    transform: Option<&Transform>,
+) -> (Vec3, Quat) {
+    if let (Some(position), Some(rotation)) = (position, rotation) {
+        return (position.0, rotation.0);
+    }
+    transform
+        .map(|transform| (transform.translation, transform.rotation))
+        .unwrap_or_default()
+}
+
+pub(super) fn sample_water(
     time: Res<Time<Virtual>>,
     sea: Res<SeaState>,
     flood: Res<FloodField>,
     terrain: Res<Terrain>,
     currents: Res<CurrentsToggle>,
-    mut bodies: Query<(&Buoyant, &mut BuoyancyWaterSamples, &Position, &Rotation)>,
+    mut bodies: Query<(
+        &Buoyant,
+        &mut BuoyancyWaterSamples,
+        Option<&Position>,
+        Option<&Rotation>,
+        Option<&Transform>,
+    )>,
 ) {
     let now = time.elapsed_secs();
-    for (buoyant, mut samples, position, rotation) in &mut bodies {
+    for (buoyant, mut samples, position, rotation, transform) in &mut bodies {
         if !buoyant.enabled {
             continue;
         }
+        let (center, attitude) = body_pose(position, rotation, transform);
         samples.fit(buoyant.probes.len());
         for (probe, sample) in buoyant.probes.iter().zip(&mut samples.samples) {
-            let at = probe.world_position(position.0, rotation.0);
+            let at = probe.world_position(center, attitude);
             let surface = flood.surface_at(&sea, &*terrain, at.x, at.z, now);
             *sample = WaterPointSample {
                 surface_height: surface,

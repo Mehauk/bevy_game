@@ -5,6 +5,7 @@ members = ["crates/bevy_script_menus", "crates/bevy_shader_kit", "subcrates/*"]
 name = "world_generation"
 version = "0.1.0"
 edition = "2024"
+default-run = "world_generation"
 
 [dependencies]
 avian3d = "0.8"

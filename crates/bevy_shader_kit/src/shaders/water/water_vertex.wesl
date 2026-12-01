@@ -105,20 +105,20 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     let disp_depth = max(max(water.water_height - ground_disp, 0.0), flood_disp);
     let vert_damp = shore_vert_damp(min(rest_depth, disp_depth));
     disp = vec3<f32>(disp.x, disp.y * vert_damp, disp.z);
-    if (flood_rest <= 0.0 || (ground_rest >= water.water_height && flood_rest < 0.02)) {
-        out.world_position.y = ground_rest - 0.05;
-    } else {
-        out.world_position = vec4<f32>(out.world_position.x + disp.x, base_surface + disp.y, out.world_position.z + disp.z, out.world_position.w);
-        if (ground_disp < water.water_height || flood_disp > 0.02) {
-            out.world_position.y = max(out.world_position.y, ground_disp + 0.02);
-        }
+    let wet = smoothstep(0.0, 0.15, flood_rest);
+    var surface_y = base_surface + disp.y;
+    if (ground_disp < water.water_height || flood_disp > 0.02) {
+        surface_y = max(surface_y, ground_disp + 0.02);
     }
+    out.world_position = vec4<f32>(
+        out.world_position.x + disp.x * wet,
+        mix(ground_rest - 0.05, surface_y, wet),
+        out.world_position.z + disp.z * wet,
+        out.world_position.w,
+    );
     @if(VERTEX_NORMALS && !SKINNED) {
-        if (flood_rest <= 0.0 || (ground_rest >= water.water_height && flood_rest < 0.02)) {
-            out.world_normal = vec3<f32>(0.0, 1.0, 0.0);
-        } else {
-            out.world_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), wave_normal, vert_damp));
-        }
+        let wet_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), wave_normal, vert_damp));
+        out.world_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), wet_normal, wet));
     }
     out.position = position_world_to_clip(out.world_position.xyz);
 }

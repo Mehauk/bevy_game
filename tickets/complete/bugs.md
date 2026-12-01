@@ -17,3 +17,9 @@
       ground under the character and it dropped into the void (y fell past -11000). The viewer
       now carries a second physics anchor wired to the character, so colliders stay loaded
       around wherever a mover actually stands, not only under the camera.
+
+- [x] The water cut off very sharply at the edges. — At the wet/dry boundary a water vertex
+      snapped straight from the surface down to just under the ground, so the shoreline was a
+      hard vertical wall. The surface now blends down to the ground over a shallow depth band
+      (smoothstep on the flood depth), so the edge tapers instead of cutting off. Deep water
+      and dry land are untouched; only the thin boundary softens.

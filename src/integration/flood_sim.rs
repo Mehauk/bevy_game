@@ -53,9 +53,10 @@ fn upload_flood_depth(
     let Some(surface) = surface else {
         return;
     };
+    let rendered = field.render_depths();
     let fresh = held.as_ref().is_none_or(|(_, res)| *res != field.resolution);
     if fresh {
-        let handle = images.add(scalar_field_image(field.resolution, field.depths()));
+        let handle = images.add(scalar_field_image(field.resolution, &rendered));
         *held = Some((handle.clone(), field.resolution));
         if let Some(mut material) = water_materials.get_mut(&surface.material) {
             material.extension.flood_field = WorldField {
@@ -69,8 +70,7 @@ fn upload_flood_depth(
     if let Some((handle, _)) = held.as_ref()
         && let Some(mut image) = images.get_mut(handle)
     {
-        let bytes: Vec<u8> = field
-            .depths()
+        let bytes: Vec<u8> = rendered
             .iter()
             .flat_map(|depth| depth.to_le_bytes())
             .collect();

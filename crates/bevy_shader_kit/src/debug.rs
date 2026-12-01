@@ -5,8 +5,10 @@ use bevy::{
     shader::ShaderRef,
 };
 
-pub const MAX_SURFACE_DEBUG_CELLS: usize = 64;
-const SURFACE_DEBUG_CELL_GROUPS: usize = MAX_SURFACE_DEBUG_CELLS / 4;
+pub const MAX_SURFACE_DEBUG_CELLS: usize = 1024;
+const SURFACE_DEBUG_CELL_GROUPS: usize = MAX_SURFACE_DEBUG_CELLS / CELLS_PER_GROUP;
+const CELLS_PER_GROUP: usize = 16;
+const CELLS_PER_LANE: usize = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
@@ -37,10 +39,14 @@ impl Default for SurfaceDebug {
 }
 
 impl SurfaceDebug {
-    pub fn set_cell(&mut self, index: usize, value: u32) {
-        if let Some(group) = self.cell_values.get_mut(index / 4) {
-            group[index % 4] = value;
-        }
+    pub fn set_cell(&mut self, index: usize, value: u8) {
+        let Some(group) = self.cell_values.get_mut(index / CELLS_PER_GROUP) else {
+            return;
+        };
+        let lane = (index % CELLS_PER_GROUP) / CELLS_PER_LANE;
+        let shift = (index % CELLS_PER_LANE) * 8;
+        let mask = 0xFFu32 << shift;
+        group[lane] = (group[lane] & !mask) | ((value as u32) << shift);
     }
 }
 
@@ -98,14 +104,22 @@ mod tests {
     }
 
     #[test]
-    fn set_cell_addresses_the_flat_cell_index() {
+    fn set_cell_packs_four_cells_into_every_lane() {
         let mut debug = SurfaceDebug::default();
         debug.set_cell(0, 7);
-        debug.set_cell(5, 9);
+        debug.set_cell(1, 9);
+        debug.set_cell(5, 3);
+        debug.set_cell(16, 11);
+        assert_eq!(debug.cell_values[0], UVec4::new(7 | (9 << 8), 3 << 8, 0, 0));
+        assert_eq!(debug.cell_values[1], UVec4::new(11, 0, 0, 0));
+        debug.set_cell(0, 200);
+        assert_eq!(debug.cell_values[0].x, 200 | (9 << 8), "a rewrite touches one byte");
         debug.set_cell(MAX_SURFACE_DEBUG_CELLS, 1);
-        assert_eq!(debug.cell_values[0], UVec4::new(7, 0, 0, 0));
-        assert_eq!(debug.cell_values[1], UVec4::new(0, 9, 0, 0));
-        assert_eq!(debug.cell_values[15], UVec4::ZERO, "out of range writes nothing");
+        assert_eq!(
+            debug.cell_values.last(),
+            Some(&UVec4::ZERO),
+            "out of range writes nothing"
+        );
     }
 
     #[test]

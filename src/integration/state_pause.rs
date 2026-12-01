@@ -20,11 +20,11 @@ pub(super) fn register(app: &mut App) {
             "pause",
             |ctx: FunctionCallContext| -> Result<(), InteropError> {
                 let world = ctx.world()?;
-                let menu_open = world
-                    .with_resource(|mgr: &MenuManager| mgr.any_open())
-                    .unwrap_or(false);
+                let menu = world
+                    .with_resource(|mgr: &MenuManager| mgr.top_entity())
+                    .unwrap_or(None);
                 let should_pause = world
-                    .with_resource_mut(|mut tracker: Mut<PauseTracker>| tracker.request(menu_open))?;
+                    .with_resource_mut(|mut tracker: Mut<PauseTracker>| tracker.request(menu))?;
                 if should_pause {
                     world.with_resource_mut(|mut next_state: Mut<NextState<PlayState>>| {
                         next_state.set(PlayState::Paused);
@@ -37,11 +37,11 @@ pub(super) fn register(app: &mut App) {
             "resume",
             |ctx: FunctionCallContext| -> Result<(), InteropError> {
                 let world = ctx.world()?;
-                let menu_open = world
-                    .with_resource(|mgr: &MenuManager| mgr.any_open())
-                    .unwrap_or(false);
+                let menu = world
+                    .with_resource(|mgr: &MenuManager| mgr.top_entity())
+                    .unwrap_or(None);
                 let should_resume = world
-                    .with_resource_mut(|mut tracker: Mut<PauseTracker>| tracker.release(menu_open))?;
+                    .with_resource_mut(|mut tracker: Mut<PauseTracker>| tracker.release(menu))?;
                 if should_resume {
                     world.with_resource_mut(|mut next_state: Mut<NextState<PlayState>>| {
                         next_state.set(PlayState::Running);
@@ -58,8 +58,7 @@ fn sync_menu_pauses(
     play_state: Res<State<PlayState>>,
     mut next_play_state: ResMut<NextState<PlayState>>,
 ) {
-    let should_resume =
-        tracker.sync_menus(menu_manager.any_open(), menu_manager.reload_generation());
+    let should_resume = tracker.sync_menus(|menu| menu_manager.is_open(menu));
     if should_resume && *play_state.get() == PlayState::Paused {
         next_play_state.set(PlayState::Running);
     }
@@ -85,6 +84,19 @@ mod tests {
         app
     }
 
+    fn pause(app: &mut App, menu: Option<Entity>) {
+        app.world_mut().resource_mut::<PauseTracker>().request(menu);
+        app.world_mut()
+            .resource_mut::<NextState<PlayState>>()
+            .set(PlayState::Paused);
+    }
+
+    fn close(app: &mut App, name: &str) {
+        let mut mgr = app.world_mut().resource_mut::<MenuManager>();
+        let pos = mgr.index_of(name).unwrap();
+        mgr.remove_at(pos);
+    }
+
     #[test]
     fn stacked_pausing_menus_stay_paused_until_last_closes() {
         let mut app = pause_test_app();
@@ -96,34 +108,59 @@ mod tests {
             mgr.push("menu_a".into(), menu_a);
             mgr.push("menu_b".into(), menu_b);
         }
-
-        app.world_mut().resource_mut::<PauseTracker>().menu_pauses = 2;
-        app.world_mut()
-            .resource_mut::<NextState<PlayState>>()
-            .set(PlayState::Paused);
+        pause(&mut app, Some(menu_a));
+        pause(&mut app, Some(menu_b));
         app.update();
         app.update();
         assert_eq!(*app.world().resource::<State<PlayState>>().get(), PlayState::Paused);
 
-        {
-            let mut mgr = app.world_mut().resource_mut::<MenuManager>();
-            let pos = mgr.index_of("menu_b").unwrap();
-            mgr.remove_at(pos);
-        }
-        app.world_mut().resource_mut::<PauseTracker>().menu_pauses -= 1;
+        close(&mut app, "menu_b");
         app.update();
         app.update();
         assert_eq!(*app.world().resource::<State<PlayState>>().get(), PlayState::Paused);
 
-        {
-            let mut mgr = app.world_mut().resource_mut::<MenuManager>();
-            let pos = mgr.index_of("menu_a").unwrap();
-            mgr.remove_at(pos);
-        }
-        app.world_mut().resource_mut::<PauseTracker>().menu_pauses -= 1;
+        close(&mut app, "menu_a");
         app.update();
         app.update();
         assert_eq!(*app.world().resource::<State<PlayState>>().get(), PlayState::Running);
+    }
+
+    #[test]
+    fn reloading_one_menu_keeps_another_paused() {
+        let mut app = pause_test_app();
+
+        let palette = app.world_mut().spawn_empty().id();
+        let keyboard = app.world_mut().spawn_empty().id();
+        {
+            let mut mgr = app.world_mut().resource_mut::<MenuManager>();
+            mgr.push("command_palette".into(), palette);
+            mgr.push("keyboard".into(), keyboard);
+        }
+        pause(&mut app, Some(palette));
+        pause(&mut app, Some(keyboard));
+        app.update();
+        app.update();
+        assert!(app.world().resource::<Time<Virtual>>().is_paused());
+
+        let reloaded = app.world_mut().spawn_empty().id();
+        {
+            let mut mgr = app.world_mut().resource_mut::<MenuManager>();
+            let pos = mgr.index_of("keyboard").unwrap();
+            mgr.remove_at(pos);
+            mgr.push("keyboard".into(), reloaded);
+        }
+        app.update();
+        app.update();
+
+        assert!(
+            app.world().resource::<Time<Virtual>>().is_paused(),
+            "reloading the keyboard menu must not lift the command palette's pause"
+        );
+        assert_eq!(
+            app.world().resource::<PauseTracker>().pausing_menus,
+            vec![palette],
+            "only the reloaded menu loses its pause"
+        );
     }
 
     #[test]
@@ -134,17 +171,12 @@ mod tests {
         app.world_mut()
             .resource_mut::<MenuManager>()
             .push("command_palette".into(), menu);
-        app.world_mut().resource_mut::<PauseTracker>().menu_pauses = 1;
-        app.world_mut()
-            .resource_mut::<NextState<PlayState>>()
-            .set(PlayState::Paused);
+        pause(&mut app, Some(menu));
         app.update();
         app.update();
         assert!(app.world().resource::<Time<Virtual>>().is_paused());
 
-        let mut mgr = app.world_mut().resource_mut::<MenuManager>();
-        let pos = mgr.index_of("command_palette").unwrap();
-        mgr.remove_at(pos);
+        close(&mut app, "command_palette");
         app.update();
         app.update();
 

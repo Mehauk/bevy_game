@@ -13,6 +13,7 @@ import package::shaders::water::caustics::{caustic_gain, caustic_pattern};
 import package::shaders::water::detail::{detail, detail_foam, detail_slope};
 import package::shaders::water::dye::{depth_blend, depth_tint, dyed_base_color};
 import package::shaders::water::fft::fft_surface;
+import package::shaders::water::flood::flood_depth_at;
 import package::shaders::water::foam::{
     apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, shore_edge_mask,
 };
@@ -36,6 +37,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
 
     var ctx: WaterContext;
     ctx.p = pbr_input.world_position.xyz;
+    if (flood_depth_at(ctx.p.xz) <= 0.0) {
+        discard;
+    }
     ctx.view_fade = view_distance_fade(ctx.p, view.world_position, WATER_VIEW_FADE_RANGE);
 
     ctx.detail = vec2<f32>(0.0);
@@ -65,7 +69,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         let surface_view_z = depth_ndc_to_view_z(in.position.z);
         @if(WATER_REFRACT) {
             let probe = refracted_probe(in.position, refracted_uv(ctx.slope, water.refraction, surface_view_z));
-            let behind_view_z = depth_ndc_to_view_z(prepass_depth(probe, 0u));
+            var behind_view_z = depth_ndc_to_view_z(prepass_depth(probe, 0u));
+            if (surface_view_z < behind_view_z) {
+                behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));
+            }
             ctx.depth = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);
         }
         @if(!WATER_REFRACT) {
@@ -76,7 +83,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     var body_distance: f32 = 1.0e6;
     @if(WATER_BODY_FOAM) {
         body_distance = volume_sample_world(body_volume, body_sdf, ctx.p);
-        ctx.depth = min(ctx.depth, max(body_distance, 0.0));
     }
     pbr_input.material.thickness = ctx.depth;
 

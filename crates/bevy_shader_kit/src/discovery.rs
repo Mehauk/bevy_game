@@ -31,6 +31,38 @@ pub fn hook_names(source: &str) -> Vec<String> {
     names
 }
 
+pub fn split_imports(source: &str) -> (Vec<String>, String) {
+    let mut imports: Vec<String> = Vec::new();
+    let mut body = String::new();
+    let mut open: Option<String> = None;
+    for line in source.lines() {
+        match open.as_mut() {
+            Some(pending) => {
+                pending.push(' ');
+                pending.push_str(line.trim());
+                if line.contains(';') {
+                    imports.push(pending.trim().to_string());
+                    open = None;
+                }
+            }
+            None => {
+                let trimmed = line.trim();
+                if trimmed.starts_with("import ") {
+                    if trimmed.contains(';') {
+                        imports.push(trimmed.to_string());
+                    } else {
+                        open = Some(trimmed.to_string());
+                    }
+                } else {
+                    body.push_str(line);
+                    body.push('\n');
+                }
+            }
+        }
+    }
+    (imports, body)
+}
+
 pub fn package_imports(source: &str, known: &BTreeSet<String>) -> BTreeSet<String> {
     let mut deps = BTreeSet::new();
     for line in source.lines() {

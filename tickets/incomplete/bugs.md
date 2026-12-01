@@ -1,4 +1,0 @@
-- [ ] unified wake system for boat and player and anything else later on
-- [ ] the water cutss of very sharply at the edges
-- [ ] the water expands in unatrual squares
-- [ ] the water expansion is very jittery as it toggles squares on/off repeatedly?

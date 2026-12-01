@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use bevy::prelude::*;
 
 use crate::compose::{ShaderHook, ShaderHookPoint, ShaderModification};
-use crate::discovery::{hook_names, is_entry_point};
+use crate::discovery::{hook_names, is_entry_point, split_imports};
 use crate::water::WaterMaterialExt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +50,7 @@ pub struct DiscoveredFile {
     pub prefix: String,
     pub kind: ShaderKind,
     pub hooks: Vec<String>,
+    pub source: String,
 }
 
 #[derive(Clone, Debug)]
@@ -60,6 +61,7 @@ pub struct DiscoveredShader {
     pub handle: Handle<Shader>,
     pub kind: ShaderKind,
     pub hooks: Vec<String>,
+    pub source: String,
 }
 
 impl DiscoveredShader {
@@ -75,8 +77,18 @@ impl DiscoveredShader {
     }
 
     pub fn library_modification(&self) -> Option<ShaderModification> {
+        if self.hooks.is_empty() {
+            return None;
+        }
         let mut modification = ShaderModification::new(self.name.clone());
-        modification.imports.push(self.library_import()?);
+        match self.library_import() {
+            Some(import) => modification.imports.push(import),
+            None => {
+                let (imports, body) = split_imports(&self.source);
+                modification.imports = imports;
+                modification.declarations.push(body);
+            }
+        }
         for hook in &self.hooks {
             let Some(stage) = hook.strip_prefix("hook_") else {
                 continue;
@@ -149,7 +161,7 @@ pub fn root_base(folder: &str) -> Option<PathBuf> {
         Path::new("../..").join(folder),
     ]
     .into_iter()
-    .chain(manifest);
+    .chain(manifest.map(|manifest| manifest.join(folder)));
     candidates.into_iter().find(|base| base.is_dir())
 }
 
@@ -163,6 +175,7 @@ pub fn discover(config: &ShaderKitConfig, assets: &AssetServer) -> Vec<Discovere
             prefix: file.prefix,
             kind: file.kind,
             hooks: file.hooks,
+            source: file.source,
         })
         .collect()
 }
@@ -197,6 +210,7 @@ pub fn scan_shader_files(config: &ShaderKitConfig) -> Vec<DiscoveredFile> {
                     ShaderKind::Library
                 },
                 hooks: hook_names(&source),
+                source,
             });
         }
     }
@@ -243,6 +257,7 @@ mod tests {
             handle: Handle::default(),
             kind: file.kind,
             hooks: file.hooks.clone(),
+            source: file.source.clone(),
         }
     }
 
@@ -307,15 +322,27 @@ mod tests {
     }
 
     #[test]
-    fn a_prefixed_library_cannot_be_imported() {
+    fn a_prefixed_library_is_inlined_instead_of_imported() {
         let file = DiscoveredFile {
             name: "water/glow".to_string(),
             asset_path: "mods://shaders/water/glow.wesl".to_string(),
             prefix: "mods://".to_string(),
             kind: ShaderKind::Library,
             hooks: vec!["hook_post_lighting".to_string()],
+            source: "import package::shaders::math::glow::glow_amount;\n\n\
+                     fn hook_post_lighting(inout ctx: WaterContext, inout out: FragmentOutput) {\n\
+                     \x20   out.color.rgb += glow_amount();\n}\n"
+                .to_string(),
         };
-        assert!(discovered(&file).library_modification().is_none());
+        let modification = discovered(&file).library_modification().unwrap();
+        assert_eq!(
+            modification.imports,
+            vec!["import package::shaders::math::glow::glow_amount;".to_string()]
+        );
+        assert_eq!(modification.declarations.len(), 1);
+        assert!(modification.declarations[0].contains("fn hook_post_lighting"));
+        assert!(!modification.declarations[0].contains("import "));
+        assert_eq!(modification.hooks[0].hook, ShaderHook::PostLighting);
     }
 
     #[test]

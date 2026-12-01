@@ -144,8 +144,12 @@ impl DomIndex {
 
     fn detach(&mut self, meta: &DomNodeMeta) {
         self.drop_record(meta.id);
-        if let Some(name) = &meta.html_id {
-            self.html_ids.remove(&(meta.menu_root, name.clone()));
+        let Some(name) = &meta.html_id else {
+            return;
+        };
+        let key = (meta.menu_root, name.clone());
+        if self.html_ids.get(&key) == Some(&meta.id) {
+            self.html_ids.remove(&key);
         }
     }
 }
@@ -286,9 +290,6 @@ pub(crate) fn process_dom_ops(
                 let Some(entity) = runtime.index.entity(id) else {
                     continue;
                 };
-                if pending.contains_key(&entity) {
-                    continue;
-                }
                 if let Ok(kids) = children.get(entity) {
                     for kid in kids.iter() {
                         drop_pending_subtree(
@@ -517,6 +518,42 @@ mod tests {
         assert_eq!(runtime.index.entity(named), None);
         assert_eq!(runtime.index.owner(named), None);
         assert_eq!(runtime.find_by_html_id(root, "row"), None);
+    }
+
+    #[test]
+    fn a_stale_detach_leaves_the_newer_node_reachable() {
+        let mut runtime = DomRuntime::default();
+        let menu = placeholder(9);
+        let root = runtime.open_root(menu);
+        let named = |runtime: &mut DomRuntime| {
+            runtime.queue_node(
+                menu,
+                root,
+                NodeSpec {
+                    tag: "node".into(),
+                    id: Some("row".into()),
+                    ..default()
+                },
+            )
+        };
+        let stale = named(&mut runtime);
+        let fresh = named(&mut runtime);
+        runtime.index.attach(stale, placeholder(70));
+        runtime.index.attach(fresh, placeholder(71));
+
+        runtime.index.detach(&DomNodeMeta {
+            id: stale,
+            menu_root: menu,
+            html_id: Some("row".into()),
+            classes: Vec::new(),
+        });
+
+        assert_eq!(runtime.index.entity(stale), None);
+        assert_eq!(
+            runtime.find_by_html_id(root, "row"),
+            Some(fresh),
+            "the node that still holds the html id keeps it when an older one goes away"
+        );
     }
 
     #[test]
@@ -817,5 +854,41 @@ mod tests {
             "a child queued after the clear survives it"
         );
         assert!(app.world().get_entity(runtime.index.entity(parent).unwrap()).is_ok());
+    }
+
+    #[test]
+    fn clearing_a_parent_queued_in_the_same_batch_drops_its_queued_children() {
+        let mut app = dom_app();
+        let (menu, root) = open_menu(&mut app);
+        let (parent, stale, fresh) = {
+            let mut runtime = app.world_mut().resource_mut::<DomRuntime>();
+            let parent = runtime.queue_node(menu, root, NodeSpec { tag: "node".into(), ..default() });
+            let stale = runtime.queue_node(menu, parent, NodeSpec { tag: "node".into(), ..default() });
+            runtime.ops.push(DomOp::Clear(parent));
+            let fresh = runtime.queue_node(menu, parent, NodeSpec { tag: "node".into(), ..default() });
+            (parent, stale, fresh)
+        };
+        app.update();
+
+        let runtime = app.world().resource::<DomRuntime>();
+        let parent_entity = runtime
+            .index
+            .entity(parent)
+            .expect("the parent queued in the same batch survives its own clear");
+        assert_eq!(
+            runtime.index.entity(stale),
+            None,
+            "the child queued before the clear is forgotten with the batch still open"
+        );
+        let fresh_entity = runtime
+            .index
+            .entity(fresh)
+            .expect("the child queued after the clear is kept");
+        let kids: Vec<Entity> = app
+            .world()
+            .get::<Children>(parent_entity)
+            .map(|children| children.iter().collect())
+            .unwrap_or_default();
+        assert_eq!(kids, vec![fresh_entity]);
     }
 }

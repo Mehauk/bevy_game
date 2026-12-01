@@ -107,7 +107,7 @@ fn use_shader(
             }
             ShaderKind::Library => {
                 let Some(modification) = shader.library_modification() else {
-                    output.set(format!("{name}: not importable from its root"));
+                    output.set(format!("{name}: declares no shader hooks"));
                     return;
                 };
                 let Some(entry) = registry.entries.first_mut() else {
@@ -116,6 +116,8 @@ fn use_shader(
                 };
                 let target = entry.name.clone();
                 entry.push(modification);
+                material.extension.override_shader = Some(entry.shader.clone());
+                material.extension.dynamic_params = entry.buffer;
                 output.set(format!("attached {name} to {target}"));
             }
         }

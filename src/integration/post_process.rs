@@ -109,7 +109,6 @@ fn sync_underwater_post_process(
     let now = time.elapsed_secs();
     let mut settings = *post_process;
     settings.time = now;
-    settings.water_height = sea_state.sea_level;
     settings.swells = sea_state.effective_swells();
     settings.optics = sea_state.optics;
     let lens = camera.translation();
@@ -117,10 +116,12 @@ fn sync_underwater_post_process(
     settings.fft_swell_height = fft_wave.unwrap_or(0.0);
     settings.fft_on = f32::from(fft_wave.is_some());
 
-    let lens_in_water = lens_surface_height(&sea_state, &flood, &terrain, camera, now)
-        .is_some_and(|surface| {
-            lens_submerged(camera.translation().y, surface, *was_submerged)
-        });
+    let lens_surface = lens_surface_height(&sea_state, &flood, &terrain, camera, now);
+    settings.water_height = lens_surface
+        .map(|surface| surface - sea_state.swell_displacement_at(&*terrain, lens.x, lens.z, now))
+        .unwrap_or(sea_state.sea_level);
+    let lens_in_water =
+        lens_surface.is_some_and(|surface| lens_submerged(lens.y, surface, *was_submerged));
     *was_submerged = lens_in_water;
     settings.enabled = u32::from(toggle.enabled && lens_in_water && !field_view.active);
     *post_process = settings;

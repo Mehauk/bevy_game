@@ -9,7 +9,7 @@ import bevy_pbr::render::{
 };
 import package::shaders::math::normal::tilt_normal;
 import package::shaders::water::fft::{fft_vertex_displacement, fft_vertex_normal};
-import package::shaders::water::flood::flood_depth_at;
+import package::shaders::water::flood::{FLOOD_RENDER_DEPTH, flood_depth_at};
 import package::shaders::water::terrain::terrain_height_at;
 import package::shaders::water::swell_types::{shore_horiz_damp, shore_vert_damp, swell_normal, swell_offset};
 import package::shaders::water::swells::swells;
@@ -105,10 +105,10 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     let disp_depth = max(max(water.water_height - ground_disp, 0.0), flood_disp);
     let vert_damp = shore_vert_damp(min(rest_depth, disp_depth));
     disp = vec3<f32>(disp.x, disp.y * vert_damp, disp.z);
-    let wet = smoothstep(0.0, 0.15, flood_rest);
+    let wet = smoothstep(0.0, FLOOD_RENDER_DEPTH * 1.25, flood_rest);
     var surface_y = base_surface + disp.y;
-    if (ground_disp < water.water_height || flood_disp > 0.02) {
-        surface_y = max(surface_y, ground_disp + 0.02);
+    if (ground_disp < water.water_height || flood_disp > FLOOD_RENDER_DEPTH) {
+        surface_y = max(surface_y, ground_disp + FLOOD_RENDER_DEPTH);
     }
     out.world_position = vec4<f32>(
         out.world_position.x + disp.x * wet,

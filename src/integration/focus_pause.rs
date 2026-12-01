@@ -125,7 +125,11 @@ mod tests {
     #[test]
     fn a_menu_pause_survives_a_focus_cycle() {
         let mut app = focus_app(true);
-        app.world_mut().resource_mut::<PauseTracker>().menu_pauses = 1;
+        let menu = app.world_mut().spawn_empty().id();
+        app.world_mut()
+            .resource_mut::<PauseTracker>()
+            .pausing_menus
+            .push(menu);
         send_focus(&mut app, false);
         assert_eq!(play_state(&app), PlayState::Paused);
 

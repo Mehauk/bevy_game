@@ -23,7 +23,7 @@ use crate::fft::{
 
 pub const MAX_RIPPLES: usize = 32;
 pub const MAX_SWELLS: usize = 4;
-pub const MAX_WAKE_NODES: usize = 128;
+pub const MAX_WAKE_NODES: usize = MAX_WAKES * MAX_WAKE_NODES_PER_HEAD;
 pub const MAX_WAKES: usize = 4;
 pub const MAX_WAKE_NODES_PER_HEAD: usize = 48;
 pub const MAX_WAKE_RUNS: usize = 4;
@@ -77,7 +77,7 @@ pub struct WakeRun {
     pub back: f32,
     pub birth: f32,
     pub end_birth: f32,
-    pub pad: f32,
+    pub start_arc: f32,
 }
 
 #[repr(C)]

@@ -192,17 +192,21 @@ pub(super) fn register(app: &mut App) {
     command!(app, "Set the circling ship speed", set_boat_speed);
 }
 
-fn spawn_fleet(mut commands: Commands, asset_server: Res<AssetServer>) {
+fn spawn_fleet(mut commands: Commands, asset_server: Res<AssetServer>, fleet: Res<BoatFleet>) {
     let scene = asset_server.load(
         GltfAssetLabel::Scene(0).from_asset("models/ship_pinnace/ship_pinnace_1k.gltf"),
     );
+    let start = circuit_point(0.0, fleet.half, fleet.bulge);
+    let mut boat = Boat::default();
+    boat.position = start;
+    boat.heading = circuit_heading(0.0, fleet.half, fleet.bulge);
     commands.spawn((
-        Boat::default(),
+        boat,
         Waterline::default(),
         WorldAssetRoot(scene),
         Visibility::default(),
         Name::new("Ship Pinnace"),
-        Transform::from_scale(Vec3::splat(MODEL_SCALE)),
+        Transform::from_xyz(start.x, 0.0, start.y).with_scale(Vec3::splat(MODEL_SCALE)),
     ));
 }
 

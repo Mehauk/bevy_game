@@ -11,7 +11,7 @@ use bevy_shader_kit::{
     region_color,
 };
 
-use crate::terrain::{Terrain, TerrainChunk, TerrainSurfaceMaterial};
+use crate::terrain::{Terrain, TerrainChunk, TerrainSurfaceMaterial, TerrainViewer};
 use crate::utils::registry::debug_views::{DebugViewLevel, DebugViewRegistry};
 
 const CHUNKS_LAYER: &str = "terrain>chunks";
@@ -19,6 +19,26 @@ const LOD_LAYER: &str = "terrain>lod";
 const CURTAIN_HEIGHT: f32 = 5.0;
 const CURTAIN_STEPS: u32 = 16;
 const GRID_CURTAIN_COLOR: [f32; 3] = [0.9, 0.95, 1.0];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ChunkWindow {
+    min: IVec2,
+    size: UVec2,
+}
+
+impl ChunkWindow {
+    fn index(&self, coord: IVec2) -> Option<usize> {
+        let local = coord - self.min;
+        if local.x < 0
+            || local.y < 0
+            || local.x as u32 >= self.size.x
+            || local.y as u32 >= self.size.y
+        {
+            return None;
+        }
+        Some(local.y as usize * self.size.x as usize + local.x as usize)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct CurtainSegment {
@@ -44,12 +64,13 @@ pub(super) fn register(app: &mut App) {
 fn sync_surface_debug(
     registry: Res<DebugViewRegistry>,
     terrain: Res<Terrain>,
+    viewer: Res<TerrainViewer>,
     chunks: Query<&TerrainChunk>,
     surface: Option<Res<TerrainSurfaceMaterial>>,
     mut materials: ResMut<Assets<WetSandMaterial>>,
     mut applied: Local<Option<SurfaceDebug>>,
 ) {
-    let desired = desired_surface_debug(&registry, &terrain, &chunks);
+    let desired = desired_surface_debug(&registry, &terrain, &viewer, &chunks);
     if applied.as_ref() == Some(&desired) {
         return;
     }
@@ -63,33 +84,56 @@ fn sync_surface_debug(
     *applied = Some(desired);
 }
 
+fn debug_window(terrain: &Terrain, viewer: &TerrainViewer) -> ChunkWindow {
+    let count = terrain.chunk_count();
+    if count.x as usize * count.y as usize <= MAX_SURFACE_DEBUG_CELLS {
+        return ChunkWindow { min: IVec2::ZERO, size: count };
+    }
+    let side = MAX_SURFACE_DEBUG_CELLS.isqrt() as i32;
+    let side = side.min(count.x as i32).min(count.y as i32).max(1);
+    let local = (viewer.position.xz() - terrain.chunk_origin(IVec2::ZERO)) / terrain.chunk_extent();
+    let centre = IVec2::new(local.x.floor() as i32, local.y.floor() as i32);
+    let last = count.as_ivec2() - IVec2::splat(side);
+    let min = (centre - IVec2::splat(side / 2)).clamp(IVec2::ZERO, last);
+    ChunkWindow { min, size: UVec2::splat(side as u32) }
+}
+
 fn desired_surface_debug(
     registry: &DebugViewRegistry,
     terrain: &Terrain,
+    viewer: &TerrainViewer,
     chunks: &Query<&TerrainChunk>,
+) -> SurfaceDebug {
+    surface_debug_for(registry, terrain, viewer, chunks.iter().map(|chunk| (chunk.coord, chunk.built_lod())))
+}
+
+fn surface_debug_for(
+    registry: &DebugViewRegistry,
+    terrain: &Terrain,
+    viewer: &TerrainViewer,
+    chunks: impl Iterator<Item = (IVec2, Option<u8>)>,
 ) -> SurfaceDebug {
     let (level, use_values) = match (registry.level(LOD_LAYER), registry.level(CHUNKS_LAYER)) {
         (DebugViewLevel::Off, DebugViewLevel::Off) => return SurfaceDebug::default(),
         (DebugViewLevel::Off, level) => (level, false),
         (level, _) => (level, true),
     };
-    let count = terrain.chunk_count();
-    if count.x as usize * count.y as usize > MAX_SURFACE_DEBUG_CELLS {
-        warn!("the surface debug overlay holds at most {MAX_SURFACE_DEBUG_CELLS} cells, not {count:?}");
-        return SurfaceDebug::default();
-    }
+    let window = debug_window(terrain, viewer);
     let mut debug = SurfaceDebug {
-        origin: terrain.chunk_origin(IVec2::ZERO),
+        origin: terrain.chunk_origin(window.min),
         cell: terrain.chunk_extent(),
-        count: count.as_vec2(),
+        count: window.size.as_vec2(),
         mode: level.index(),
         use_values: use_values as u32,
         ..default()
     };
     if use_values {
-        for chunk in chunks.iter() {
-            let index = chunk.coord.y.max(0) as usize * count.x as usize + chunk.coord.x.max(0) as usize;
-            debug.set_cell(index, chunk.built_lod().map_or(0, |lod| lod as u32 + 1));
+        for (coord, lod) in chunks {
+            let Some(index) = window.index(coord) else {
+                continue;
+            };
+            let value = lod.map_or(0, |lod| lod as u32 + 1);
+            debug.set_cell(index, value.min(u8::MAX as u32) as u8);
         }
     }
     debug
@@ -286,6 +330,96 @@ fn curtain_mesh(terrain: &Terrain, segments: &[CurtainSegment]) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terrain::terrain::TerrainConfig;
+
+    fn lod_registry() -> DebugViewRegistry {
+        let mut registry = DebugViewRegistry::default();
+        registry.register(LOD_LAYER.into(), "lod");
+        registry.set(LOD_LAYER, DebugViewLevel::Translucent);
+        registry
+    }
+
+    fn small_terrain(world: f32, chunk_size: f32) -> Terrain {
+        Terrain::new(TerrainConfig {
+            world: Vec2::splat(world),
+            chunk_size,
+            grid_resolution: 32,
+            ..default()
+        })
+    }
+
+    #[test]
+    fn the_default_world_fits_the_surface_debug_overlay() {
+        let terrain = Terrain::default();
+        let count = terrain.chunk_count();
+        assert_eq!((count.x * count.y) as usize, 81);
+        assert!(
+            count.x as usize * count.y as usize <= MAX_SURFACE_DEBUG_CELLS,
+            "the default world must fit the overlay: {count:?}"
+        );
+
+        let debug = surface_debug_for(
+            &lod_registry(),
+            &terrain,
+            &TerrainViewer::default(),
+            std::iter::empty(),
+        );
+        assert!(debug.mode > 0, "the overlay stays on for the default world");
+        assert_eq!(debug.count, count.as_vec2());
+        assert_eq!(debug.origin, terrain.chunk_origin(IVec2::ZERO));
+    }
+
+    #[test]
+    fn an_overlay_smaller_than_the_world_follows_the_viewer() {
+        let terrain = small_terrain(500.0, 10.0);
+        let count = terrain.chunk_count();
+        assert!(count.x as usize * count.y as usize > MAX_SURFACE_DEBUG_CELLS);
+
+        let side = MAX_SURFACE_DEBUG_CELLS.isqrt() as u32;
+        let centred = debug_window(&terrain, &TerrainViewer::default());
+        assert_eq!(centred.size, UVec2::splat(side));
+        assert_eq!(centred.min, IVec2::splat((count.x as i32 - side as i32) / 2));
+
+        let corner = terrain.chunk_origin(count.as_ivec2() - IVec2::ONE) + terrain.chunk_extent();
+        let far = TerrainViewer {
+            position: Vec3::new(corner.x, 0.0, corner.y),
+            ..default()
+        };
+        let edge = debug_window(&terrain, &far);
+        assert_eq!(edge.min, count.as_ivec2() - IVec2::splat(side as i32));
+
+        let debug = surface_debug_for(&lod_registry(), &terrain, &far, std::iter::empty());
+        assert!(debug.mode > 0, "an oversized world still draws a window, not nothing");
+        assert_eq!(debug.count, UVec2::splat(side).as_vec2());
+        assert_eq!(debug.origin, terrain.chunk_origin(edge.min));
+    }
+
+    #[test]
+    fn only_chunks_inside_the_window_are_recorded() {
+        let terrain = small_terrain(500.0, 10.0);
+        let window = debug_window(&terrain, &TerrainViewer::default());
+        let inside = window.min;
+        let outside = window.min + IVec2::splat(window.size.x as i32);
+        let index = window.index(inside).expect("the window corner is inside");
+        assert!(window.index(outside).is_none(), "one past the far edge is outside");
+
+        let debug = surface_debug_for(
+            &lod_registry(),
+            &terrain,
+            &TerrainViewer::default(),
+            vec![(inside, Some(2u8)), (outside, Some(7u8))].into_iter(),
+        );
+        let lane = (index % 16) / 4;
+        let packed = debug.cell_values[index / 16][lane];
+        assert_eq!((packed >> ((index % 4) * 8)) & 255, 3, "lod 2 reads as 3");
+        let written = debug
+            .cell_values
+            .iter()
+            .flat_map(|group| [group.x, group.y, group.z, group.w])
+            .filter(|lane| *lane != 0)
+            .count();
+        assert_eq!(written, 1, "the chunk outside the window wrote nothing");
+    }
 
     fn attribute_positions(mesh: &Mesh) -> Vec<[f32; 3]> {
         match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {

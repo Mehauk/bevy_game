@@ -53,40 +53,51 @@ fn thermal(
     texel: Vec2,
 ) {
     let talus = config.talus_angle.tan();
+    let mut delta = vec![0.0f32; heights.len()];
     for _ in 0..config.thermal_iterations {
+        delta.iter_mut().for_each(|value| *value = 0.0);
         for iz in 0..resolution.y {
             for ix in 0..resolution.x {
                 let here = (iz * resolution.x + ix) as usize;
                 let height = heights[here];
-                let mut best: Option<(f32, usize, f32)> = None;
-                let mut consider = |field: &[f32], nx: u32, nz: u32, distance: f32| {
-                    let neighbor = (nz * resolution.x + nx) as usize;
-                    let value = field[neighbor];
-                    if value < height && best.is_none_or(|(low, _, _)| value < low) {
-                        best = Some((value, neighbor, distance));
+                let mut best = f32::INFINITY;
+                let mut chosen = [usize::MAX; 4];
+                let mut spans = [0.0f32; 4];
+                let mut hits = 0usize;
+                for (shift_x, shift_z) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                    let nx = ix as i32 + shift_x;
+                    let nz = iz as i32 + shift_z;
+                    if nx < 0 || nz < 0 || nx >= resolution.x as i32 || nz >= resolution.y as i32 {
+                        continue;
                     }
-                };
-                if ix > 0 {
-                    consider(heights, ix - 1, iz, texel.x);
-                }
-                if ix + 1 < resolution.x {
-                    consider(heights, ix + 1, iz, texel.x);
-                }
-                if iz > 0 {
-                    consider(heights, ix, iz - 1, texel.y);
-                }
-                if iz + 1 < resolution.y {
-                    consider(heights, ix, iz + 1, texel.y);
-                }
-                if let Some((low, target, distance)) = best {
-                    let drop = height - low;
-                    if drop > talus * distance {
-                        let transfer = (drop - talus * distance) * 0.5;
-                        heights[here] = height - transfer;
-                        heights[target] += transfer;
+                    let target = (nz as u32 * resolution.x + nx as u32) as usize;
+                    let value = heights[target];
+                    if value >= height {
+                        continue;
                     }
+                    if value < best {
+                        best = value;
+                        hits = 0;
+                    }
+                    if value == best {
+                        chosen[hits] = target;
+                        spans[hits] = if shift_z == 0 { texel.x } else { texel.y };
+                        hits += 1;
+                    }
+                }
+                for k in 0..hits {
+                    let room = talus * spans[k];
+                    if height - best <= room {
+                        continue;
+                    }
+                    let share = (height - best - room) * 0.5 / hits as f32;
+                    delta[here] -= share;
+                    delta[chosen[k]] += share;
                 }
             }
+        }
+        for index in 0..heights.len() {
+            heights[index] += delta[index];
         }
     }
 }
@@ -112,9 +123,10 @@ fn splat(
     z: f32,
     amount: f32,
 ) {
-    let pos = (Vec2::new(x, z) - bounds_min) / texel - Vec2::splat(0.5);
-    let origin = pos.floor();
     let last = resolution - UVec2::splat(1);
+    let raw = (Vec2::new(x, z) - bounds_min) / texel - Vec2::splat(0.5);
+    let pos = raw.clamp(Vec2::ZERO, last.as_vec2());
+    let origin = pos.floor();
     let ix = origin.x.clamp(0.0, last.x as f32) as usize;
     let iz = origin.y.clamp(0.0, last.y as f32) as usize;
     let ix1 = (ix + 1).min(last.x as usize);
@@ -255,6 +267,47 @@ mod tests {
         let sum_before: f32 = before.iter().sum();
         let sum_after: f32 = after.iter().sum();
         assert!((sum_before - sum_after).abs() < 1.0e-3, "thermal erosion only moves material");
+    }
+
+    #[test]
+    fn thermal_erosion_wears_a_cone_evenly_in_every_direction() {
+        let resolution = 33u32;
+        let centre = (resolution / 2) as i32;
+        let mut cone = vec![0.0f32; (resolution * resolution) as usize];
+        for iz in 0..resolution {
+            for ix in 0..resolution {
+                let dz = iz as f32 - centre as f32;
+                let dx = ix as f32 - centre as f32;
+                let index = iz as usize * resolution as usize + ix as usize;
+                cone[index] = (6.0 - (dx * dx + dz * dz).sqrt() * 0.5).max(0.0);
+            }
+        }
+        let config = ErosionConfig {
+            enabled: true,
+            thermal_iterations: 16,
+            hydraulic_drops: 0,
+            talus_angle: 0.2,
+            ..default()
+        };
+        thermal(&config, &mut cone, UVec2::splat(resolution), Vec2::splat(1.0));
+
+        let at = |ix: i32, iz: i32| {
+            cone[(centre + iz) as usize * resolution as usize + (centre + ix) as usize]
+        };
+        for step in 1..8 {
+            let diagonals = [
+                at(step, step),
+                at(-step, step),
+                at(step, -step),
+                at(-step, -step),
+            ];
+            let high = diagonals.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let low = diagonals.iter().copied().fold(f32::INFINITY, f32::min);
+            assert!(
+                high - low < 0.02,
+                "the sweep must not favour one diagonal at {step}: {diagonals:?}"
+            );
+        }
     }
 
     #[test]

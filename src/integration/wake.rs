@@ -1,11 +1,11 @@
-use avian3d::prelude::LinearVelocity;
+use avian3d::prelude::{LinearVelocity, Position};
 use bevy::prelude::*;
 use bevy_shader_kit::WaterMaterial;
 use world_water::WaterSurface;
 
 use crate::boat::{Boat, BoatFleet, BoatSystems, HULL_BEAM, HULL_LENGTH};
 use crate::character::{CAPSULE_RADIUS, CAPSULE_TOTAL_HEIGHT, Character, SubmersionState};
-use crate::wake::{WakeMotion, WakeRig, WakeSystems, WakeTrail, WakeField};
+use crate::wake::{WakeMotion, WakeRig, WakeStraddle, WakeSystems, WakeTrail, WakeField};
 
 const HULL_FULL_SPEED: f32 = 6.0;
 const SWIMMER_BEAM: f32 = CAPSULE_RADIUS * 2.0 + 0.3;
@@ -21,7 +21,7 @@ pub(super) fn register(app: &mut App) {
                 steer_fleet
                     .after(BoatSystems::Sail)
                     .before(WakeSystems::Trail),
-                track_swimmers.before(WakeSystems::Trail),
+                track_surface_movers.before(WakeSystems::Trail),
                 publish_wakes.after(WakeSystems::Pack),
             ),
         );
@@ -29,6 +29,7 @@ pub(super) fn register(app: &mut App) {
 
 fn rig_hull(trigger: On<Add<Boat>>, mut commands: Commands) {
     commands.entity(trigger.entity).insert((
+        WakeStraddle,
         WakeRig::hull(HULL_BEAM, HULL_LENGTH, HULL_FULL_SPEED),
         WakeMotion::default(),
         WakeTrail::default(),
@@ -37,6 +38,7 @@ fn rig_hull(trigger: On<Add<Boat>>, mut commands: Commands) {
 
 fn rig_swimmer(trigger: On<Add<Character>>, mut commands: Commands) {
     commands.entity(trigger.entity).insert((
+        WakeStraddle,
         WakeRig {
             spacing: 1.0,
             lifetime: 12.0,
@@ -49,7 +51,10 @@ fn rig_swimmer(trigger: On<Add<Character>>, mut commands: Commands) {
     ));
 }
 
-fn steer_fleet(fleet: Res<BoatFleet>, mut boats: Query<(&Boat, &mut WakeMotion, &mut WakeTrail)>) {
+fn steer_fleet(
+    fleet: Res<BoatFleet>,
+    mut boats: Query<(&Boat, &mut WakeMotion, &mut WakeTrail), With<WakeStraddle>>,
+) {
     for (boat, mut motion, mut trail) in &mut boats {
         if !fleet.enabled {
             trail.clear();
@@ -62,22 +67,28 @@ fn steer_fleet(fleet: Res<BoatFleet>, mut boats: Query<(&Boat, &mut WakeMotion, 
     }
 }
 
-fn track_swimmers(
-    mut swimmers: Query<(
+fn track_surface_movers(
+    mut straddlers: Query<(
         &Transform,
-        &LinearVelocity,
-        &SubmersionState,
+        Option<&Position>,
+        Option<&LinearVelocity>,
+        Option<&SubmersionState>,
         &mut WakeMotion,
         &mut WakeTrail,
-    )>,
+    ), With<WakeStraddle>>,
 ) {
-    for (transform, velocity, submersion, mut motion, mut trail) in &mut swimmers {
-        if !submersion.breaks_surface() {
+    for (transform, position, velocity, submersion, mut motion, mut trail) in &mut straddlers {
+        if submersion.is_some_and(|state| !state.breaks_surface()) {
             trail.clear();
             continue;
         }
-        let drift = Vec2::new(velocity.x, velocity.z);
-        motion.position = Vec2::new(transform.translation.x, transform.translation.z);
+        let Some(drift) = velocity.map(|velocity| Vec2::new(velocity.x, velocity.z)) else {
+            continue;
+        };
+        let at = position
+            .map(|position| position.0)
+            .unwrap_or(transform.translation);
+        motion.position = at.xz();
         motion.heading = drift.normalize_or_zero();
         motion.speed = drift.length();
     }
@@ -130,7 +141,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .add_plugins(WakePlugin)
             .add_observer(rig_swimmer)
-            .add_systems(Update, track_swimmers.before(WakeSystems::Trail));
+            .add_systems(Update, track_surface_movers.before(WakeSystems::Trail));
         app.world_mut().spawn((
             Transform::from_xyz(0.0, center_y, 0.0),
             LinearVelocity(drift),
@@ -220,6 +231,41 @@ mod tests {
     }
 
     #[test]
+    fn any_straddling_prop_leaves_a_trail_without_being_a_ship_or_a_swimmer() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(WakePlugin)
+            .add_systems(Update, track_surface_movers.before(WakeSystems::Trail));
+        app.world_mut().spawn((
+            WakeStraddle,
+            WakeRig::hull(1.0, 2.0, 3.0),
+            WakeMotion::default(),
+            WakeTrail::default(),
+            Transform::from_xyz(0.0, -0.2, 0.0),
+            LinearVelocity(Vec3::new(1.5, 0.0, 0.0)),
+            SubmersionState {
+                depth: 0.4,
+                water_height: 0.0,
+            },
+        ));
+        for step in 1..=6 {
+            for mut transform in app
+                .world_mut()
+                .query::<&mut Transform>()
+                .iter_mut(app.world_mut())
+            {
+                transform.translation.x = step as f32 * 2.0;
+            }
+            app.update();
+        }
+
+        let motion = motion_of(&mut app);
+        assert_eq!(motion.heading, Vec2::X);
+        assert_eq!(motion.speed, 1.5);
+        assert_eq!(app.world().resource::<WakeField>().movers, 1);
+    }
+
+    #[test]
     fn a_swimmer_on_dry_ground_carries_no_wake() {
         let mut app = swimmer_app(2.0, Vec3::new(0.0, 0.0, 2.0));
         for _ in 0..3 {
@@ -235,7 +281,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .add_plugins(WakePlugin)
             .add_observer(rig_swimmer)
-            .add_systems(Update, track_swimmers.before(WakeSystems::Trail));
+            .add_systems(Update, track_surface_movers.before(WakeSystems::Trail));
         app.world_mut().spawn((
             Transform::from_xyz(0.0, -4.0, 0.0),
             LinearVelocity(Vec3::new(0.0, 0.0, 2.0)),

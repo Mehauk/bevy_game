@@ -23,15 +23,14 @@ pub enum PlayState {
 
 #[derive(Resource, Default)]
 pub(crate) struct PauseTracker {
-    pub(crate) menu_pauses: u32,
+    pub(crate) pausing_menus: Vec<Entity>,
     pub(crate) manual_paused: bool,
     pub(crate) focus_paused: bool,
-    pub(crate) last_reload_gen: u64,
 }
 
 impl PauseTracker {
     pub(crate) fn is_paused(&self) -> bool {
-        self.menu_pauses > 0 || self.manual_paused || self.focus_paused
+        !self.pausing_menus.is_empty() || self.manual_paused || self.focus_paused
     }
 
     pub(crate) fn request_focus(&mut self) -> bool {
@@ -44,36 +43,32 @@ impl PauseTracker {
         !self.is_paused()
     }
 
-    pub(crate) fn request(&mut self, menu_open: bool) -> bool {
-        if menu_open {
-            self.menu_pauses += 1;
-        } else {
-            self.manual_paused = true;
+    pub(crate) fn request(&mut self, menu: Option<Entity>) -> bool {
+        match menu {
+            Some(menu) => {
+                if !self.pausing_menus.contains(&menu) {
+                    self.pausing_menus.push(menu);
+                }
+            }
+            None => self.manual_paused = true,
         }
         self.is_paused()
     }
 
-    pub(crate) fn release(&mut self, menu_open: bool) -> bool {
-        if menu_open && self.menu_pauses > 0 {
-            self.menu_pauses -= 1;
-        } else {
-            self.manual_paused = false;
-            if !menu_open {
-                self.menu_pauses = 0;
+    pub(crate) fn release(&mut self, menu: Option<Entity>) -> bool {
+        match menu {
+            Some(menu) => self.pausing_menus.retain(|open| *open != menu),
+            None => {
+                self.manual_paused = false;
+                self.pausing_menus.clear();
             }
         }
         !self.is_paused()
     }
 
-    pub(crate) fn sync_menus(&mut self, any_open: bool, reload_gen: u64) -> bool {
-        if reload_gen != self.last_reload_gen {
-            self.last_reload_gen = reload_gen;
-            self.menu_pauses = 0;
-        }
-        if !any_open {
-            self.menu_pauses = 0;
-        }
-        !any_open && !self.is_paused()
+    pub(crate) fn sync_menus(&mut self, is_open: impl Fn(Entity) -> bool) -> bool {
+        self.pausing_menus.retain(|menu| is_open(*menu));
+        !self.is_paused()
     }
 }
 
@@ -122,7 +117,7 @@ fn unpause_simulation(
 }
 
 fn clear_pauses(mut tracker: ResMut<PauseTracker>) {
-    tracker.menu_pauses = 0;
+    tracker.pausing_menus.clear();
     tracker.manual_paused = false;
     tracker.focus_paused = false;
 }
@@ -131,6 +126,10 @@ fn clear_pauses(mut tracker: ResMut<PauseTracker>) {
 mod tests {
     use super::*;
     use bevy::state::app::StatesPlugin;
+
+    fn menu(index: u32) -> Entity {
+        Entity::from_raw_u32(index).unwrap()
+    }
 
     fn test_app() -> App {
         let mut app = App::new();
@@ -150,46 +149,52 @@ mod tests {
     #[test]
     fn pause_tracker_reference_counts_menu_requests() {
         let mut t = PauseTracker::default();
-        assert!(t.request(true), "first menu pause pauses");
-        assert!(t.request(true), "a second menu pause stays paused");
-        assert!(!t.release(true), "releasing one of two keeps it paused");
-        assert!(t.release(true), "releasing the last resumes");
+        assert!(t.request(Some(menu(1))), "first menu pause pauses");
+        assert!(t.request(Some(menu(2))), "a second menu pause stays paused");
+        assert!(!t.release(Some(menu(1))), "releasing one of two keeps it paused");
+        assert!(t.release(Some(menu(2))), "releasing the last resumes");
     }
 
     #[test]
-    fn sync_menus_resets_stale_counts_and_reports_resume() {
+    fn a_reloaded_menu_drops_only_its_own_pause() {
         let mut t = PauseTracker::default();
-        t.request(true);
-        t.request(true);
-        assert!(
-            !t.sync_menus(true, 0),
-            "menus still open keeps the pause and the count"
-        );
-        assert_eq!(t.menu_pauses, 2);
+        let palette = menu(1);
+        let keyboard = menu(2);
+        t.request(Some(palette));
+        t.request(Some(keyboard));
 
         assert!(
-            t.sync_menus(false, 0),
+            !t.sync_menus(|open| open == palette),
+            "the menu that survived the reload keeps the pause"
+        );
+        assert_eq!(t.pausing_menus, vec![palette]);
+
+        assert!(
+            t.sync_menus(|_| false),
             "all menus closed with nothing else pausing resumes"
         );
-        assert_eq!(t.menu_pauses, 0);
+        assert!(t.pausing_menus.is_empty());
+    }
 
+    #[test]
+    fn a_manual_pause_survives_every_menu_closing() {
         let mut t = PauseTracker::default();
-        t.request(true);
-        t.request(false);
+        t.request(Some(menu(1)));
+        t.request(None);
         assert!(
-            !t.sync_menus(false, 7),
+            !t.sync_menus(|_| false),
             "a reload clears menu pauses but a manual pause holds"
         );
-        assert_eq!(t.menu_pauses, 0);
+        assert!(t.pausing_menus.is_empty());
         assert!(t.manual_paused);
     }
 
     #[test]
     fn pause_tracker_manual_pause_is_a_single_toggle() {
         let mut t = PauseTracker::default();
-        assert!(t.request(false), "manual pause pauses");
-        assert!(t.request(false), "a second manual pause stays paused");
-        assert!(t.release(false), "manual release resumes regardless of count");
+        assert!(t.request(None), "manual pause pauses");
+        assert!(t.request(None), "a second manual pause stays paused");
+        assert!(t.release(None), "manual release resumes regardless of count");
         assert!(!t.is_paused());
     }
 }

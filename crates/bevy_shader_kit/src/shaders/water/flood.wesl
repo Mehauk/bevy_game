@@ -1,5 +1,7 @@
 import package::shaders::water::terrain::WorldField;
 
+const FLOOD_RENDER_DEPTH: f32 = 0.02;
+
 @group(constants::MATERIAL_BIND_GROUP) @binding(117)
 var<uniform> flood_field: WorldField;
 

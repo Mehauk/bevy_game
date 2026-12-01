@@ -55,6 +55,18 @@ fn closest_point_on_triangle(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f
     return a + ab * (vb * inv) + ac * (vc * inv);
 }
 
+fn triangle_solid_angle(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> f32 {
+    let va = a - p;
+    let vb = b - p;
+    let vc = c - p;
+    let la = length(va);
+    let lb = length(vb);
+    let lc = length(vc);
+    let opposite = dot(va, cross(vb, vc));
+    let adjacent = la * lb * lc + dot(va, vb) * lc + dot(vb, vc) * la + dot(vc, va) * lb;
+    return 2.0 * atan2(opposite, adjacent);
+}
+
 @compute @workgroup_size(4, 4, 4)
 fn bake_sdf(@builtin(global_invocation_id) gid: vec3<u32>) {
     let res = vec3<u32>(bake_volume.resolution);
@@ -67,7 +79,7 @@ fn bake_sdf(@builtin(global_invocation_id) gid: vec3<u32>) {
     let tri_count = arrayLength(&bake_indices) / 3u;
 
     var best_d2 = 1.0e30;
-    var best_sign = 1.0;
+    var winding = 0.0;
     for (var t: u32 = 0u; t < tri_count; t = t + 1u) {
         let a = bake_vertices[bake_indices[t * 3u]].xyz;
         let b = bake_vertices[bake_indices[t * 3u + 1u]].xyz;
@@ -77,13 +89,13 @@ fn bake_sdf(@builtin(global_invocation_id) gid: vec3<u32>) {
         let d2 = dot(d, d);
         if (d2 < best_d2) {
             best_d2 = d2;
-            if (dot(d, cross(b - a, c - a)) < 0.0) {
-                best_sign = -1.0;
-            } else {
-                best_sign = 1.0;
-            }
         }
+        winding = winding + triangle_solid_angle(p, a, b, c);
     }
 
-    textureStore(bake_out, gid, vec4<f32>(sqrt(best_d2) * best_sign, 0.0, 0.0, 0.0));
+    var sign = 1.0;
+    if (abs(winding) > 6.2831853) {
+        sign = -1.0;
+    }
+    textureStore(bake_out, gid, vec4<f32>(sqrt(best_d2) * sign, 0.0, 0.0, 0.0));
 }

@@ -63,8 +63,5 @@ pub(crate) fn reload_menus_on_asset_change(
         for pos in affected {
             reload_menu_at(world, pos);
         }
-        world
-            .resource_mut::<MenuManager>()
-            .bump_reload_generation();
     });
 }

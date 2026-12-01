@@ -1,3 +1,3 @@
-- [x] when looking partially submerges, there is a haloing effect, I would like a crisp delineation between water and air in the view.
-- [x] uinderwater seems too dark/cant see far enough
-- [x] water shader is good but not tranparent enough
+- [ ] when looking partially submerges, there is a zone where im below water but it doesnt look like it?
+- [ ] underwater seems too dark/cant see far enough
+- [ ] from below, water is not see through?

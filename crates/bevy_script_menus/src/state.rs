@@ -12,7 +12,6 @@ pub enum MenuCmd {
 #[derive(Resource, Default)]
 pub struct MenuManager {
     open_menus: Vec<(String, Entity)>,
-    reload_generation: u64,
 }
 
 impl MenuManager {
@@ -20,12 +19,8 @@ impl MenuManager {
         !self.open_menus.is_empty()
     }
 
-    pub fn reload_generation(&self) -> u64 {
-        self.reload_generation
-    }
-
-    pub(crate) fn bump_reload_generation(&mut self) {
-        self.reload_generation = self.reload_generation.wrapping_add(1);
+    pub fn is_open(&self, menu: Entity) -> bool {
+        self.open_menus.iter().any(|(_, open)| *open == menu)
     }
 
     pub fn top_entity(&self) -> Option<Entity> {

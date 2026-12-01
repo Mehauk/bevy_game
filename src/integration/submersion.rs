@@ -1,3 +1,4 @@
+use avian3d::prelude::Position;
 use bevy::prelude::*;
 
 use world_water::{FloodField, SeaState};
@@ -17,18 +18,13 @@ fn sync_submersion(
     sea_state: Res<SeaState>,
     flood: Res<FloodField>,
     terrain: Res<Terrain>,
-    mut characters: Query<(&Transform, &mut SubmersionState), With<Character>>,
+    mut characters: Query<(Option<&Position>, &Transform, &mut SubmersionState), With<Character>>,
 ) {
     let now = time.elapsed_secs();
-    for (transform, mut submersion) in &mut characters {
-        let surface = flood.surface_at(
-            &sea_state,
-            &*terrain,
-            transform.translation.x,
-            transform.translation.z,
-            now,
-        );
-        let measured = SubmersionState::measure(surface, transform.translation.y);
+    for (position, transform, mut submersion) in &mut characters {
+        let at = position.map(|position| position.0).unwrap_or(transform.translation);
+        let surface = flood.surface_at(&sea_state, &*terrain, at.x, at.z, now);
+        let measured = SubmersionState::measure(surface, at.y);
         if submersion.depth != measured.depth || submersion.water_height != measured.water_height {
             *submersion = measured;
         }

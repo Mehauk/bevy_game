@@ -7,7 +7,7 @@ fn refracted_uv(slope: vec2<f32>, strength: f32, view_z: f32) -> vec2<f32> {
 
 fn refracted_probe(frag_coord: vec4<f32>, offset: vec2<f32>) -> vec4<f32> {
     var probe = frag_coord;
-    probe.x = probe.x + offset.x * view.viewport.z * 0.5;
-    probe.y = probe.y - offset.y * view.viewport.w * 0.5;
+    probe.x = clamp(probe.x + offset.x * view.viewport.z * 0.5, 0.0, view.viewport.z);
+    probe.y = clamp(probe.y - offset.y * view.viewport.w * 0.5, 0.0, view.viewport.w);
     return probe;
 }

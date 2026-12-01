@@ -265,6 +265,7 @@ pub fn water_blueprint() -> ShaderBlueprint {
             "import bevy_shader_kit::shaders::water::detail::{detail, detail_foam, detail_slope};",
             "import bevy_shader_kit::shaders::water::dye::{depth_blend, depth_tint, dyed_base_color};",
             "import bevy_shader_kit::shaders::water::fft::fft_surface;",
+            "import bevy_shader_kit::shaders::water::flood::flood_depth_at;",
             "import bevy_shader_kit::shaders::water::foam::{\n    apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, shore_edge_mask,\n};",
             "import bevy_shader_kit::shaders::water::optics::water_volume_in_scatter;",
             "import bevy_shader_kit::shaders::water::refract::{refracted_probe, refracted_uv};",
@@ -279,7 +280,7 @@ pub fn water_blueprint() -> ShaderBlueprint {
         entry: WATER_FRAGMENT_ENTRY,
         segments: vec![
             BlueprintSegment::Text(
-                "    var out: FragmentOutput;\n    var pbr_input = pbr_input_from_standard_material(in, front);\n    pbr_input.material.base_color = alpha_discard(\n        pbr_input.material.flags,\n        pbr_input.material.alpha_cutoff,\n        pbr_input.material.base_color,\n    );\n\n    var ctx: WaterContext;\n    ctx.p = pbr_input.world_position.xyz;\n    ctx.view_fade = view_distance_fade(ctx.p, view.world_position, WATER_VIEW_FADE_RANGE);\n\n    ctx.detail = vec2<f32>(0.0);\n    ctx.ripple = vec2<f32>(0.0);\n    ctx.slope = vec2<f32>(0.0);\n    ctx.fft_foam = 0.0;\n",
+                "    var out: FragmentOutput;\n    var pbr_input = pbr_input_from_standard_material(in, front);\n    pbr_input.material.base_color = alpha_discard(\n        pbr_input.material.flags,\n        pbr_input.material.alpha_cutoff,\n        pbr_input.material.base_color,\n    );\n\n    var ctx: WaterContext;\n    ctx.p = pbr_input.world_position.xyz;\n    if (flood_depth_at(ctx.p.xz) <= 0.0) {\n        discard;\n    }\n    ctx.view_fade = view_distance_fade(ctx.p, view.world_position, WATER_VIEW_FADE_RANGE);\n\n    ctx.detail = vec2<f32>(0.0);\n    ctx.ripple = vec2<f32>(0.0);\n    ctx.slope = vec2<f32>(0.0);\n    ctx.fft_foam = 0.0;\n",
             ),
             BlueprintSegment::Slot {
                 hook: ShaderHook::SurfaceDetail,
@@ -294,10 +295,10 @@ pub fn water_blueprint() -> ShaderBlueprint {
             ),
             BlueprintSegment::Slot {
                 hook: ShaderHook::DepthSample,
-                default: "        let surface_view_z = depth_ndc_to_view_z(in.position.z);\n        @if(WATER_REFRACT) {\n            let probe = refracted_probe(in.position, refracted_uv(ctx.slope, water.refraction, surface_view_z));\n            let behind_view_z = depth_ndc_to_view_z(prepass_depth(probe, 0u));\n            ctx.depth = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);\n        }\n        @if(!WATER_REFRACT) {\n            let behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));\n            ctx.depth = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);\n        }\n",
+                default: "        let surface_view_z = depth_ndc_to_view_z(in.position.z);\n        @if(WATER_REFRACT) {\n            let probe = refracted_probe(in.position, refracted_uv(ctx.slope, water.refraction, surface_view_z));\n            var behind_view_z = depth_ndc_to_view_z(prepass_depth(probe, 0u));\n            if (surface_view_z < behind_view_z) {\n                behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));\n            }\n            ctx.depth = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);\n        }\n        @if(!WATER_REFRACT) {\n            let behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));\n            ctx.depth = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);\n        }\n",
             },
             BlueprintSegment::Text(
-                "    }\n    var body_distance: f32 = 1.0e6;\n    @if(WATER_BODY_FOAM) {\n        body_distance = volume_sample_world(body_volume, body_sdf, ctx.p);\n        ctx.depth = min(ctx.depth, max(body_distance, 0.0));\n    }\n    pbr_input.material.thickness = ctx.depth;\n\n    ctx.blend = 0.0;\n    ctx.tint = 0.0;\n",
+                "    }\n    var body_distance: f32 = 1.0e6;\n    @if(WATER_BODY_FOAM) {\n        body_distance = volume_sample_world(body_volume, body_sdf, ctx.p);\n    }\n    pbr_input.material.thickness = ctx.depth;\n\n    ctx.blend = 0.0;\n    ctx.tint = 0.0;\n",
             ),
             BlueprintSegment::Slot {
                 hook: ShaderHook::BodyDye,
@@ -487,7 +488,7 @@ pub fn rebuild_registry(registry: &mut DynamicShaderRegistry, shaders: &mut Asse
         }
         entry.buffer = params.buffer();
         entry.params = params;
-        entry.params_dirty = false;
+        entry.params_dirty = true;
         entry.dirty = false;
     }
 }
@@ -495,6 +496,13 @@ pub fn rebuild_registry(registry: &mut DynamicShaderRegistry, shaders: &mut Asse
 pub fn sync_dynamic_params(
     mut registry: ResMut<DynamicShaderRegistry>,
     mut materials: ResMut<Assets<WaterMaterial>>,
+) {
+    apply_dynamic_params(&mut registry, &mut materials);
+}
+
+pub fn apply_dynamic_params(
+    registry: &mut DynamicShaderRegistry,
+    materials: &mut Assets<WaterMaterial>,
 ) {
     for entry in &mut registry.entries {
         if !entry.params_dirty {
@@ -777,5 +785,34 @@ mod tests {
         let entry = registry.get_mut("test").unwrap();
         assert_eq!(entry.param("strength"), Some(ParamValue::F32(0.9)));
         assert_eq!(entry.buffer.slots[0].x, 0.9);
+    }
+
+    #[test]
+    fn a_rebuild_pushes_its_param_defaults_onto_bound_materials() {
+        use crate::water::WaterMaterialExt;
+
+        let mut registry = DynamicShaderRegistry::default();
+        let bound = registry.add("test", test_blueprint()).shader.clone();
+        let mut materials = Assets::<WaterMaterial>::default();
+        let material = materials.add(WaterMaterial {
+            base: StandardMaterial::default(),
+            extension: WaterMaterialExt {
+                override_shader: Some(bound),
+                ..default()
+            },
+        });
+
+        let mut modification = ShaderModification::new("m");
+        modification.params = vec![("strength".to_string(), ParamValue::F32(0.5))];
+        registry.get_mut("test").unwrap().push(modification);
+
+        let mut shaders = Assets::<Shader>::default();
+        rebuild_registry(&mut registry, &mut shaders);
+        assert!(registry.get("test").unwrap().params_dirty);
+        apply_dynamic_params(&mut registry, &mut materials);
+
+        let synced = materials.get(&material).unwrap();
+        assert_eq!(synced.extension.dynamic_params.slots[0].x, 0.5);
+        assert!(!registry.get("test").unwrap().params_dirty);
     }
 }

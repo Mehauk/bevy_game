@@ -50,6 +50,9 @@ impl WakeRig {
 }
 
 #[derive(Component, Clone, Copy, Debug, Default)]
+pub struct WakeStraddle;
+
+#[derive(Component, Clone, Copy, Debug, Default)]
 pub struct WakeMotion {
     pub position: Vec2,
     pub heading: Vec2,
@@ -148,7 +151,7 @@ impl WakeTrail {
                 back: back.arc - front.arc,
                 birth: front.birth,
                 end_birth: back.birth,
-                pad: 0.0,
+                start_arc: front.arc,
             };
             count += 1;
             front_index = last + 1;
@@ -392,6 +395,16 @@ mod tests {
             runs.len(),
             1,
             "a momentary twitch must not shatter the wake into fragments"
+        );
+    }
+
+    #[test]
+    fn a_corner_continues_the_arm_arc() {
+        let runs = runs_of(&walked(&[(Vec2::X, 6), (Vec2::Y, 6)]));
+        assert_eq!(runs[0].start_arc, 0.0, "the newest leg starts at the hull");
+        assert!(
+            runs[1].start_arc >= runs[0].back,
+            "the older leg must keep the arc the newer leg already covered, not restart its V at the corner"
         );
     }
 
@@ -646,6 +659,51 @@ mod tests {
         }
 
         assert_eq!(app.world().resource::<WakeField>().movers, MAX_WAKES);
+    }
+
+    #[test]
+    fn the_pool_holds_a_full_trail_for_every_head() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<WakeField>()
+            .add_systems(Update, (advance_trails, pack_wakes));
+        for index in 0..MAX_WAKES {
+            app.world_mut().spawn((
+                rig(),
+                WakeMotion {
+                    position: Vec2::new(index as f32 * 40.0, 0.0),
+                    heading: Vec2::Y,
+                    speed: 6.0,
+                },
+                WakeTrail::default(),
+            ));
+        }
+        for step in 1..=MAX_WAKE_NODES_PER_HEAD + 4 {
+            let world = app.world_mut();
+            for (index, mut motion) in world
+                .query::<&mut WakeMotion>()
+                .iter_mut(world)
+                .enumerate()
+            {
+                motion.position.y = (step + index) as f32 * 4.0;
+            }
+            app.update();
+        }
+
+        let field = app.world().resource::<WakeField>();
+        assert_eq!(field.movers, MAX_WAKES);
+        for head in field.set.heads.iter() {
+            assert_eq!(
+                head.count as usize, MAX_WAKE_NODES_PER_HEAD,
+                "no head may be starved while the pool has room for it"
+            );
+            assert!((head.first + head.count) as usize <= MAX_WAKE_NODES);
+        }
+        assert_eq!(
+            MAX_WAKE_NODES,
+            MAX_WAKES * MAX_WAKE_NODES_PER_HEAD,
+            "the pool is sized for a full trail on every head"
+        );
     }
 
     #[test]

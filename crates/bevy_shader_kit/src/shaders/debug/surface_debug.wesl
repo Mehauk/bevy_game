@@ -1,6 +1,8 @@
 import package::shaders::debug::region_color::debug_region_color;
 
-const SURFACE_DEBUG_MAX_CELLS: u32 = 64u;
+const SURFACE_DEBUG_MAX_CELLS: u32 = 1024u;
+const SURFACE_DEBUG_CELLS_PER_GROUP: u32 = 16u;
+const SURFACE_DEBUG_CELLS_PER_LANE: u32 = 4u;
 
 struct SurfaceDebug {
     origin: vec2<f32>,
@@ -10,7 +12,7 @@ struct SurfaceDebug {
     tint_alpha: f32,
     mode: u32,
     use_values: u32,
-    cell_values: array<vec4<u32>, 16>,
+    cell_values: array<vec4<u32>, 64>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(101)
@@ -25,7 +27,10 @@ fn surface_debug_cell_id(cell: vec2<f32>) -> u32 {
         return 0u;
     }
     if (surface_debug.use_values != 0u) {
-        return surface_debug.cell_values[index / 4u][index % 4u];
+        let group = index / SURFACE_DEBUG_CELLS_PER_GROUP;
+        let lane = (index % SURFACE_DEBUG_CELLS_PER_GROUP) / SURFACE_DEBUG_CELLS_PER_LANE;
+        let shift = (index % SURFACE_DEBUG_CELLS_PER_LANE) * 8u;
+        return (surface_debug.cell_values[group][lane] >> shift) & 255u;
     }
     return index + 1u;
 }

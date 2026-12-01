@@ -21,6 +21,7 @@ const NEIGHBOUR_OFFSETS: [IVec2; 4] = [
 #[derive(Resource, Default)]
 pub struct TerrainViewer {
     pub position: Vec3,
+    pub physics: Option<Vec3>,
 }
 
 #[derive(Component)]
@@ -53,9 +54,18 @@ pub struct TerrainSurfaceMaterial {
     pub material: Handle<WetSandMaterial>,
 }
 
-fn viewer_distance(viewer: &TerrainViewer, point: Vec3) -> f32 {
-    let delta = viewer.position - point;
+fn flat_distance(from: Vec3, point: Vec3) -> f32 {
+    let delta = from - point;
     Vec2::new(delta.x, delta.z).length()
+}
+
+fn viewer_distance(viewer: &TerrainViewer, point: Vec3) -> f32 {
+    flat_distance(viewer.position, point)
+}
+
+fn collider_distance(viewer: &TerrainViewer, point: Vec3) -> f32 {
+    let camera = viewer_distance(viewer, point);
+    viewer.physics.map_or(camera, |anchor| camera.min(flat_distance(anchor, point)))
 }
 
 pub(super) fn spawn_terrain_chunks(
@@ -99,7 +109,7 @@ pub(super) fn spawn_terrain_chunks(
             Friction::ZERO.with_combine_rule(CoefficientCombine::Min),
             Restitution::ZERO.with_combine_rule(CoefficientCombine::Min),
         ));
-        if viewer_distance(&viewer, position) <= radius {
+        if collider_distance(&viewer, position) <= radius {
             entity.insert((build_chunk_collider(&sampler, coord), ColliderRevision(revision)));
         }
     }
@@ -204,7 +214,7 @@ pub(super) fn sync_chunk_colliders(
     let detach_beyond = radius + terrain.chunk_extent().max_element();
     let revision = terrain.revision();
     for (entity, chunk, transform, has_collider, stamped) in &chunks {
-        let distance = viewer_distance(&viewer, transform.translation);
+        let distance = collider_distance(&viewer, transform.translation);
         if !has_collider {
             if distance <= radius {
                 commands.entity(entity).insert((
@@ -429,6 +439,41 @@ mod tests {
         assert!(
             !has_collider(&app, IVec2::new(2, 2)),
             "the origin chunk lost its collider"
+        );
+    }
+
+    #[test]
+    fn a_physics_anchor_keeps_colliders_offscreen() {
+        let mut app = lod_app();
+        app.update();
+
+        app.world_mut()
+            .resource_mut::<TerrainViewer>()
+            .position = Vec3::new(150.0, 1.0, 150.0);
+        app.world_mut()
+            .resource_mut::<TerrainViewer>()
+            .physics = Some(Vec3::ZERO);
+        for _ in 0..4 {
+            app.update();
+        }
+
+        let has_collider = |app: &App, coord: IVec2| -> bool {
+            app.world()
+                .iter_entities()
+                .filter_map(|entity| {
+                    let chunk = entity.get::<TerrainChunk>()?;
+                    chunk.coord.eq(&coord).then(|| entity.get::<Collider>())?
+                })
+                .count()
+                > 0
+        };
+        assert!(
+            has_collider(&app, IVec2::new(2, 2)),
+            "the physics anchor keeps ground under a mover the camera has left"
+        );
+        assert!(
+            has_collider(&app, IVec2::new(4, 4)),
+            "the camera still keeps ground under itself"
         );
     }
 

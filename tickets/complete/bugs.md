@@ -11,3 +11,9 @@
       and swung as the mover pulled away from the stale nodes. The stride now measures from the
       last committed node, so a mover gliding in sub-stride steps still lays a trail that
       follows the path it travelled.
+
+- [x] The character free-fell through the world once the camera left it. — Terrain colliders
+      streamed around the camera alone, so driving the camera to follow the boat unloaded the
+      ground under the character and it dropped into the void (y fell past -11000). The viewer
+      now carries a second physics anchor wired to the character, so colliders stay loaded
+      around wherever a mover actually stands, not only under the camera.

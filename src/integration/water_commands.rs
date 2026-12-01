@@ -24,6 +24,9 @@ pub(super) fn register(app: &mut App) {
     command!(app, "Set the FFT swell strength", set_swell_strength);
     command!(app, "Set the FFT chop strength", set_chop_strength);
     command!(app, "Toggle wet sand", toggle_water_wetness);
+    command!(app, "Toggle coastal waves", toggle_water_coast);
+    command!(app, "Set the coastal swash height", set_coast_swash);
+    command!(app, "Set the shore feather depth", set_feather_depth);
 }
 
 fn set_water_level(
@@ -233,6 +236,37 @@ fn toggle_water_wetness(
     mut output: ResMut<CommandOutput>,
 ) {
     output.set(sea_state.toggle_wetness());
+}
+
+fn toggle_water_coast(
+    mut sea_state: ResMut<SeaState>,
+    mut output: ResMut<CommandOutput>,
+) {
+    output.set(sea_state.toggle_coast());
+}
+
+fn set_coast_swash(
+    args: Res<CommandArgs>,
+    mut sea_state: ResMut<SeaState>,
+    mut output: ResMut<CommandOutput>,
+) {
+    let Some(amplitude) = args.get_f32(0) else {
+        output.set("Usage: set_coast_swash <metres>");
+        return;
+    };
+    output.set(sea_state.set_coast_swash(amplitude));
+}
+
+fn set_feather_depth(
+    args: Res<CommandArgs>,
+    mut sea_state: ResMut<SeaState>,
+    mut output: ResMut<CommandOutput>,
+) {
+    let Some(depth) = args.get_f32(0) else {
+        output.set("Usage: set_feather_depth <metres>");
+        return;
+    };
+    output.set(sea_state.set_feather_depth(depth));
 }
 
 fn set_swell_strength(

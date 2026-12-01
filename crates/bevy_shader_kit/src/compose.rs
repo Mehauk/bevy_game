@@ -262,14 +262,16 @@ pub fn water_blueprint() -> ShaderBlueprint {
             "import bevy_shader_kit::shaders::sdf::volume::volume_sample_world;",
             "import bevy_shader_kit::shaders::water::body::{body_sdf, body_volume};",
             "import bevy_shader_kit::shaders::water::caustics::{caustic_gain, caustic_pattern};",
+            "import bevy_shader_kit::shaders::water::coast::{coast, CoastWave, coast_surf_foam, coast_wave};",
             "import bevy_shader_kit::shaders::water::detail::{detail, detail_foam, detail_slope};",
             "import bevy_shader_kit::shaders::water::dye::{depth_blend, depth_tint, dyed_base_color};",
             "import bevy_shader_kit::shaders::water::fft::fft_surface;",
             "import bevy_shader_kit::shaders::water::flood::flood_depth_at;",
-            "import bevy_shader_kit::shaders::water::foam::{\n    apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, shore_edge_mask,\n};",
+            "import bevy_shader_kit::shaders::water::foam::{\n    apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, shore_edge_mask, shore_foam_lip,\n};",
             "import bevy_shader_kit::shaders::water::optics::water_volume_in_scatter;",
             "import bevy_shader_kit::shaders::water::refract::{refracted_probe, refracted_uv};",
             "import bevy_shader_kit::shaders::water::ripples::{ripple_foam_edge, ripple_slope};",
+            "import bevy_shader_kit::shaders::water::terrain::{terrain_height_at, terrain_spill_at};",
             "import bevy_shader_kit::shaders::water::types::{WaterContext, water};",
             "import bevy_shader_kit::shaders::water::wake::wake_effects;",
         ],
@@ -280,7 +282,7 @@ pub fn water_blueprint() -> ShaderBlueprint {
         entry: WATER_FRAGMENT_ENTRY,
         segments: vec![
             BlueprintSegment::Text(
-                "    var out: FragmentOutput;\n    var pbr_input = pbr_input_from_standard_material(in, front);\n    pbr_input.material.base_color = alpha_discard(\n        pbr_input.material.flags,\n        pbr_input.material.alpha_cutoff,\n        pbr_input.material.base_color,\n    );\n\n    var ctx: WaterContext;\n    ctx.p = pbr_input.world_position.xyz;\n    if (flood_depth_at(ctx.p.xz) <= 0.002) {\n        discard;\n    }\n    ctx.view_fade = view_distance_fade(ctx.p, view.world_position, WATER_VIEW_FADE_RANGE);\n\n    ctx.detail = vec2<f32>(0.0);\n    ctx.ripple = vec2<f32>(0.0);\n    ctx.slope = vec2<f32>(0.0);\n    ctx.fft_foam = 0.0;\n",
+                "    var out: FragmentOutput;\n    var pbr_input = pbr_input_from_standard_material(in, front);\n    pbr_input.material.base_color = alpha_discard(\n        pbr_input.material.flags,\n        pbr_input.material.alpha_cutoff,\n        pbr_input.material.base_color,\n    );\n\n    var ctx: WaterContext;\n    ctx.p = pbr_input.world_position.xyz;\n    @if(WATER_COAST) {\n        let open_coast = terrain_spill_at(ctx.p.xz) <= water.water_height + coast.swash_reach;\n        if (!open_coast && flood_depth_at(ctx.p.xz) <= 0.002) {\n            discard;\n        }\n    }\n    @if(!WATER_COAST) {\n        if (flood_depth_at(ctx.p.xz) <= 0.002) {\n            discard;\n        }\n    }\n    ctx.view_fade = view_distance_fade(ctx.p, view.world_position, WATER_VIEW_FADE_RANGE);\n\n    var geo_depth: f32 = water.optics.max_depth;\n    var edge_fade: f32 = 1.0;\n    var coast_lap = CoastWave(vec2<f32>(0.0), 0.0, 0.0);\n    @if(WATER_COAST) {\n        geo_depth = max(ctx.p.y - terrain_height_at(ctx.p.xz), 0.0);\n        coast_lap = coast_wave(ctx.p.xz, water.time, geo_depth);\n    }\n\n    ctx.detail = vec2<f32>(0.0);\n    ctx.ripple = vec2<f32>(0.0);\n    ctx.slope = vec2<f32>(0.0);\n    ctx.fft_foam = 0.0;\n",
             ),
             BlueprintSegment::Slot {
                 hook: ShaderHook::SurfaceDetail,
@@ -291,23 +293,26 @@ pub fn water_blueprint() -> ShaderBlueprint {
                 default: "    @if(WATER_RIPPLES) {\n        ctx.ripple = ripple_slope(ctx.p.xz, water.time);\n        ctx.slope = ctx.slope + ctx.ripple * water.ripple_normal;\n    }\n",
             },
             BlueprintSegment::Text(
-                "    let wake = wake_effects(ctx.p.xz, water.time);\n    ctx.slope = ctx.slope + wake.yz;\n\n    pbr_input.N = tilt_normal(pbr_input.N, ctx.slope);\n\n    ctx.depth = water.optics.max_depth;\n    @if(DEPTH_PREPASS) {\n",
+                "    let wake = wake_effects(ctx.p.xz, water.time);\n    ctx.slope = ctx.slope + wake.yz;\n    @if(WATER_COAST) {\n        ctx.slope = ctx.slope + coast_lap.slope;\n    }\n    pbr_input.N = tilt_normal(pbr_input.N, ctx.slope);\n\n    ctx.depth = water.optics.max_depth;\n    @if(DEPTH_PREPASS) {\n",
             ),
             BlueprintSegment::Slot {
                 hook: ShaderHook::DepthSample,
-                default: "        let surface_view_z = depth_ndc_to_view_z(in.position.z);\n        @if(WATER_REFRACT) {\n            let probe = refracted_probe(in.position, refracted_uv(ctx.slope, water.refraction, surface_view_z));\n            var behind_view_z = depth_ndc_to_view_z(prepass_depth(probe, 0u));\n            if (surface_view_z < behind_view_z) {\n                behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));\n            }\n            ctx.depth = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);\n        }\n        @if(!WATER_REFRACT) {\n            let behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));\n            ctx.depth = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);\n        }\n",
+                default: "        let surface_view_z = depth_ndc_to_view_z(in.position.z);\n        @if(WATER_REFRACT) {\n            var refraction_strength: f32 = water.refraction;\n            @if(WATER_COAST) {\n                refraction_strength = water.refraction * smoothstep(0.0, coast.feather_depth, geo_depth);\n            }\n            let probe = refracted_probe(in.position, refracted_uv(ctx.slope, refraction_strength, surface_view_z));\n            var behind_view_z = depth_ndc_to_view_z(prepass_depth(probe, 0u));\n            if (surface_view_z < behind_view_z) {\n                behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));\n            }\n            ctx.depth = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);\n        }\n        @if(!WATER_REFRACT) {\n            let behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));\n            ctx.depth = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);\n        }\n",
             },
             BlueprintSegment::Text(
-                "    }\n    var body_distance: f32 = 1.0e6;\n    @if(WATER_BODY_FOAM) {\n        body_distance = volume_sample_world(body_volume, body_sdf, ctx.p);\n    }\n    pbr_input.material.thickness = ctx.depth;\n\n    ctx.blend = 0.0;\n    ctx.tint = 0.0;\n",
+                "    }\n    @if(WATER_COAST) {\n        edge_fade = smoothstep(0.0, coast.feather_depth, min(ctx.depth, geo_depth));\n    }\n    var body_distance: f32 = 1.0e6;\n    @if(WATER_BODY_FOAM) {\n        body_distance = volume_sample_world(body_volume, body_sdf, ctx.p);\n    }\n    pbr_input.material.thickness = ctx.depth;\n\n    ctx.blend = 0.0;\n    ctx.tint = 0.0;\n",
             ),
             BlueprintSegment::Slot {
                 hook: ShaderHook::BodyDye,
-                default: "    @if(WATER_DYE || WATER_CAUSTICS) {\n        ctx.blend = depth_blend(ctx.depth);\n    }\n    @if(WATER_DYE) {\n        ctx.tint = depth_tint(ctx.blend);\n        let dyed = dyed_base_color(pbr_input.material.base_color.rgb, ctx.tint);\n        pbr_input.material.base_color = vec4<f32>(dyed, pbr_input.material.base_color.a);\n    }\n",
+                default: "    @if(WATER_DYE || WATER_CAUSTICS) {\n        ctx.blend = depth_blend(ctx.depth);\n    }\n    @if(WATER_DYE) {\n        ctx.tint = depth_tint(ctx.blend);\n        let dyed = dyed_base_color(pbr_input.material.base_color.rgb, ctx.tint);\n        @if(WATER_COAST) {\n            pbr_input.material.base_color = vec4<f32>(mix(vec3<f32>(1.0), dyed, edge_fade), pbr_input.material.base_color.a);\n        }\n        @if(!WATER_COAST) {\n            pbr_input.material.base_color = vec4<f32>(dyed, pbr_input.material.base_color.a);\n        }\n    }\n",
             },
+            BlueprintSegment::Text(
+                "    @if(WATER_COAST) {\n        pbr_input.material.reflectance = pbr_input.material.reflectance * edge_fade;\n        let gloss_fade = smoothstep(0.0, 0.04, min(ctx.depth, geo_depth));\n        pbr_input.material.perceptual_roughness = clamp(pbr_input.material.perceptual_roughness + 0.25 * (1.0 - gloss_fade), 0.0, 1.0);\n    }\n",
+            ),
             BlueprintSegment::Text("\n    @if(WATER_FOAM) {\n"),
             BlueprintSegment::Slot {
                 hook: ShaderHook::FoamEdge,
-                default: "        var shore_edge = shore_edge_mask(ctx.depth, water.foam_width);\n        ctx.edge = max(shore_edge, ripple_foam_edge(length(ctx.ripple), water.ripple_foam));\n        @if(WATER_FFT) {\n            ctx.edge = max(ctx.edge, ctx.fft_foam);\n        }\n",
+                default: "        var shore_edge = shore_edge_mask(ctx.depth, water.foam_width);\n        @if(WATER_COAST) {\n            shore_edge = shore_edge * shore_foam_lip(min(ctx.depth, geo_depth));\n        }\n        ctx.edge = max(shore_edge, ripple_foam_edge(length(ctx.ripple), water.ripple_foam));\n        @if(WATER_FFT) {\n            ctx.edge = max(ctx.edge, ctx.fft_foam);\n        }\n",
             },
             BlueprintSegment::Text(
                 "        ctx.edge = max(ctx.edge, wake.w);\n        @if(WATER_DETAIL) {\n            ctx.edge = max(ctx.edge, detail_foam(ctx.detail));\n        }\n        @if(WATER_BODY_FOAM) {\n            let surface_proximity = 1.0 - smoothstep(0.0, water.foam_width, abs(ctx.p.y - water.water_height));\n            ctx.edge = max(ctx.edge, body_contact_mask(body_distance, surface_proximity));\n        }\n",
@@ -316,6 +321,9 @@ pub fn water_blueprint() -> ShaderBlueprint {
                 hook: ShaderHook::FoamPattern,
                 default: "        ctx.pattern = scrolling_fbm_2d(ctx.p.xz * 2.2, water.time);\n",
             },
+            BlueprintSegment::Text(
+                "        @if(WATER_COAST) {\n            ctx.edge = max(ctx.edge, coast_surf_foam(coast_lap, ctx.pattern));\n        }\n",
+            ),
             BlueprintSegment::Text(
                 "        ctx.foam = foam_noise_mask(ctx.edge, ctx.pattern, water.foam_strength, ctx.view_fade);\n        if (ctx.foam > 0.0) {\n",
             ),

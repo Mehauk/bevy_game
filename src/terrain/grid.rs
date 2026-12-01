@@ -138,7 +138,6 @@ impl HeightGrid {
         &self.heights
     }
 
-    #[cfg(test)]
     pub fn spill(&self) -> &[f32] {
         &self.spill
     }

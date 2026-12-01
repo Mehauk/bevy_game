@@ -32,6 +32,10 @@ pub const SHOAL_DEPTH: f32 = 4.0;
 pub const SHORE_ZONE: f32 = 6.0;
 pub const REFRACTION_STRENGTH: f32 = 0.8;
 pub const CREST_SKEW: f32 = 0.5;
+pub const COAST_SHORE_ZONE: f32 = 6.0;
+pub const COAST_LAP_DEPTH: f32 = 0.35;
+pub const COAST_SLOPE_FLOOR: f32 = 0.08;
+pub const COAST_WOBBLE: Vec2 = Vec2::new(0.31, 0.47);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
@@ -264,6 +268,56 @@ impl Default for WaterDye {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
+pub struct WaterCoast {
+    pub swash_amplitude: f32,
+    pub swash_speed: f32,
+    pub swash_wavelength: f32,
+    pub swash_reach: f32,
+    pub feather_depth: f32,
+    pub foam_bands: f32,
+    pub lap_scale: f32,
+    pub pad0: f32,
+}
+
+impl Default for WaterCoast {
+    fn default() -> Self {
+        Self {
+            swash_amplitude: 0.15,
+            swash_speed: 1.6,
+            swash_wavelength: 7.0,
+            swash_reach: 0.2,
+            feather_depth: 0.14,
+            foam_bands: 0.8,
+            lap_scale: 0.18,
+            pad0: 0.0,
+        }
+    }
+}
+
+impl WaterCoast {
+    pub fn reach(&self) -> f32 {
+        self.swash_reach.max(0.05)
+    }
+
+    pub fn vert_damp(&self, rest_depth: f32) -> f32 {
+        let deep = smoothstep(0.0, SHOAL_DEPTH, rest_depth);
+        let shallow = mix_f32(self.lap_scale, 1.0, deep);
+        shallow * smoothstep(-self.reach(), COAST_LAP_DEPTH, rest_depth)
+    }
+
+    pub fn lap_band(&self, rest_depth: f32) -> f32 {
+        let in_land = smoothstep(-self.reach(), 0.0, rest_depth);
+        let off_sea = 1.0 - smoothstep(COAST_LAP_DEPTH, COAST_SHORE_ZONE, rest_depth);
+        in_land * off_sea
+    }
+
+    pub fn swash_at(&self, rest_depth: f32, phase: f32) -> f32 {
+        self.swash_amplitude * self.lap_band(rest_depth) * phase.sin()
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
 pub struct WaterCaustics {
     pub strength: f32,
     pub scale: f32,
@@ -467,6 +521,10 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+fn mix_f32(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct WaterMaterialKey {
     pub foam: bool,
@@ -478,6 +536,7 @@ pub struct WaterMaterialKey {
     pub caustics: bool,
     pub refract: bool,
     pub fft: bool,
+    pub coast: bool,
     pub override_shader: Option<Uuid>,
 }
 
@@ -493,6 +552,7 @@ impl From<&WaterMaterialExt> for WaterMaterialKey {
             caustics: ext.caustics,
             refract: ext.refract,
             fft: ext.fft,
+            coast: ext.coast,
             override_shader: ext.override_shader.as_ref().and_then(|shader| match shader.id() {
                 AssetId::Uuid { uuid } => Some(uuid),
                 AssetId::Index { .. } => None,
@@ -512,6 +572,7 @@ pub fn water_shader_defs(key: &WaterMaterialKey) -> Vec<ShaderDefVal> {
         ShaderDefVal::Bool("WATER_CAUSTICS".into(), key.caustics),
         ShaderDefVal::Bool("WATER_REFRACT".into(), key.refract),
         ShaderDefVal::Bool("WATER_FFT".into(), key.fft),
+        ShaderDefVal::Bool("WATER_COAST".into(), key.coast),
     ]
 }
 
@@ -567,6 +628,8 @@ pub struct WaterMaterialExt {
     pub dynamic_params: DynamicParamBuffer,
     #[uniform(119)]
     pub wakes: WakeSet,
+    #[uniform(120)]
+    pub coast_settings: WaterCoast,
     pub foam: bool,
     pub optics: bool,
     pub ripples: bool,
@@ -576,6 +639,7 @@ pub struct WaterMaterialExt {
     pub caustics: bool,
     pub refract: bool,
     pub fft: bool,
+    pub coast: bool,
     pub override_shader: Option<Handle<Shader>>,
 }
 
@@ -601,6 +665,7 @@ impl Default for WaterMaterialExt {
             flood_depth: default(),
             dynamic_params: default(),
             wakes: default(),
+            coast_settings: default(),
             foam: true,
             optics: true,
             ripples: true,
@@ -610,6 +675,7 @@ impl Default for WaterMaterialExt {
             caustics: true,
             refract: true,
             fft: false,
+            coast: true,
             override_shader: None,
         }
     }
@@ -1067,5 +1133,58 @@ mod tests {
         apply_water_specialization(&mut descriptor, &key);
         assert_eq!(descriptor.fragment.as_ref().unwrap().shader, Handle::from(uuid));
         assert_eq!(descriptor.vertex.shader, vertex_shader);
+    }
+
+    #[test]
+    fn coast_uniform_matches_the_shader_layout() {
+        assert_eq!(WaterCoast::min_size().get(), 32);
+        let source = include_str!("shaders/water/coast.wesl");
+        for field in [
+            "swash_amplitude",
+            "swash_speed",
+            "swash_wavelength",
+            "swash_reach",
+            "feather_depth",
+            "foam_bands",
+            "lap_scale",
+        ] {
+            assert!(
+                source.contains(&format!("{field}:")),
+                "coast.wesl is missing the `{field}` field"
+            );
+        }
+        assert!(source.contains("@binding(120)"));
+    }
+
+    #[test]
+    fn defs_carry_the_coast_flag() {
+        let on = water_shader_defs(&WaterMaterialKey::from(&WaterMaterialExt::default()));
+        assert!(on.contains(&ShaderDefVal::Bool("WATER_COAST".into(), true)));
+        let off = water_shader_defs(&WaterMaterialKey::from(&WaterMaterialExt {
+            coast: false,
+            ..default()
+        }));
+        assert!(off.contains(&ShaderDefVal::Bool("WATER_COAST".into(), false)));
+    }
+
+    #[test]
+    fn the_coast_damp_keeps_a_residual_at_the_waterline() {
+        let coast = WaterCoast::default();
+        assert!(coast.vert_damp(0.0) > 0.0, "shallow water still laps");
+        assert!(coast.vert_damp(0.0) < coast.vert_damp(2.0));
+        assert!(coast.vert_damp(2.0) < coast.vert_damp(8.0));
+        assert!((coast.vert_damp(8.0) - 1.0).abs() < 1.0e-5, "deep water keeps the full swell");
+        assert!(coast.vert_damp(0.0) <= coast.lap_scale + 1.0e-5);
+    }
+
+    #[test]
+    fn the_swash_fades_off_beach_and_offshore() {
+        let coast = WaterCoast {
+            swash_reach: 0.2,
+            ..default()
+        };
+        assert_eq!(coast.swash_at(-0.5, 1.5708), 0.0, "past the run-up the sand stays dry");
+        assert!(coast.swash_at(0.0, std::f32::consts::FRAC_PI_2) > 0.0);
+        assert_eq!(coast.swash_at(10.0, std::f32::consts::FRAC_PI_2), 0.0, "no lap in deep water");
     }
 }

@@ -47,6 +47,7 @@ mod tests {
             )))
             .insert_resource(SeaState {
                 sea_level,
+                coast_enabled: false,
                 ..default()
             })
             .add_systems(FixedUpdate, sync_submersion);

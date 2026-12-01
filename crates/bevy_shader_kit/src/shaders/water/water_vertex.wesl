@@ -8,9 +8,10 @@ import bevy_pbr::render::{
     view_transformations::position_world_to_clip,
 };
 import package::shaders::math::normal::tilt_normal;
+import package::shaders::water::coast::{coast, coast_swash, coast_vert_damp, coast_wave};
 import package::shaders::water::fft::{fft_vertex_displacement, fft_vertex_normal};
 import package::shaders::water::flood::{FLOOD_RENDER_DEPTH, flood_depth_at};
-import package::shaders::water::terrain::terrain_height_at;
+import package::shaders::water::terrain::{terrain_height_at, terrain_spill_at};
 import package::shaders::water::swell_types::{shore_horiz_damp, shore_vert_damp, swell_normal, swell_offset};
 import package::shaders::water::swells::swells;
 import package::shaders::water::types::water;
@@ -71,8 +72,12 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     let swell_rest = out.world_position.xz;
     let ground_rest = terrain_height_at(swell_rest);
     let flood_rest = flood_depth_at(swell_rest);
+    var open_coast = false;
+    @if(WATER_COAST) {
+        open_coast = terrain_spill_at(swell_rest) <= water.water_height + coast.swash_reach;
+    }
     var base_surface = water.water_height;
-    if (flood_rest > 0.0) {
+    if (flood_rest > 0.0 && !open_coast) {
         base_surface = ground_rest + flood_rest;
     }
     let rest_depth = max(max(water.water_height - ground_rest, 0.0), flood_rest);
@@ -103,17 +108,38 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     let ground_disp = terrain_height_at(displaced);
     let flood_disp = flood_depth_at(displaced);
     let disp_depth = max(max(water.water_height - ground_disp, 0.0), flood_disp);
-    let vert_damp = shore_vert_damp(min(rest_depth, disp_depth));
-    disp = vec3<f32>(disp.x, disp.y * vert_damp, disp.z);
-    let wet = smoothstep(0.0, FLOOD_RENDER_DEPTH * 1.25, flood_rest);
-    var surface_y = base_surface + disp.y;
-    if (ground_disp < water.water_height || flood_disp > FLOOD_RENDER_DEPTH) {
-        surface_y = max(surface_y, ground_disp + FLOOD_RENDER_DEPTH);
+    var vert_damp: f32 = shore_vert_damp(min(rest_depth, disp_depth));
+    @if(WATER_COAST) {
+        vert_damp = coast_vert_damp(min(rest_depth, disp_depth));
     }
-    if (flood_rest > 0.0) {
-        surface_y = max(surface_y, ground_rest + max(flood_rest, 0.005));
-    } else {
-        surface_y = ground_rest - 0.05;
+    disp = vec3<f32>(disp.x, disp.y * vert_damp, disp.z);
+    var wet: f32 = smoothstep(0.0, FLOOD_RENDER_DEPTH * 1.25, flood_rest);
+    @if(WATER_COAST) {
+        wet = smoothstep(0.0, FLOOD_RENDER_DEPTH * 1.25, max(flood_rest, water.water_height - ground_rest));
+    }
+    var surface_y = base_surface + disp.y;
+    var lap_slope = vec2<f32>(0.0);
+    @if(WATER_COAST) {
+        let lap = coast_wave(swell_rest, water.time, max(water.water_height - ground_rest, flood_rest));
+        surface_y = surface_y + coast_swash(lap);
+        lap_slope = lap.slope;
+        if (!open_coast) {
+            if (flood_rest > 0.0) {
+                surface_y = max(surface_y, ground_rest + max(flood_rest, 0.005));
+            } else {
+                surface_y = ground_rest - 0.05;
+            }
+        }
+    }
+    @if(!WATER_COAST) {
+        if (ground_disp < water.water_height || flood_disp > FLOOD_RENDER_DEPTH) {
+            surface_y = max(surface_y, ground_disp + FLOOD_RENDER_DEPTH);
+        }
+        if (flood_rest > 0.0) {
+            surface_y = max(surface_y, ground_rest + max(flood_rest, 0.005));
+        } else {
+            surface_y = ground_rest - 0.05;
+        }
     }
     out.world_position = vec4<f32>(
         out.world_position.x + disp.x * wet,
@@ -124,6 +150,9 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     @if(VERTEX_NORMALS && !SKINNED) {
         let wet_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), wave_normal, vert_damp));
         out.world_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), wet_normal, wet));
+        @if(WATER_COAST) {
+            out.world_normal = tilt_normal(out.world_normal, lap_slope);
+        }
     }
     out.position = position_world_to_clip(out.world_position.xyz);
 }

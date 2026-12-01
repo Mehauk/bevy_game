@@ -1,6 +1,13 @@
-# Completed bugs
+- [x] The water expansion is jittery as it toggles squares on/off. — A land cell snapped
+      to dry the instant its depth dipped below the render threshold while draining, so a
+      film sloshing around that depth flickered on and off every step. A per-cell wet flag
+      with an enter/exit band now keeps a cell rendered until it drains past the lower exit
+      point, so the wet edge stops toggling. Raw depths stay untouched for gameplay.
 
-- [x] The wake is not good, sometimes sideways. — Wake node tangents now follow the path the mover
-      actually travelled (computed in `settle`) instead of the instantaneous heading, which could be
-      zero or stale when a swimmer paused or turned and rendered the Kelvin V in an arbitrary
-      direction.
+- [x] The wake drifted to the wrong angle as the boat sailed. — The trail measured its stride
+      against the live head node, which is overwritten with the mover's position every frame,
+      so that distance never reached one stride and no new node was ever committed during smooth
+      motion; the trail froze and only a jump or a corner could extend it, so the wake detached
+      and swung as the mover pulled away from the stale nodes. The stride now measures from the
+      last committed node, so a mover gliding in sub-stride steps still lays a trail that
+      follows the path it travelled.

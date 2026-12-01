@@ -59,6 +59,7 @@ pub struct WakeMotion {
 #[derive(Component, Default)]
 pub struct WakeTrail {
     nodes: VecDeque<WakeNode>,
+    last: Option<Vec2>,
 }
 
 impl WakeTrail {
@@ -68,14 +69,15 @@ impl WakeTrail {
 
     pub fn clear(&mut self) {
         self.nodes.clear();
+        self.last = None;
     }
 
     fn advance(&mut self, node: WakeNode, spacing: f32) {
         let stride = self
-            .nodes
-            .front()
-            .is_some_and(|head| head.position.distance(node.position) >= spacing);
+            .last
+            .is_none_or(|last| last.distance(node.position) >= spacing);
         if stride || self.nodes.is_empty() {
+            self.last = Some(node.position);
             self.nodes.push_front(node);
         } else {
             self.nodes[0] = node;
@@ -353,6 +355,7 @@ mod tests {
         }
         WakeTrail {
             nodes: nodes.into(),
+            last: None,
         }
     }
 
@@ -453,6 +456,22 @@ mod tests {
         assert_eq!(nodes.len(), 3, "the newest node rides with the mover");
         assert_eq!(nodes[0].position, Vec2::new(0.0, 8.0));
         assert_eq!(nodes[2].position, Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_smooth_creep_still_lays_a_trail() {
+        let mut app = app_with(rig());
+        app.update();
+
+        for step in 1..=10 {
+            sail(&mut app, step as f32 * 0.5, 0.0);
+        }
+        let nodes = trail_of(&mut app);
+        assert!(
+            nodes.len() >= 2,
+            "a mover that glides in sub-stride steps must still drop stride nodes, not freeze the trail: {}",
+            nodes.len()
+        );
     }
 
     #[test]

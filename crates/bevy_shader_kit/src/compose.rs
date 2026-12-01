@@ -280,7 +280,7 @@ pub fn water_blueprint() -> ShaderBlueprint {
         entry: WATER_FRAGMENT_ENTRY,
         segments: vec![
             BlueprintSegment::Text(
-                "    var out: FragmentOutput;\n    var pbr_input = pbr_input_from_standard_material(in, front);\n    pbr_input.material.base_color = alpha_discard(\n        pbr_input.material.flags,\n        pbr_input.material.alpha_cutoff,\n        pbr_input.material.base_color,\n    );\n\n    var ctx: WaterContext;\n    ctx.p = pbr_input.world_position.xyz;\n    if (flood_depth_at(ctx.p.xz) <= 0.0) {\n        discard;\n    }\n    ctx.view_fade = view_distance_fade(ctx.p, view.world_position, WATER_VIEW_FADE_RANGE);\n\n    ctx.detail = vec2<f32>(0.0);\n    ctx.ripple = vec2<f32>(0.0);\n    ctx.slope = vec2<f32>(0.0);\n    ctx.fft_foam = 0.0;\n",
+                "    var out: FragmentOutput;\n    var pbr_input = pbr_input_from_standard_material(in, front);\n    pbr_input.material.base_color = alpha_discard(\n        pbr_input.material.flags,\n        pbr_input.material.alpha_cutoff,\n        pbr_input.material.base_color,\n    );\n\n    var ctx: WaterContext;\n    ctx.p = pbr_input.world_position.xyz;\n    if (flood_depth_at(ctx.p.xz) <= 0.002) {\n        discard;\n    }\n    ctx.view_fade = view_distance_fade(ctx.p, view.world_position, WATER_VIEW_FADE_RANGE);\n\n    ctx.detail = vec2<f32>(0.0);\n    ctx.ripple = vec2<f32>(0.0);\n    ctx.slope = vec2<f32>(0.0);\n    ctx.fft_foam = 0.0;\n",
             ),
             BlueprintSegment::Slot {
                 hook: ShaderHook::SurfaceDetail,

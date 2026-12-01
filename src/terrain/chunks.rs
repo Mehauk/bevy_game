@@ -6,7 +6,7 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
 use bevy_shader_kit::{WetSandExt, WetSandMaterial};
-use world_water::WetSandSurface;
+use world_water::{WetSandSurface, wetness_placeholder_image};
 
 use super::terrain::{StitchFlags, Terrain, build_chunk_collider, build_chunk_mesh};
 
@@ -71,6 +71,7 @@ fn collider_distance(viewer: &TerrainViewer, point: Vec3) -> f32 {
 pub(super) fn spawn_terrain_chunks(
     mut commands: Commands,
     mut materials: ResMut<Assets<WetSandMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     terrain: Res<Terrain>,
     viewer: Res<TerrainViewer>,
 ) {
@@ -81,7 +82,10 @@ pub(super) fn spawn_terrain_chunks(
             reflectance: 0.15,
             ..default()
         },
-        extension: WetSandExt::default(),
+        extension: WetSandExt {
+            wetness_map: wetness_placeholder_image(&mut images),
+            ..default()
+        },
     });
     commands.insert_resource(TerrainSurfaceMaterial {
         material: material.clone(),
@@ -314,6 +318,7 @@ mod tests {
             .insert_resource(terrain)
             .init_resource::<TerrainViewer>()
             .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<Image>>()
             .init_resource::<Assets<WetSandMaterial>>()
             .add_systems(Startup, spawn_terrain_chunks)
             .add_systems(

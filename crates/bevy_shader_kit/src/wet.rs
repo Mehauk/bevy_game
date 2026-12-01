@@ -5,7 +5,7 @@ use bevy::{
     shader::ShaderRef,
 };
 
-use crate::debug::SurfaceDebug;
+use crate::{debug::SurfaceDebug, water::WorldField};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, ShaderType, Reflect)]
@@ -14,6 +14,7 @@ pub struct Wetness {
     pub feather: f32,
     pub darkening: f32,
     pub wet_roughness: f32,
+    pub map_gain: f32,
 }
 
 impl Default for Wetness {
@@ -23,6 +24,7 @@ impl Default for Wetness {
             feather: 0.3,
             darkening: 0.5,
             wet_roughness: 0.12,
+            map_gain: 1.0,
         }
     }
 }
@@ -33,6 +35,10 @@ pub struct WetSandExt {
     pub wetness: Wetness,
     #[uniform(101)]
     pub debug: SurfaceDebug,
+    #[texture(102, sample_type = "float", filterable = false)]
+    pub wetness_map: Handle<Image>,
+    #[uniform(103)]
+    pub wetness_field: WorldField,
 }
 
 impl MaterialExtension for WetSandExt {

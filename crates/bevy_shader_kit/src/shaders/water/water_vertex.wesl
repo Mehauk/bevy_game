@@ -110,9 +110,14 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     if (ground_disp < water.water_height || flood_disp > FLOOD_RENDER_DEPTH) {
         surface_y = max(surface_y, ground_disp + FLOOD_RENDER_DEPTH);
     }
+    if (flood_rest > 0.0) {
+        surface_y = max(surface_y, ground_rest + max(flood_rest, 0.005));
+    } else {
+        surface_y = ground_rest - 0.05;
+    }
     out.world_position = vec4<f32>(
         out.world_position.x + disp.x * wet,
-        mix(ground_rest - 0.05, surface_y, wet),
+        surface_y,
         out.world_position.z + disp.z * wet,
         out.world_position.w,
     );

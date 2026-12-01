@@ -1,1 +1,0 @@
-- [ ] instead of new cells sapwning isntantly it should animate so it looks like real growth

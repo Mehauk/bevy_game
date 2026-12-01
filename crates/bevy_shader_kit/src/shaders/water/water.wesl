@@ -37,7 +37,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
 
     var ctx: WaterContext;
     ctx.p = pbr_input.world_position.xyz;
-    if (flood_depth_at(ctx.p.xz) <= 0.0) {
+    if (flood_depth_at(ctx.p.xz) <= 0.002) {
         discard;
     }
     ctx.view_fade = view_distance_fade(ctx.p, view.world_position, WATER_VIEW_FADE_RANGE);

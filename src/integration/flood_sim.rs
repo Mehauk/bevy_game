@@ -1,15 +1,28 @@
 use bevy::prelude::*;
-use bevy_shader_kit::{WaterMaterial, WorldField};
-use world_water::{FloodField, SeaState, WaterSurface, scalar_field_image};
+use bevy_shader_kit::{WaterMaterial, WetSandMaterial, WorldField};
+use world_water::{FloodField, SeaState, WaterSurface, WetSandSurface, scalar_field_image};
 
 use crate::terrain::Terrain;
+use crate::utils::registry::commands::{CommandAppExt, CommandArgs, CommandOutput, command};
 
 const CELLS_PER_SIM_CELL: u32 = 4;
 
+#[derive(Resource, Default)]
+pub struct Rain {
+    pub rate: f32,
+}
+
 pub(super) fn register(app: &mut App) {
     app.init_resource::<FloodField>()
-        .add_systems(FixedUpdate, (reset_flood_field, step_flood_field).chain())
-        .add_systems(Update, upload_flood_depth);
+        .init_resource::<Rain>()
+        .add_systems(
+            FixedUpdate,
+            (reset_flood_field, rain_falls, step_flood_field).chain(),
+        )
+        .add_systems(Update, (upload_flood_depth, upload_flood_wetness).chain());
+
+    command!(app, "Pour water onto the land: <x> <z> [depth]", pour);
+    command!(app, "Rain on the land in mm/s, 0 to stop: <rate>", rain);
 }
 
 fn reset_flood_field(
@@ -29,6 +42,12 @@ fn reset_flood_field(
     let mut fresh = FloodField::new(resolution, grid.bounds_min(), size);
     fresh.reset(&*terrain, sea_state.sea_level);
     *field = fresh;
+}
+
+fn rain_falls(rain: Res<Rain>, time: Res<Time<Virtual>>, mut field: ResMut<FloodField>) {
+    if rain.rate > 0.0 {
+        field.rain(rain.rate, time.delta_secs());
+    }
 }
 
 fn step_flood_field(
@@ -75,5 +94,207 @@ fn upload_flood_depth(
             .flat_map(|depth| depth.to_le_bytes())
             .collect();
         image.data = Some(bytes);
+    }
+}
+
+fn upload_flood_wetness(
+    field: Res<FloodField>,
+    surface: Option<Res<WetSandSurface>>,
+    mut sand_materials: ResMut<Assets<WetSandMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut held: Local<Option<(Handle<Image>, UVec2)>>,
+) {
+    if !field.is_simulated() || !field.is_changed() {
+        return;
+    }
+    let Some(surface) = surface else {
+        return;
+    };
+    let fresh = held.as_ref().is_none_or(|(_, res)| *res != field.resolution);
+    if fresh {
+        let handle = images.add(scalar_field_image(field.resolution, field.wetness()));
+        *held = Some((handle.clone(), field.resolution));
+        if let Some(mut material) = sand_materials.get_mut(&surface.material) {
+            material.extension.wetness_field = WorldField {
+                bounds_min: field.bounds_min,
+                inv_size: field.inv_size,
+            };
+            material.extension.wetness_map = handle;
+        }
+        return;
+    }
+    if let Some((handle, _)) = held.as_ref()
+        && let Some(mut image) = images.get_mut(handle)
+    {
+        let bytes: Vec<u8> = field
+            .wetness()
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
+        image.data = Some(bytes);
+    }
+}
+
+fn pour(
+    args: Res<CommandArgs>,
+    mut field: ResMut<FloodField>,
+    mut output: ResMut<CommandOutput>,
+) {
+    let (Some(x), Some(z)) = (args.get_f32(0), args.get_f32(1)) else {
+        output.set("Usage: pour <x> <z> [depth]");
+        return;
+    };
+    let depth = args.get_f32(2).unwrap_or(0.5);
+    if depth <= 0.0 {
+        output.set("A pour must add a positive depth");
+        return;
+    }
+    field.pour_at(x, z, depth);
+    output.set(format!("Poured {depth:.2} m at ({x:.1}, {z:.1})"));
+}
+
+fn rain(
+    args: Res<CommandArgs>,
+    mut rain: ResMut<Rain>,
+    mut output: ResMut<CommandOutput>,
+) {
+    let Some(millimetres) = args.get_f32(0) else {
+        output.set("Usage: rain <mm/s> (0 to stop)");
+        return;
+    };
+    if millimetres < 0.0 {
+        output.set("Rain cannot rain negatively");
+        return;
+    }
+    rain.rate = millimetres * 0.001;
+    output.set(if millimetres == 0.0 {
+        "Rain: off".to_string()
+    } else {
+        format!("Rain: {millimetres:.1} mm/s")
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::time::TimeUpdateStrategy;
+    use crate::utils::registry::commands::CommandRegistry;
+    use world_water::SeaBed;
+
+    struct Flat {
+        ground: f32,
+    }
+
+    impl SeaBed for Flat {
+        fn ground_height(&self, _x: f32, _z: f32) -> f32 {
+            self.ground
+        }
+
+        fn spill_height(&self, _x: f32, _z: f32) -> f32 {
+            self.ground
+        }
+
+        fn texel(&self) -> Vec2 {
+            Vec2::ONE
+        }
+    }
+
+    fn dry_field() -> FloodField {
+        let mut field = FloodField::new(UVec2::splat(4), Vec2::ZERO, Vec2::splat(4.0));
+        field.reset(&Flat { ground: 5.0 }, 0.0);
+        field
+    }
+
+
+    #[test]
+    fn rain_pools_on_the_land_every_tick_it_falls() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(100),
+            ))
+            .insert_resource(dry_field())
+            .insert_resource(Rain { rate: 0.01 })
+            .add_systems(FixedUpdate, rain_falls);
+        for _ in 0..10 {
+            app.update();
+        }
+        let field = app.world().resource::<FloodField>();
+        assert!(
+            field.depths().iter().all(|depth| *depth > 0.009),
+            "ten ticks of rain left real water everywhere"
+        );
+    }
+
+    #[test]
+    fn no_rain_leaves_the_land_alone() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(100),
+            ))
+            .insert_resource(dry_field())
+            .init_resource::<Rain>()
+            .add_systems(FixedUpdate, rain_falls);
+        for _ in 0..10 {
+            app.update();
+        }
+        let field = app.world().resource::<FloodField>();
+        assert!(field.depths().iter().all(|depth| *depth == 0.0));
+    }
+
+    fn run_command(app: &mut App, name: &str, args: Vec<String>) -> Option<String> {
+        let system_id = app
+            .world()
+            .resource::<CommandRegistry>()
+            .find_command(name)
+            .expect("the command is registered")
+            .system_id;
+        *app.world_mut().resource_mut::<CommandArgs>() = CommandArgs { args };
+        app.world_mut().run_system(system_id).unwrap();
+        app.world_mut().resource_mut::<CommandOutput>().take()
+    }
+
+    #[test]
+    fn the_pour_command_wets_the_spot_it_names() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<CommandRegistry>()
+            .init_resource::<CommandArgs>()
+            .init_resource::<CommandOutput>()
+            .insert_resource(dry_field());
+        command!(app, "d", pour);
+        let output = run_command(&mut app, "pour", vec!["1.5".into(), "1.5".into()]);
+        assert!(output.is_some_and(|text| text.contains("0.50")));
+        let field = app.world().resource::<FloodField>();
+        assert!(field.depth_at(1.5, 1.5) > 0.0, "the spot holds the pour");
+    }
+
+    #[test]
+    fn the_pour_command_reports_its_usage() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<CommandRegistry>()
+            .init_resource::<CommandArgs>()
+            .init_resource::<CommandOutput>()
+            .insert_resource(dry_field());
+        command!(app, "d", pour);
+        let output = run_command(&mut app, "pour", vec![]);
+        assert_eq!(output.as_deref(), Some("Usage: pour <x> <z> [depth]"));
+    }
+
+    #[test]
+    fn the_rain_command_sets_and_clears_the_rate() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<CommandRegistry>()
+            .init_resource::<CommandArgs>()
+            .init_resource::<CommandOutput>()
+            .init_resource::<Rain>();
+        command!(app, "d", rain);
+        run_command(&mut app, "rain", vec!["2.5".into()]);
+        assert!((app.world().resource::<Rain>().rate - 0.0025).abs() < 1e-9);
+        run_command(&mut app, "rain", vec!["0".into()]);
+        assert_eq!(app.world().resource::<Rain>().rate, 0.0);
     }
 }

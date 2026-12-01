@@ -10,7 +10,7 @@ import bevy_pbr::render::{
 import package::shaders::math::normal::tilt_normal;
 import package::shaders::water::coast::{coast, coast_swash, coast_vert_damp, coast_wave};
 import package::shaders::water::fft::{fft_vertex_displacement, fft_vertex_normal};
-import package::shaders::water::flood::{FLOOD_RENDER_DEPTH, flood_depth_at};
+import package::shaders::water::flood::{flood_depth_at, flood_fade, flood_surface_y};
 import package::shaders::water::terrain::{terrain_height_at, terrain_spill_at};
 import package::shaders::water::swell_types::{shore_horiz_damp, shore_vert_damp, swell_normal, swell_offset};
 import package::shaders::water::swells::swells;
@@ -77,8 +77,8 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
         open_coast = terrain_spill_at(swell_rest) <= water.water_height + coast.swash_reach;
     }
     var base_surface = water.water_height;
-    if (flood_rest > 0.0 && !open_coast) {
-        base_surface = ground_rest + flood_rest;
+    if (!open_coast) {
+        base_surface = flood_surface_y(ground_rest, flood_rest);
     }
     let rest_depth = max(max(water.water_height - ground_rest, 0.0), flood_rest);
     var disp = vec3<f32>(0.0);
@@ -113,9 +113,9 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
         vert_damp = coast_vert_damp(min(rest_depth, disp_depth));
     }
     disp = vec3<f32>(disp.x, disp.y * vert_damp, disp.z);
-    var wet: f32 = smoothstep(0.0, FLOOD_RENDER_DEPTH * 1.25, flood_rest);
+    var wet: f32 = flood_fade(flood_rest);
     @if(WATER_COAST) {
-        wet = smoothstep(0.0, FLOOD_RENDER_DEPTH * 1.25, max(flood_rest, water.water_height - ground_rest));
+        wet = flood_fade(max(flood_rest, water.water_height - ground_rest));
     }
     var surface_y = base_surface + disp.y;
     var lap_slope = vec2<f32>(0.0);
@@ -124,22 +124,11 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
         surface_y = surface_y + coast_swash(lap);
         lap_slope = lap.slope;
         if (!open_coast) {
-            if (flood_rest > 0.0) {
-                surface_y = max(surface_y, ground_rest + max(flood_rest, 0.005));
-            } else {
-                surface_y = ground_rest - 0.05;
-            }
+            surface_y = max(surface_y, base_surface + disp.y);
         }
     }
     @if(!WATER_COAST) {
-        if (ground_disp < water.water_height || flood_disp > FLOOD_RENDER_DEPTH) {
-            surface_y = max(surface_y, ground_disp + FLOOD_RENDER_DEPTH);
-        }
-        if (flood_rest > 0.0) {
-            surface_y = max(surface_y, ground_rest + max(flood_rest, 0.005));
-        } else {
-            surface_y = ground_rest - 0.05;
-        }
+        surface_y = max(surface_y, flood_surface_y(ground_disp, flood_disp));
     }
     out.world_position = vec4<f32>(
         out.world_position.x + disp.x * wet,

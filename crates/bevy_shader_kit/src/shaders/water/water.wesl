@@ -2,6 +2,7 @@ import bevy_pbr::render::forward_io::{VertexOutput, FragmentOutput};
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 import bevy_pbr::render::pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing};
+import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
 import bevy_pbr::render::view_transformations::depth_ndc_to_view_z;
 import bevy_pbr::prepass::utils::prepass_depth;
 import package::shaders::math::falloff::view_distance_fade;
@@ -14,7 +15,7 @@ import package::shaders::water::coast::{coast, CoastWave, coast_surf_foam, coast
 import package::shaders::water::detail::{detail, detail_foam, detail_slope};
 import package::shaders::water::dye::{depth_blend, depth_tint, dyed_base_color};
 import package::shaders::water::fft::fft_surface;
-import package::shaders::water::flood::flood_depth_at;
+import package::shaders::water::flood::{flood_depth_at, flood_fade};
 import package::shaders::water::foam::{
     apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, shore_edge_mask, shore_foam_lip,
 };
@@ -39,21 +40,23 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
 
     var ctx: WaterContext;
     ctx.p = pbr_input.world_position.xyz;
+    let flood = flood_depth_at(ctx.p.xz);
+    let fade = flood_fade(flood);
     @if(WATER_COAST) {
         let open_coast = terrain_spill_at(ctx.p.xz) <= water.water_height + coast.swash_reach;
-        if (!open_coast && flood_depth_at(ctx.p.xz) <= 0.002) {
+        if (!open_coast && flood <= 0.0) {
             discard;
         }
     }
     @if(!WATER_COAST) {
-        if (flood_depth_at(ctx.p.xz) <= 0.002) {
+        if (flood <= 0.0) {
             discard;
         }
     }
     ctx.view_fade = view_distance_fade(ctx.p, view.world_position, WATER_VIEW_FADE_RANGE);
 
     var geo_depth: f32 = water.optics.max_depth;
-    var edge_fade: f32 = 1.0;
+    var edge_fade: f32 = fade;
     var coast_lap = CoastWave(vec2<f32>(0.0), 0.0, 0.0);
     @if(WATER_COAST) {
         geo_depth = max(ctx.p.y - terrain_height_at(ctx.p.xz), 0.0);
@@ -83,15 +86,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     @if(WATER_COAST) {
         ctx.slope = ctx.slope + coast_lap.slope;
     }
-    pbr_input.N = tilt_normal(pbr_input.N, ctx.slope);
+    let facing_slope = select(-ctx.slope, ctx.slope, front);
+    pbr_input.N = tilt_normal(pbr_input.N, facing_slope);
 
     ctx.depth = water.optics.max_depth;
     @if(DEPTH_PREPASS) {
         let surface_view_z = depth_ndc_to_view_z(in.position.z);
         @if(WATER_REFRACT) {
-            var refraction_strength: f32 = water.refraction;
+            var refraction_strength: f32 = water.refraction * fade;
             @if(WATER_COAST) {
-                refraction_strength = water.refraction * smoothstep(0.0, coast.feather_depth, geo_depth);
+                refraction_strength = refraction_strength * smoothstep(0.0, coast.feather_depth, geo_depth);
             }
             let probe = refracted_probe(in.position, refracted_uv(ctx.slope, refraction_strength, surface_view_z));
             var behind_view_z = depth_ndc_to_view_z(prepass_depth(probe, 0u));
@@ -106,13 +110,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         }
     }
     @if(WATER_COAST) {
-        edge_fade = smoothstep(0.0, coast.feather_depth, min(ctx.depth, geo_depth));
+        edge_fade = edge_fade * smoothstep(0.0, coast.feather_depth, min(ctx.depth, geo_depth));
     }
     var body_distance: f32 = 1.0e6;
     @if(WATER_BODY_FOAM) {
         body_distance = volume_sample_world(body_volume, body_sdf, ctx.p);
     }
-    pbr_input.material.thickness = ctx.depth;
+    pbr_input.material.thickness = select(0.1, min(ctx.depth, 0.25) * edge_fade, front);
 
     ctx.blend = 0.0;
     ctx.tint = 0.0;
@@ -120,17 +124,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         ctx.blend = depth_blend(ctx.depth);
     }
     @if(WATER_DYE) {
-        ctx.tint = depth_tint(ctx.blend);
-        let dyed = dyed_base_color(pbr_input.material.base_color.rgb, ctx.tint);
-        @if(WATER_COAST) {
+        if (front) {
+            ctx.tint = depth_tint(ctx.blend);
+            let dyed = dyed_base_color(pbr_input.material.base_color.rgb, ctx.tint);
             pbr_input.material.base_color = vec4<f32>(mix(vec3<f32>(1.0), dyed, edge_fade), pbr_input.material.base_color.a);
         }
-        @if(!WATER_COAST) {
-            pbr_input.material.base_color = vec4<f32>(dyed, pbr_input.material.base_color.a);
-        }
     }
+    pbr_input.material.reflectance = pbr_input.material.reflectance * edge_fade;
     @if(WATER_COAST) {
-        pbr_input.material.reflectance = pbr_input.material.reflectance * edge_fade;
         let gloss_fade = smoothstep(0.0, 0.04, min(ctx.depth, geo_depth));
         pbr_input.material.perceptual_roughness = clamp(pbr_input.material.perceptual_roughness + 0.25 * (1.0 - gloss_fade), 0.0, 1.0);
     }
@@ -156,13 +157,35 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         @if(WATER_COAST) {
             ctx.edge = max(ctx.edge, coast_surf_foam(coast_lap, ctx.pattern));
         }
+        ctx.edge = ctx.edge * edge_fade;
         ctx.foam = foam_noise_mask(ctx.edge, ctx.pattern, water.foam_strength, ctx.view_fade);
         if (ctx.foam > 0.0) {
             pbr_input.material.perceptual_roughness = apply_foam_roughness(pbr_input.material.perceptual_roughness, ctx.foam);
         }
     }
 
+    var tir: f32 = 0.0;
+    if (!front) {
+        let ndv = max(dot(pbr_input.N, pbr_input.V), 0.0);
+        let eta = pbr_input.material.ior;
+        let k = 1.0 - eta * eta * (1.0 - ndv * ndv);
+        tir = 1.0 - smoothstep(0.0, 0.15, k);
+        if (k > 0.0) {
+            pbr_input.material.ior = 1.0 / eta;
+        }
+        pbr_input.material.base_color = vec4<f32>(
+            pbr_input.material.base_color.rgb * (1.0 - tir),
+            pbr_input.material.base_color.a,
+        );
+        pbr_input.material.reflectance = mix(pbr_input.material.reflectance, vec3<f32>(1.0), tir);
+        pbr_input.material.flags = pbr_input.material.flags & ~STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
+    }
+
     out.color = apply_pbr_lighting(pbr_input);
+
+    if (!front) {
+        out.color = vec4<f32>(mix(out.color.rgb, water.optics.ambient_illuminance, tir), out.color.a);
+    }
 
     @if(WATER_CAUSTICS) {
         let caustic = caustic_gain(caustic_pattern(ctx.p.xz, water.time), ctx.blend);

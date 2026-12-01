@@ -5,7 +5,7 @@ use world_water::{FloodField, SeaState, WaterSurface, WetSandSurface, scalar_fie
 use crate::terrain::Terrain;
 use crate::utils::registry::commands::{CommandAppExt, CommandArgs, CommandOutput, command};
 
-const CELLS_PER_SIM_CELL: u32 = 4;
+const CELLS_PER_SIM_CELL: u32 = 2;
 
 #[derive(Resource, Default)]
 pub struct Rain {

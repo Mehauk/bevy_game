@@ -9,24 +9,11 @@ struct WakeNode {
     beam: f32,
 }
 
-struct WakeRun {
-    origin: vec2<f32>,
-    dir: vec2<f32>,
-    back: f32,
-    birth: f32,
-    end_birth: f32,
-    start_arc: f32,
-    speed: f32,
-    pad0: f32,
-    pad1: f32,
-}
-
 struct WakeHead {
-    runs: array<WakeRun, 4>,
     first: u32,
     count: u32,
-    run_count: u32,
     pad0: u32,
+    pad1: u32,
     beam: f32,
     length: f32,
     lifetime: f32,
@@ -36,9 +23,9 @@ struct WakeHead {
     gain: f32,
     full_speed: f32,
     reach: f32,
-    pad1: f32,
     pad2: f32,
     pad3: f32,
+    pad4: f32,
 }
 
 struct WakeSet {
@@ -67,7 +54,6 @@ const WAKE_DIVER_LIFT: f32 = 0.22;
 const WAKE_CHURN_SLOPE: f32 = 0.6;
 const WAKE_HEADS: u32 = 4u;
 const WAKE_NODES_PER_HEAD: u32 = 48u;
-const WAKE_RUNS: u32 = 4u;
 const WAKE_MAX_K: f32 = 1.2;
 
 fn wake_perp(dir: vec2<f32>) -> vec2<f32> {
@@ -140,43 +126,6 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
         + stem_side * stem_glow * (WAKE_BOW_LIFT * bow.z + WAKE_STERN_LIFT * stern.z);
     var foam = 0.0;
 
-    for (var run_index: u32 = 0u; run_index < head.run_count; run_index = run_index + 1u) {
-        let run = head.runs[run_index];
-        let local = p - run.origin;
-        let dir = wake_unit(run.dir);
-        let roll = dot(local, dir);
-        let behind = run.start_arc + head.length * 0.5 - roll;
-        if (-roll > run.back || behind < 0.0) {
-            continue;
-        }
-        let nose = select(0.0, head.length * 0.5, run_index == 0u);
-        if (roll > nose + head.length * 0.5) {
-            continue;
-        }
-        let nose_fade = 1.0 - smoothstep(nose, nose + head.length * 0.5, roll);
-        let run_pace = max(run.speed, 0.1);
-        let run_drive = clamp(run.speed / max(head.full_speed, 0.1), 0.0, 1.0);
-        let run_k = min(WAKE_GRAVITY / max(run_pace * run_pace, 0.25), WAKE_MAX_K);
-        let span = clamp(-roll / max(run.back, 1.0e-3), 0.0, 1.0);
-        let age = time - mix(run.birth, run.end_birth, span);
-        let fade = max(1.0 - age / head.lifetime, 0.0);
-        let glow = head.gain
-            * run_drive
-            * head.chop
-            * WAKE_DIVER_LIFT
-            * fade
-            * nose_fade
-            * (1.0 - smoothstep(0.7, 1.0, span));
-        let side_dir = wake_perp(dir);
-        let cross = dot(local, side_dir);
-        let wedge = beam * 0.5 + arm * behind;
-        let feather = wake_arm_band(WAKE_ARM_BAND, wedge, arm, behind, cross, min(run_k * 3.0, WAKE_MAX_K));
-        height = height + glow * feather.x;
-        slope = slope - dir * (glow * feather.y) + side_dir * (glow * feather.z);
-        let skirt = exp(-((abs(cross) - wedge) / WAKE_ARM_FOAM) * ((abs(cross) - wedge) / WAKE_ARM_FOAM));
-        foam = foam + skirt * glow * WAKE_ARM_FOAM_GAIN * WAKE_FOAM_GAIN;
-    }
-
     let last = head.first + min(head.count, WAKE_NODES_PER_HEAD) - 1u;
     var along = 0.0;
     var side = 1.0e5;
@@ -218,6 +167,14 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
         slope = slope
             - track * (swell * edge * WAKE_ROLLER_LIFT * roller.y)
             + wake_perp(track) * (swell * edge * WAKE_ROLLER_LIFT * roller.z);
+
+        let arm_wedge = beam * 0.5 + arm * along;
+        let arm_glow = head.gain * drive * head.chop * WAKE_DIVER_LIFT * fade * sternward * edge;
+        let feather = wake_arm_band(WAKE_ARM_BAND, arm_wedge, arm, along, side, min(k * 3.0, WAKE_MAX_K));
+        height = height + arm_glow * feather.x;
+        slope = slope - track * (arm_glow * feather.y) + wake_perp(track) * (arm_glow * feather.z);
+        let skirt = (abs(side) - arm_wedge) / WAKE_ARM_FOAM;
+        foam = foam + exp(-skirt * skirt) * arm_glow * WAKE_ARM_FOAM_GAIN * WAKE_FOAM_GAIN;
 
         let band = beam * (0.3 + 0.03 * min(age, head.lifetime)) * head.width;
         let churn = scrolling_fbm_2d(vec2<f32>(along * 0.35, side * 0.9), time);

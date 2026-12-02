@@ -27,7 +27,6 @@ pub const MAX_SWELLS: usize = 4;
 pub const MAX_WAKE_NODES: usize = MAX_WAKES * MAX_WAKE_NODES_PER_HEAD;
 pub const MAX_WAKES: usize = 4;
 pub const MAX_WAKE_NODES_PER_HEAD: usize = 48;
-pub const MAX_WAKE_RUNS: usize = 4;
 pub const KELVIN_SLOPE: f32 = 0.354_1;
 pub const SHOAL_DEPTH: f32 = 4.0;
 pub const SHORE_ZONE: f32 = 6.0;
@@ -76,26 +75,11 @@ pub struct WakeNode {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
-pub struct WakeRun {
-    pub origin: Vec2,
-    pub dir: Vec2,
-    pub back: f32,
-    pub birth: f32,
-    pub end_birth: f32,
-    pub start_arc: f32,
-    pub speed: f32,
-    pub pad0: f32,
-    pub pad1: f32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
 pub struct WakeHead {
-    pub runs: [WakeRun; MAX_WAKE_RUNS],
     pub first: u32,
     pub count: u32,
-    pub run_count: u32,
     pub pad0: u32,
+    pub pad1: u32,
     pub beam: f32,
     pub length: f32,
     pub lifetime: f32,
@@ -105,9 +89,9 @@ pub struct WakeHead {
     pub gain: f32,
     pub full_speed: f32,
     pub reach: f32,
-    pub pad1: f32,
     pub pad2: f32,
     pub pad3: f32,
+    pub pad4: f32,
 }
 
 #[repr(C)]
@@ -152,11 +136,11 @@ impl Default for WaterOptics {
     fn default() -> Self {
         Self {
             scattering: Vec3::new(0.02, 0.03, 0.035),
-            absorption: Vec3::new(0.18, 0.055, 0.03),
+            absorption: Vec3::new(0.11, 0.045, 0.026),
             sun_direction: Vec3::new(0.707, 0.0, 0.707),
             sun_illuminance: Vec3::splat(4.0),
             ambient_illuminance: Vec3::new(0.3, 0.38, 0.45),
-            max_depth: 24.0,
+            max_depth: 32.0,
             phase_g: 0.6,
             pad0: 0.0,
             pad1: 0.0,
@@ -767,34 +751,24 @@ mod tests {
     #[test]
     fn wake_uniform_matches_the_shader_layout() {
         assert_eq!(WakeNode::min_size().get(), 32);
-        assert_eq!(WakeRun::min_size().get(), 48);
-        assert_eq!(WakeHead::min_size().get(), 256);
+        assert_eq!(WakeHead::min_size().get(), 64);
         assert_eq!(
             WakeSet::min_size().get(),
-            16 + 256 * MAX_WAKES as u64 + 32 * MAX_WAKE_NODES as u64
+            16 + 64 * MAX_WAKES as u64 + 32 * MAX_WAKE_NODES as u64
         );
         let source = include_str!("shaders/water/wake.wesl");
         assert!(source.contains(&format!("array<WakeNode, {MAX_WAKE_NODES}>")));
         assert!(source.contains(&format!("array<WakeHead, {MAX_WAKES}>")));
-        assert!(source.contains(&format!("array<WakeRun, {MAX_WAKE_RUNS}>")));
         assert!(source.contains(&format!("const WAKE_HEADS: u32 = {MAX_WAKES}u;")));
-        assert!(source.contains(&format!("const WAKE_RUNS: u32 = {MAX_WAKE_RUNS}u;")));
         assert!(source
             .contains(&format!("const WAKE_NODES_PER_HEAD: u32 = {MAX_WAKE_NODES_PER_HEAD}u;")));
         assert!(source.contains("@binding(119)"));
-
-        let head = &source[source.find("struct WakeHead {").unwrap()..];
-        assert!(
-            head.find("runs:").unwrap() < head.find("first:").unwrap(),
-            "an array member must lead the struct, or the uniform alignment will not match Rust"
-        );
     }
 
     #[test]
     fn uniform_arrays_use_a_legal_stride() {
         let strides = [
             ("WakeNode", WakeNode::min_size().get()),
-            ("WakeRun", WakeRun::min_size().get()),
             ("WakeHead", WakeHead::min_size().get()),
             ("RippleWave", RippleWave::min_size().get()),
             ("SwellWave", SwellWave::min_size().get()),

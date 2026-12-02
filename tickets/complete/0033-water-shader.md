@@ -1,0 +1,4 @@
+- [x] when looking partially submerges, there is a zone where im below water but it doesnt look like it?
+- [x] underwater seems too dark/cant see far enough
+- [x] water shader is too opaque
+- [x] wake is good but if i turn it changes abrupty and does not turn

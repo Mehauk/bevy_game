@@ -2,17 +2,13 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 use bevy_shader_kit::{
-    KELVIN_SLOPE, MAX_WAKE_NODES, MAX_WAKE_NODES_PER_HEAD, MAX_WAKE_RUNS, MAX_WAKES, WakeHead,
-    WakeNode, WakeRun, WakeSet,
+    KELVIN_SLOPE, MAX_WAKE_NODES, MAX_WAKE_NODES_PER_HEAD, MAX_WAKES, WakeHead, WakeNode, WakeSet,
 };
 
 use crate::utils::registry::commands::{CommandAppExt, CommandOutput, command};
 use crate::utils::registry::debug_info::{DebugInfoAppExt, debug_info};
 
 pub const WAKE_MARGIN: f32 = 8.0;
-
-const RUN_TURN: f32 = 25.0_f32.to_radians();
-const MIN_RUN_ARC: f32 = 6.0;
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WakeSystems {
@@ -126,41 +122,6 @@ impl WakeTrail {
         }
         count
     }
-
-    fn runs(&self, out: &mut [WakeRun]) -> usize {
-        let mut count = 0;
-        let mut front_index = 0;
-        while front_index < self.nodes.len() && count < out.len() {
-            let front = self.nodes[front_index];
-            let dir = front.tangent.normalize_or_zero();
-            let mut last = front_index;
-            let mut cursor = front_index + 1;
-            while cursor < self.nodes.len() {
-                let node = self.nodes[cursor];
-                let turned = node.tangent.normalize_or_zero().dot(dir) < RUN_TURN.cos();
-                if turned && node.arc - front.arc >= MIN_RUN_ARC {
-                    break;
-                }
-                last = cursor;
-                cursor += 1;
-            }
-            let back = self.nodes[last];
-            out[count] = WakeRun {
-                origin: front.position,
-                dir,
-                back: back.arc - front.arc,
-                birth: front.birth,
-                end_birth: back.birth,
-                start_arc: front.arc,
-                speed: (front.speed + back.speed) * 0.5,
-                pad0: 0.0,
-                pad1: 0.0,
-            };
-            count += 1;
-            front_index = last + 1;
-        }
-        count
-    }
 }
 
 #[derive(Resource)]
@@ -233,19 +194,15 @@ fn pack_wakes(
 
     let mut first = 0usize;
     let mut movers_packed = 0usize;
-    let mut runs = [WakeRun::default(); MAX_WAKE_RUNS];
     for (rig, trail) in ranked.into_iter().take(MAX_WAKES) {
         let count = trail.copy_into(first, &mut set);
         if count == 0 {
             continue;
         }
-        let run_count = trail.runs(&mut runs);
         let tail = set.nodes[first + count - 1].arc;
         set.heads[movers_packed] = WakeHead {
-            runs,
             first: first as u32,
             count: count as u32,
-            run_count: run_count as u32,
             beam: rig.beam,
             length: rig.length,
             lifetime: rig.lifetime,
@@ -301,7 +258,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<WakeField>()
-            .add_systems(Update, (advance_trails, pack_wakes));
+            .add_systems(Update, (advance_trails, pack_wakes).chain());
         app.world_mut().spawn((
             rig,
             WakeMotion {
@@ -371,78 +328,50 @@ mod tests {
         }
     }
 
-    fn runs_of(trail: &WakeTrail) -> Vec<WakeRun> {
-        let mut runs = [WakeRun::default(); MAX_WAKE_RUNS];
-        let count = trail.runs(&mut runs);
-        runs[..count].to_vec()
+    #[test]
+    fn a_corner_keeps_one_continuous_arc() {
+        let trail = walked(&[(Vec2::X, 6), (Vec2::Y, 6)]);
+        let nodes: Vec<WakeNode> = trail.nodes.iter().copied().collect();
+        for pair in nodes.windows(2) {
+            assert!(
+                pair[1].arc > pair[0].arc,
+                "the arc keeps counting across the corner instead of restarting"
+            );
+        }
+        assert_eq!(nodes.last().unwrap().arc, 44.0);
     }
 
     #[test]
-    fn a_straight_trail_carries_one_run() {
-        let runs = runs_of(&walked(&[(Vec2::Y, 10)]));
-        assert_eq!(runs.len(), 1, "a straight track is a single Kelvin V");
-        assert_eq!(runs[0].origin, Vec2::ZERO);
-        assert_eq!(runs[0].dir, Vec2::Y);
-        assert_eq!(runs[0].back, 36.0, "the V reaches the end of the track");
-    }
-
-    #[test]
-    fn a_corner_starts_a_fresh_run() {
-        let runs = runs_of(&walked(&[(Vec2::X, 6), (Vec2::Y, 6)]));
-        assert_eq!(runs.len(), 2, "each leg keeps its own straight V");
-        assert_eq!(runs[0].dir, Vec2::X);
-        assert_eq!(runs[0].back, 20.0);
-        assert_eq!(runs[1].dir, Vec2::Y);
-        assert_eq!(runs[1].origin, Vec2::new(-24.0, 0.0));
-        assert_eq!(runs[1].back, 20.0);
-    }
-
-    #[test]
-    fn a_stopped_mover_keeps_the_speed_of_its_older_runs() {
-        let runs = runs_of(&walked_at(&[(Vec2::X, 6, 0.0), (Vec2::Y, 6, 6.0)]));
-        assert_eq!(runs.len(), 2);
-        assert_eq!(runs[0].speed, 0.0, "the newest leg knows the mover stopped");
-        assert!(
-            runs[1].speed > 0.0,
-            "an older leg must keep the speed it was laid at, not the current one"
-        );
-    }
-
-    #[test]
-    fn a_wiggle_shorter_than_a_run_is_not_a_corner() {
-        let runs = runs_of(&walked(&[(Vec2::X, 1), (Vec2::Y, 1), (Vec2::X, 10)]));
+    fn a_corner_bends_the_frame_without_flipping_it() {
+        let trail = walked(&[(Vec2::X, 6), (Vec2::Y, 6)]);
+        let nodes: Vec<WakeNode> = trail.nodes.iter().copied().collect();
+        assert_eq!(nodes[0].tangent, Vec2::X, "the newest node runs along its leg");
         assert_eq!(
-            runs.len(),
-            1,
-            "a momentary twitch must not shatter the wake into fragments"
+            nodes[nodes.len() - 1].tangent,
+            Vec2::Y,
+            "the oldest node keeps the leg it was laid on"
         );
+        for pair in nodes.windows(2) {
+            assert!(
+                pair[0].tangent.dot(pair[1].tangent) >= 0.0,
+                "the frame may turn at a corner but must never jump more than a right angle"
+            );
+        }
     }
 
     #[test]
-    fn a_corner_continues_the_arm_arc() {
-        let runs = runs_of(&walked(&[(Vec2::X, 6), (Vec2::Y, 6)]));
-        assert_eq!(runs[0].start_arc, 0.0, "the newest leg starts at the hull");
+    fn a_stopped_mover_keeps_the_speed_of_its_older_nodes() {
+        let trail = walked_at(&[(Vec2::X, 6, 0.0), (Vec2::Y, 6, 6.0)]);
+        let nodes: Vec<WakeNode> = trail.nodes.iter().copied().collect();
+        assert_eq!(nodes[0].speed, 0.0, "the newest node knows the mover stopped");
         assert!(
-            runs[1].start_arc >= runs[0].back,
-            "the older leg must keep the arc the newer leg already covered, not restart its V at the corner"
+            nodes[nodes.len() - 1].speed > 0.0,
+            "an older node must keep the speed it was laid at, not the current one"
         );
     }
 
     #[test]
-    fn the_run_list_stops_at_the_uniform_capacity() {
-        let runs = runs_of(&walked(&[
-            (Vec2::X, 4),
-            (Vec2::Y, 4),
-            (Vec2::X, 4),
-            (Vec2::Y, 4),
-            (Vec2::X, 4),
-        ]));
-        assert_eq!(runs.len(), MAX_WAKE_RUNS);
-        assert_eq!(runs[0].dir, Vec2::X, "the newest leg keeps its V");
-    }
-
-    #[test]
-    fn the_packed_head_carries_its_own_runs() {
+    fn the_packed_head_carries_the_whole_trail() {
         let mut app = app_with(rig());
         for step in 1..=6 {
             sail(&mut app, step as f32 * 4.0, 0.0);
@@ -450,9 +379,11 @@ mod tests {
 
         let set = set_of(&app);
         let head = set.heads[0];
-        assert_eq!(head.run_count, 1);
-        assert!(head.runs[0].back > 0.0);
-        assert!(head.runs[1].back == 0.0, "unused runs stay inert");
+        let nodes = trail_of(&mut app);
+        assert_eq!(head.count as usize, nodes.len());
+        for (offset, node) in nodes.iter().enumerate() {
+            assert_eq!(set.nodes[head.first as usize + offset].position, node.position);
+        }
     }
 
     #[test]

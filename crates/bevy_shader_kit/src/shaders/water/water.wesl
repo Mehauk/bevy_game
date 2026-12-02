@@ -8,6 +8,7 @@ import bevy_pbr::prepass::utils::prepass_depth;
 import package::shaders::math::falloff::view_distance_fade;
 import package::shaders::math::normal::tilt_normal;
 import package::shaders::noise::fbm2d::scrolling_fbm_2d;
+import package::shaders::optics::fresnel::fresnel_schlick;
 import package::shaders::sdf::volume::volume_sample_world;
 import package::shaders::water::body::{body_sdf, body_volume};
 import package::shaders::water::caustics::{caustic_gain, caustic_pattern};
@@ -185,6 +186,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         pbr_input.material.flags = pbr_input.material.flags & ~STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
     }
 
+    var surface_alpha: f32 = 0.95;
+    if (front) {
+        let depth_fade = clamp(ctx.depth / 2.5, 0.0, 1.0);
+        surface_alpha = mix(0.2, 0.95, depth_fade);
+        let ndv = max(dot(pbr_input.N, pbr_input.V), 0.0);
+        surface_alpha = mix(surface_alpha, 1.0, fresnel_schlick(0.02, ndv));
+    } else {
+        surface_alpha = max(0.12, tir);
+    }
+    pbr_input.material.base_color.a = surface_alpha * edge_fade;
+
     out.color = apply_pbr_lighting(pbr_input);
 
     if (!front) {
@@ -205,7 +217,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
 
     @if(WATER_FOAM) {
         if (ctx.foam > 0.0) {
-            out.color = vec4<f32>(blend_foam_color(out.color.rgb, pbr_input.N, ctx.foam), out.color.a);
+            out.color = vec4<f32>(blend_foam_color(out.color.rgb, pbr_input.N, ctx.foam), max(out.color.a, ctx.foam));
         }
     }
 

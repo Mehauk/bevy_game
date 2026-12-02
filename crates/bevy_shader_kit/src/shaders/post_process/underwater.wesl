@@ -1,6 +1,5 @@
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 import package::shaders::noise::fbm2d::scrolling_fbm_2d;
-import package::shaders::optics::fresnel::fresnel_schlick;
 import package::shaders::optics::scattering::{beer_lambert_in_scatter, schlick_phase};
 import package::shaders::post_process::bindings::{
     depth_texture, near_plane_world, sample_scene_depth, scene_world_position, screen_sampler,
@@ -25,7 +24,6 @@ struct UnderwaterSettings {
 
 @group(0) @binding(4) var<uniform> settings: UnderwaterSettings;
 
-const WATER_F0: f32 = 0.02;
 const DISTORTION_FADE: f32 = 0.35;
 const DISTORTION_WAVE_SCALE: f32 = 1.5;
 
@@ -42,7 +40,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let ray = normalize(lens - origin);
 
     let surface_y = surface_height(lens.xz, settings.time);
-    let submersion = surface_y - lens.y;
+    let lens_submersion = surface_y - lens.y;
+    let cam_submersion = surface_height(origin.xz, settings.time) - origin.y;
+    let submersion = max(cam_submersion, lens_submersion);
     let half_band = max(settings.meniscus_thickness * 0.1, 1.0e-4);
     if (submersion <= -half_band) {
         return above;
@@ -69,7 +69,6 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let extinction = settings.optics.scattering + settings.optics.absorption;
     let transmittance = exp(-extinction * water_distance);
     let phase_value = schlick_phase(settings.optics.phase_g, dot(-settings.optics.sun_direction, ray));
-    let fresnel = fresnel_schlick(WATER_F0, abs(ray.y));
     let in_scatter = beer_lambert_in_scatter(
         settings.optics.scattering,
         settings.optics.absorption,
@@ -77,7 +76,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         settings.optics.sun_illuminance,
         settings.optics.ambient_illuminance,
         phase_value,
-        fresnel,
+        0.0,
     );
 
     let color = mix(above.rgb, scene.rgb * transmittance + in_scatter, submerged);

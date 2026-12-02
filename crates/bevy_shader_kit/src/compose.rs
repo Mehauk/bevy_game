@@ -382,7 +382,7 @@ const WATER_SLOTS: [WaterSlot; 13] = [
     },
     WaterSlot {
         hook: ShaderHook::FoamShade,
-        default: "            out.color = vec4<f32>(blend_foam_color(out.color.rgb, pbr_input.N, ctx.foam), out.color.a);\n",
+        default: "            out.color = vec4<f32>(blend_foam_color(out.color.rgb, pbr_input.N, ctx.foam), max(out.color.a, ctx.foam));\n",
         locator: None,
     },
     WaterSlot {
@@ -437,6 +437,7 @@ pub fn water_blueprint() -> ShaderBlueprint {
             "import bevy_shader_kit::shaders::math::falloff::view_distance_fade;",
             "import bevy_shader_kit::shaders::math::normal::tilt_normal;",
             "import bevy_shader_kit::shaders::noise::fbm2d::scrolling_fbm_2d;",
+            "import bevy_shader_kit::shaders::optics::fresnel::fresnel_schlick;",
             "import bevy_shader_kit::shaders::sdf::volume::volume_sample_world;",
             "import bevy_shader_kit::shaders::water::body::{body_sdf, body_volume};",
             "import bevy_shader_kit::shaders::water::caustics::{caustic_gain, caustic_pattern};",

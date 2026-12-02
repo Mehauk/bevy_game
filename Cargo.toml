@@ -7,6 +7,14 @@ version = "0.1.0"
 edition = "2024"
 default-run = "world_generation"
 
+[features]
+watcher = []
+
+[[bin]]
+name = "ticket_watcher"
+path = "src/bin/ticket_watcher.rs"
+required-features = ["watcher"]
+
 [dependencies]
 avian3d = "0.8"
 bevy = { version = "0.20.1", features = ["bevy_dev_tools", "render_dev_tools", "file_watcher", "jpeg"] }

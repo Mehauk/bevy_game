@@ -1,2 +1,2 @@
 [alias]
-ticket-watch = "run --bin ticket_watcher"
+ticket-watch = "run --bin ticket_watcher --features watcher"

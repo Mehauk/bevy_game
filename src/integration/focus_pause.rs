@@ -9,18 +9,17 @@ pub(crate) struct PauseInBackground(pub(crate) bool);
 
 impl Default for PauseInBackground {
     fn default() -> Self {
-        Self(true)
+        Self(false)
     }
 }
 
 pub(super) fn register(app: &mut App) {
-    app.init_resource::<PauseInBackground>()
-        .add_systems(
-            Update,
-            sync_focus_pause
-                .run_if(in_state(GameState::InGame))
-                .run_if(resource_exists::<PauseTracker>),
-        );
+    app.init_resource::<PauseInBackground>().add_systems(
+        Update,
+        sync_focus_pause
+            .run_if(in_state(GameState::InGame))
+            .run_if(resource_exists::<PauseTracker>),
+    );
 
     command!(
         app,
@@ -49,9 +48,7 @@ fn sync_focus_pause(
 ) {
     if !toggle.0 {
         focused.clear();
-        if tracker.focus_paused
-            && tracker.release_focus()
-            && *play_state.get() == PlayState::Paused
+        if tracker.focus_paused && tracker.release_focus() && *play_state.get() == PlayState::Paused
         {
             next_play_state.set(PlayState::Running);
         }

@@ -120,11 +120,10 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     var surface_y = base_surface + disp.y;
     var lap_slope = vec2<f32>(0.0);
     @if(WATER_COAST) {
-        let lap = coast_wave(swell_rest, water.time, max(water.water_height - ground_rest, flood_rest));
-        surface_y = surface_y + coast_swash(lap);
-        lap_slope = lap.slope;
-        if (!open_coast) {
-            surface_y = max(surface_y, base_surface + disp.y);
+        if (open_coast) {
+            let lap = coast_wave(swell_rest, water.time, max(water.water_height - ground_rest, flood_rest));
+            surface_y = surface_y + coast_swash(lap);
+            lap_slope = lap.slope;
         }
     }
     @if(!WATER_COAST) {

@@ -45,7 +45,7 @@ impl Plugin for CameraPlugin {
         command!(app, "Release the camera back to following the character", follow_camera);
         command!(
             app,
-            "Track a named entity from behind: <name> [back] [height]",
+            "Orbit a named entity: <name> [back] [height] (mouse orbits, wheel zooms)",
             follow_entity
         );
     }
@@ -75,7 +75,6 @@ pub struct CameraRig {
     pub target: Option<Entity>,
     pub anchor: Option<Vec3>,
     pub follow: Option<String>,
-    pub follow_offset: Vec3,
 }
 
 impl Default for CameraRig {
@@ -90,7 +89,6 @@ impl Default for CameraRig {
             target: None,
             anchor: None,
             follow: None,
-            follow_offset: Vec3::ZERO,
         }
     }
 }
@@ -125,6 +123,15 @@ impl CameraRig {
             ViewMode::FirstPerson => ViewMode::ThirdPerson,
             ViewMode::ThirdPerson => ViewMode::FirstPerson,
         };
+    }
+
+    pub fn follow_from_behind(&mut self, back: f32, height: f32) {
+        self.anchor = None;
+        self.view_mode = ViewMode::ThirdPerson;
+        self.yaw = 0.0;
+        self.pitch =
+            -height.max(0.0).atan2(back.abs().max(MIN_CAMERA_CLIP)).clamp(0.0, PITCH_LIMIT);
+        self.distance = (back * back + height * height).sqrt().max(MIN_THIRD_PERSON_DIST);
     }
 
     pub fn apply_zoom(&mut self, scroll_y: f32) {
@@ -274,14 +281,36 @@ fn follow_entity(
         output.set(format!("No entity named '{needle}'"));
         return;
     };
-    let back = args.get_f32(1).unwrap_or(16.0);
-    let height = args.get_f32(2).unwrap_or(10.0);
-    rig.anchor = None;
+    let back = args.get_f32(1).unwrap_or(FOLLOW_BACK);
+    let height = args.get_f32(2).unwrap_or(FOLLOW_HEIGHT);
     rig.follow = Some(followed.clone());
-    rig.follow_offset = Vec3::new(0.0, height, back);
+    rig.follow_from_behind(back, height);
     output.set(format!(
         "Camera follows '{followed}' from {back:.1}m back, {height:.1}m up"
     ));
+}
+
+const FOLLOW_BACK: f32 = 16.0;
+const FOLLOW_HEIGHT: f32 = 10.0;
+const FOLLOW_FOCUS_LIFT: f32 = 1.2;
+
+fn yaw_only(rotation: Quat) -> Quat {
+    let forward = rotation * Vec3::Z;
+    Quat::from_rotation_y(forward.x.atan2(forward.z))
+}
+
+fn follow_eye(followed: &Transform, rig: &CameraRig) -> (Vec3, Quat) {
+    let focus = followed.translation + Vec3::Y * FOLLOW_FOCUS_LIFT;
+    let orbit = yaw_only(followed.rotation)
+        * Quat::from_rotation_y(rig.yaw)
+        * Quat::from_rotation_x(rig.pitch);
+    match rig.view_mode {
+        ViewMode::FirstPerson => (focus, orbit),
+        ViewMode::ThirdPerson => {
+            let eye = focus + orbit * Vec3::Z * rig.distance;
+            (eye, Transform::IDENTITY.looking_to(focus - eye, Vec3::Y).rotation)
+        }
+    }
 }
 
 const MIN_THIRD_PERSON_DIST: f32 = 1.2;
@@ -292,19 +321,19 @@ fn sync_camera_transform(
     spatial_query: SpatialQuery,
     camera_query: Single<(&mut CameraRig, &mut Transform), Without<CameraTarget>>,
     target_query: Query<(Entity, &Transform, &CameraTarget), Without<MainCamera>>,
-    name_query: Query<(Entity, &Name, &GlobalTransform), Without<CameraRig>>,
+    name_query: Query<(&Name, &Transform), Without<CameraRig>>,
 ) {
     let (mut rig, mut cam_transform) = camera_query.into_inner();
     let cam_yaw_rot = Quat::from_rotation_y(rig.yaw);
     let cam_pitch_rot = Quat::from_rotation_x(rig.pitch);
 
     if let Some(followed) = rig.follow.as_deref()
-        && let Some((_, _, followed_transform)) =
-            name_query.iter().find(|(_, n, _)| n.as_str() == followed)
+        && let Some((_, followed_transform)) =
+            name_query.iter().find(|(name, _)| name.as_str() == followed)
     {
-        let (_, rot, focus) = followed_transform.to_scale_rotation_translation();
-        cam_transform.translation = focus + rot * rig.follow_offset;
-        cam_transform.look_at(focus + Vec3::Y, Vec3::Y);
+        let (eye, facing) = follow_eye(followed_transform, &rig);
+        cam_transform.translation = eye;
+        cam_transform.rotation = facing;
         return;
     }
 
@@ -602,7 +631,7 @@ mod tests {
         args: Vec<String>,
         start: CameraRig,
         named: &[&str],
-    ) -> (Option<String>, Vec3, Option<Vec3>, Option<String>) {
+    ) -> (Option<String>, f32, f32, f32, Option<Vec3>, Option<String>) {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(CommandArgs { args })
@@ -616,7 +645,9 @@ mod tests {
         let rig = app.world().get::<CameraRig>(rig_entity).unwrap();
         let out = (
             rig.follow.clone(),
-            rig.follow_offset,
+            rig.distance,
+            rig.yaw,
+            rig.pitch,
             rig.anchor,
             app.world_mut().resource_mut::<CommandOutput>().take(),
         );
@@ -625,7 +656,7 @@ mod tests {
 
     #[test]
     fn follow_entity_tracks_a_named_entity_and_clears_the_anchor() {
-        let (followed, offset, anchor, _) = follow(
+        let (followed, distance, yaw, pitch, anchor, _) = follow(
             vec!["pinnace".to_string(), "20".to_string(), "12".to_string()],
             CameraRig {
                 anchor: Some(Vec3::X),
@@ -638,13 +669,118 @@ mod tests {
             Some("Ship Pinnace"),
             "a substring match stores the entity's full name"
         );
-        assert_eq!(offset, Vec3::new(0.0, 12.0, 20.0));
         assert_eq!(anchor, None, "following a mover releases any pinned anchor");
+        assert!(
+            (distance - 20.0_f32.hypot(12.0)).abs() < 1e-4,
+            "the requested back and height become the orbit radius, got {distance}"
+        );
+        assert_eq!(yaw, 0.0, "the orbit starts directly behind the mover");
+        assert!(
+            (pitch + 12.0_f32.atan2(20.0)).abs() < 1e-4,
+            "the requested height becomes the orbit pitch, got {pitch}"
+        );
+    }
+
+    #[test]
+    fn following_leaves_the_rig_free_to_orbit_and_zoom() {
+        let mut rig = CameraRig::default();
+        rig.follow_from_behind(FOLLOW_BACK, FOLLOW_HEIGHT);
+        let behind = rig.distance;
+
+        rig.apply_look(Vec2::new(400.0, 0.0));
+        assert_ne!(rig.yaw, 0.0, "the mouse orbits around the followed mover");
+
+        rig.apply_zoom(-1.0);
+        assert!(
+            rig.distance > behind,
+            "the wheel zooms out while following, got {}",
+            rig.distance
+        );
+    }
+
+    #[test]
+    fn yaw_only_keeps_the_heading_and_drops_the_attitude() {
+        let heading = Quat::from_rotation_y(0.7);
+        let rolling = heading * Quat::from_rotation_x(0.4) * Quat::from_rotation_z(0.5);
+        assert!(
+            yaw_only(rolling).angle_between(heading) < 1e-5,
+            "only the heading survives the follow rig"
+        );
+    }
+
+    #[test]
+    fn following_reads_only_the_mover_s_heading() {
+        let mut rig = CameraRig::default();
+        rig.follow_from_behind(FOLLOW_BACK, FOLLOW_HEIGHT);
+        let at = Vec3::new(10.0, 2.0, -5.0);
+        let heading = Quat::from_rotation_y(0.7);
+        let level = Transform {
+            translation: at,
+            rotation: heading,
+            ..default()
+        };
+        let rolling = Transform {
+            translation: at,
+            rotation: heading * Quat::from_rotation_x(0.4) * Quat::from_rotation_z(0.5),
+            ..default()
+        };
+
+        let (level_eye, level_facing) = follow_eye(&level, &rig);
+        let (rolling_eye, rolling_facing) = follow_eye(&rolling, &rig);
+        assert!(
+            (level_eye - rolling_eye).length() < 1e-4,
+            "a heaving hull never shoves the camera around"
+        );
+        assert!(
+            level_facing.angle_between(rolling_facing) < 1e-4,
+            "the camera never rolls with the hull"
+        );
+    }
+
+    #[test]
+    fn following_keeps_the_requested_framing_and_orbits_around_the_mover() {
+        let mut rig = CameraRig::default();
+        rig.follow_from_behind(20.0, 12.0);
+        let mover = Transform {
+            rotation: Quat::from_rotation_y(0.7),
+            ..default()
+        };
+        let bow = Vec2::new(0.7_f32.sin(), 0.7_f32.cos());
+
+        let (eye, _) = follow_eye(&mover, &rig);
+        assert!(
+            (eye.y - (12.0 + FOLLOW_FOCUS_LIFT)).abs() < 1e-3,
+            "the camera keeps the requested height, got {}",
+            eye.y
+        );
+        let flat = Vec2::new(eye.x, eye.z);
+        assert!(
+            (flat.length() - 20.0).abs() < 1e-3,
+            "the camera keeps the requested distance, got {}",
+            flat.length()
+        );
+        assert!(
+            bow.dot(flat) > 0.0,
+            "the camera starts off the bow, looking back at the hull"
+        );
+
+        rig.yaw = std::f32::consts::FRAC_PI_2;
+        let (turned, _) = follow_eye(&mover, &rig);
+        let turned = Vec2::new(turned.x, turned.z);
+        assert!(
+            (turned.length() - 20.0).abs() < 1e-3,
+            "orbiting holds the radius, got {}",
+            turned.length()
+        );
+        assert!(
+            bow.dot(turned).abs() < 1e-3,
+            "a quarter turn swings the camera alongside the hull"
+        );
     }
 
     #[test]
     fn follow_entity_without_a_name_leaves_the_rig_alone() {
-        let (followed, _, _, output) = follow(vec![], CameraRig::default(), &["Ship Pinnace"]);
+        let (followed, _, _, _, _, output) = follow(vec![], CameraRig::default(), &["Ship Pinnace"]);
         assert_eq!(followed, None);
         assert_eq!(
             output.as_deref(),
@@ -654,7 +790,7 @@ mod tests {
 
     #[test]
     fn follow_entity_with_an_unknown_name_leaves_the_rig_alone() {
-        let (followed, _, _, output) = follow(
+        let (followed, _, _, _, _, output) = follow(
             vec!["ghost".to_string()],
             CameraRig::default(),
             &["Ship Pinnace"],

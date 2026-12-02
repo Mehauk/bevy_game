@@ -2,7 +2,7 @@ use bevy::{pbr::StandardMaterial, prelude::*};
 use bevy_shader_kit::{DistanceFieldViewMaterial, DistanceFieldViewUniform, SdfVolume};
 
 use super::{
-    DimmedColorRestore, DimmedFog, DistanceFieldDimmedColor, DistanceFieldSource,
+    DimmedColorRestore, DistanceFieldDimmedColor, DistanceFieldSource,
     DistanceFieldView, DistanceFieldViewHidden, DistanceFieldVolume, InvisibleMaterial,
 };
 
@@ -51,7 +51,6 @@ pub fn sync_distance_field_view(
         Option<&DimmedColorRestore>,
     )>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut fogs: Query<(Entity, &mut DistanceFog, Option<&DimmedFog>)>,
 ) {
     if !view.is_changed() {
         return;
@@ -97,19 +96,6 @@ pub fn sync_distance_field_view(
         } else if let Some(DimmedColorRestore(original)) = stored {
             material.base_color = *original;
             commands.entity(entity).remove::<DimmedColorRestore>();
-        }
-    }
-    for (entity, mut fog, stored) in fogs.iter_mut() {
-        if view.active {
-            if stored.is_none() {
-                commands
-                    .entity(entity)
-                    .insert(DimmedFog(fog.color.alpha()));
-            }
-            fog.color.set_alpha(0.0);
-        } else if let Some(DimmedFog(original)) = stored {
-            fog.color.set_alpha(*original);
-            commands.entity(entity).remove::<DimmedFog>();
         }
     }
 }

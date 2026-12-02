@@ -152,6 +152,9 @@ impl WakeTrail {
                 birth: front.birth,
                 end_birth: back.birth,
                 start_arc: front.arc,
+                speed: (front.speed + back.speed) * 0.5,
+                pad0: 0.0,
+                pad1: 0.0,
             };
             count += 1;
             front_index = last + 1;
@@ -339,16 +342,22 @@ mod tests {
     }
 
     fn walked(legs: &[(Vec2, usize)]) -> WakeTrail {
+        let paced: Vec<(Vec2, usize, f32)> =
+            legs.iter().map(|(dir, count)| (*dir, *count, 6.0)).collect();
+        walked_at(&paced)
+    }
+
+    fn walked_at(legs: &[(Vec2, usize, f32)]) -> WakeTrail {
         let mut nodes = Vec::new();
         let mut arc = 0.0;
         let mut origin = Vec2::ZERO;
-        for (dir, count) in legs {
+        for (dir, count, speed) in legs {
             for step in 0..*count {
                 nodes.push(WakeNode {
                     position: origin - *dir * (step as f32 * 4.0),
                     tangent: *dir,
                     birth: -(arc / 6.0),
-                    speed: 6.0,
+                    speed: *speed,
                     arc,
                     beam: 3.4,
                 });
@@ -386,6 +395,17 @@ mod tests {
         assert_eq!(runs[1].dir, Vec2::Y);
         assert_eq!(runs[1].origin, Vec2::new(-24.0, 0.0));
         assert_eq!(runs[1].back, 20.0);
+    }
+
+    #[test]
+    fn a_stopped_mover_keeps_the_speed_of_its_older_runs() {
+        let runs = runs_of(&walked_at(&[(Vec2::X, 6, 0.0), (Vec2::Y, 6, 6.0)]));
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].speed, 0.0, "the newest leg knows the mover stopped");
+        assert!(
+            runs[1].speed > 0.0,
+            "an older leg must keep the speed it was laid at, not the current one"
+        );
     }
 
     #[test]

@@ -5,7 +5,7 @@ use bevy_mod_scripting::asset::ScriptAsset;
 
 use crate::config::MenuConfig;
 use crate::html::HtmlAsset;
-use crate::lifecycle::{MenuRoot, reload_menu_at};
+use crate::lifecycle::{MenuRoot, reload_menu};
 use crate::state::MenuManager;
 
 pub(crate) fn resolve_menu_asset(config: &MenuConfig, relative_path: &str) -> Option<String> {
@@ -45,14 +45,14 @@ pub(crate) fn reload_menus_on_asset_change(
         return;
     }
 
-    let affected: Vec<usize> = manager
+    let affected: Vec<Entity> = manager
         .entries()
         .filter(|(_, _, entity)| {
             q_roots
                 .get(*entity)
                 .is_ok_and(|root| root.tracks(&modified_scripts, &modified_html))
         })
-        .map(|(pos, _, _)| pos)
+        .map(|(_, _, entity)| entity)
         .collect();
 
     if affected.is_empty() {
@@ -60,8 +60,8 @@ pub(crate) fn reload_menus_on_asset_change(
     }
 
     commands.queue(move |world: &mut World| {
-        for pos in affected {
-            reload_menu_at(world, pos);
+        for stale in affected {
+            reload_menu(world, stale);
         }
     });
 }

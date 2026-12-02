@@ -13,6 +13,8 @@ use bevy::{
 };
 use bevy_enhanced_input::prelude::*;
 
+pub const GAMEPLAY_CONTEXT: &str = "gameplay";
+
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum InputUpdateSystems {
     SyncActionContexts,
@@ -30,7 +32,7 @@ impl Plugin for InputPlugin {
             .init_resource::<HotkeyRegistry>()
             .init_resource::<RemapStatus>()
             .add_message::<RemapBindingMessage>()
-            .register_hotkey_context::<GameplayInput>("gameplay")
+            .register_hotkey_context::<GameplayInput>(GAMEPLAY_CONTEXT)
             .configure_sets(
                 Update,
                 (

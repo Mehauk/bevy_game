@@ -19,9 +19,10 @@ pub mod underwater;
 pub mod water;
 pub mod wet;
 
-mod math;
+pub mod math;
 
 pub use bake::{GpuBakeSdfRequest, GpuSdfBakePlugin, SdfBakeQueue, uninit_sdf_image};
+pub use math::{lerp, smoothstep};
 pub use fft::{
     CHOP_FADE, CHOP_LOOP_PERIOD, CHOP_TILE_SIZE, FftBandConfig, FftBakeReceiver, FftBakedBand,
     FftSwellField, FftWaterTextures, FFT_FRAMES, FFT_RESOLUTION, SWELL_FADE, SWELL_LOOP_PERIOD,
@@ -40,7 +41,7 @@ pub use field::{
 };
 pub use catalog::{
     DiscoveredFile, DiscoveredShader, ShaderAssetRoot, ShaderCatalog, ShaderKind, ShaderKitConfig,
-    scan_shader_files,
+    refresh_library_sources, scan_shader_files,
 };
 pub use compose::{
     BlueprintSegment, ComposedShader, DynamicShader, DynamicShaderRegistry, HookMode, ShaderBlueprint,
@@ -77,7 +78,7 @@ impl Plugin for ShaderKitPlugin {
             .add_systems(Startup, scan_runtime_shaders)
             .add_systems(
                 Update,
-                (rebuild_dynamic_shaders, sync_dynamic_params).chain(),
+                (refresh_library_sources, rebuild_dynamic_shaders, sync_dynamic_params).chain(),
             );
     }
 }

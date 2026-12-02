@@ -123,6 +123,9 @@ fn sync_debug_overlay_layout(
     if *visibility != desired {
         *visibility = desired;
     }
+    if !config.enabled {
+        return;
+    }
 
     let fps_height = fps_config
         .as_deref()

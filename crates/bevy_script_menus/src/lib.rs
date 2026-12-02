@@ -11,7 +11,7 @@ mod state;
 
 pub use config::{MenuAssetRoot, MenuConfig};
 pub use html::{HtmlAsset, HtmlLoader};
-pub use lifecycle::{MenuRoot, broadcast_menu_callback};
+pub use lifecycle::{MenuReloaded, MenuRoot, broadcast_menu_callback};
 pub use state::{MenuCmd, MenuManager, ToggleMenu};
 
 use bevy::prelude::*;
@@ -62,6 +62,7 @@ impl Plugin for MenuPlugin {
             .init_resource::<focus::MenuFocusState>()
             .add_message::<ToggleMenu>()
             .add_message::<MenuCmd>()
+            .add_message::<MenuReloaded>()
             .add_observer(dom::events::on_dom_click)
             .add_observer(dom::events::on_dom_hover_enter)
             .add_observer(dom::events::on_dom_hover_exit)

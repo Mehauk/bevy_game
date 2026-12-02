@@ -12,7 +12,8 @@ const DEFAULT_SPEED_DELTA: f32 = 2.0;
 
 pub(crate) fn respawn_character(
     spawn_ground: Res<SpawnGroundHeight>,
-    query: Single<(
+    mut output: ResMut<CommandOutput>,
+    mut query: Query<(
         &mut Transform,
         &mut LinearVelocity,
         &mut GroundState,
@@ -21,8 +22,12 @@ pub(crate) fn respawn_character(
         &Character,
     )>,
 ) {
-    let (mut transform, mut velocity, mut ground, mut gravity, mut movement_state, character) =
-        query.into_inner();
+    let Ok((mut transform, mut velocity, mut ground, mut gravity, mut movement_state, character)) =
+        query.single_mut()
+    else {
+        output.set("error: no character found");
+        return;
+    };
     transform.translation = spawn_translation(spawn_ground.0);
     velocity.0 = Vec3::ZERO;
     *ground = GroundState::default();
@@ -124,5 +129,29 @@ pub(crate) fn increase_character_speed(
         ));
     }) {
         output.set("error: no character found");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::utils::SpawnGroundHeight;
+
+    fn respawn_without_a_character() -> Option<String> {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SpawnGroundHeight(0.0))
+            .init_resource::<CommandOutput>();
+        let respawn = app.world_mut().register_system(respawn_character);
+        app.world_mut().run_system(respawn).unwrap();
+        app.world_mut().resource_mut::<CommandOutput>().take()
+    }
+
+    #[test]
+    fn respawning_without_a_character_reports_the_problem() {
+        assert_eq!(
+            respawn_without_a_character().as_deref(),
+            Some("error: no character found")
+        );
     }
 }

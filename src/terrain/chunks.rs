@@ -11,6 +11,7 @@ use world_water::{WetSandSurface, wetness_placeholder_image};
 use super::generator::{StitchFlags, Terrain, build_chunk_collider, build_chunk_mesh};
 
 const UNBUILT: u8 = u8::MAX;
+const SWEEP_GATE: f32 = 1.0;
 const NEIGHBOUR_OFFSETS: [IVec2; 4] = [
     IVec2::new(0, 1),
     IVec2::new(0, -1),
@@ -61,6 +62,17 @@ fn flat_distance(from: Vec3, point: Vec3) -> f32 {
 
 fn viewer_distance(viewer: &TerrainViewer, point: Vec3) -> f32 {
     flat_distance(viewer.position, point)
+}
+
+fn stayed_put<T: PartialEq>(
+    seen: &Option<(Vec3, T, u64)>,
+    watched: (Vec3, T, u64),
+    gate: f32,
+) -> bool {
+    let Some((position, anchor, revision)) = seen else {
+        return false;
+    };
+    *anchor == watched.1 && *revision == watched.2 && flat_distance(*position, watched.0) <= gate
 }
 
 fn collider_distance(viewer: &TerrainViewer, point: Vec3) -> f32 {
@@ -130,7 +142,7 @@ pub(super) fn update_chunk_lods(
     let settled = chunks
         .iter()
         .all(|(_, chunk, pending)| chunk.built_lod().is_some() && pending.is_none());
-    if settled && *seen == Some(watched) {
+    if settled && stayed_put(&seen, watched, SWEEP_GATE) {
         return;
     }
     *seen = Some(watched);
@@ -223,7 +235,25 @@ pub(super) fn sync_chunk_colliders(
     viewer: Res<TerrainViewer>,
     mut commands: Commands,
     chunks: Query<(Entity, &TerrainChunk, &Transform, Has<Collider>, Option<&ColliderRevision>)>,
+    mut seen: Local<Option<(Vec3, Option<Vec3>, u64, usize)>>,
 ) {
+    let watched = (
+        viewer.position,
+        viewer.physics,
+        terrain.revision(),
+        chunks.iter().count(),
+    );
+    let settled = seen.as_ref().is_some_and(|(position, anchor, revision, count)| {
+        *anchor == watched.1
+            && *revision == watched.2
+            && *count == watched.3
+            && flat_distance(*position, watched.0) <= SWEEP_GATE
+    });
+    if settled {
+        return;
+    }
+    *seen = Some(watched);
+
     let radius = terrain.config().collider_radius;
     let detach_beyond = radius + terrain.chunk_extent().max_element();
     let revision = terrain.revision();
@@ -354,6 +384,20 @@ mod tests {
             .find(|chunk| chunk.coord == coord)
             .expect("chunk exists")
             .lod
+    }
+
+    #[test]
+    fn a_small_viewer_move_leaves_the_sweeps_alone() {
+        let seen = Some((Vec3::ZERO, None, 7_u64));
+        assert!(
+            stayed_put(&seen, (Vec3::new(0.5, 0.0, 0.5), None, 7), SWEEP_GATE),
+            "a step shorter than the gate cannot change which chunk needs which lod"
+        );
+        assert!(!stayed_put(&seen, (Vec3::new(4.0, 0.0, 0.0), None, 7), SWEEP_GATE));
+        assert!(!stayed_put(&seen, (Vec3::ZERO, None, 8), SWEEP_GATE));
+        assert!(!stayed_put(&seen, (Vec3::ZERO, Some(Vec3::X), 7), SWEEP_GATE));
+        let unseen: Option<(Vec3, Option<Vec3>, u64)> = None;
+        assert!(!stayed_put(&unseen, (Vec3::ZERO, None, 7), SWEEP_GATE));
     }
 
     #[test]

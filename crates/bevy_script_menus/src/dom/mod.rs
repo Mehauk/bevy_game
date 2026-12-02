@@ -389,11 +389,13 @@ pub(crate) fn process_dom_ops(
                 let Some(entity) = runtime.index.entity(id) else {
                     continue;
                 };
-                focus_state.last_focused = Some(entity);
+                if let Some(menu) = runtime.index.owner(id) {
+                    focus_state.remember(menu, entity);
+                }
                 input_focus.set(entity, FocusCause::Navigated);
             }
             DomOp::Blur => {
-                focus_state.last_focused = None;
+                focus_state.forget_all();
                 input_focus.clear();
             }
         }

@@ -8,6 +8,10 @@ use super::{Buoyant, BuoyancyWaterSamples};
 const CRATE_SIZE: f32 = 0.6;
 const CRATE_DENSITY: f32 = 1.7;
 
+fn crate_collider() -> Collider {
+    Collider::cuboid(CRATE_SIZE, CRATE_SIZE, CRATE_SIZE)
+}
+
 pub(super) fn register(app: &mut App) {
     command!(
         app,
@@ -39,7 +43,7 @@ fn spawn_buoyant_box(
         Mesh3d(meshes.add(Cuboid::new(CRATE_SIZE, CRATE_SIZE, CRATE_SIZE))),
         MeshMaterial3d(materials.add(Color::srgb(0.62, 0.44, 0.26))),
         RigidBody::Dynamic,
-        Collider::cuboid(half.x, half.y, half.z),
+        crate_collider(),
         LinearVelocity::ZERO,
         TransformInterpolation,
         Buoyant::box_pontoons(half, density),
@@ -48,4 +52,24 @@ fn spawn_buoyant_box(
     output.set(format!(
         "Crate at ({x:.1}, {y:.1}, {z:.1}), density {density:.2}"
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_crate_collider_wraps_the_crate_mesh() {
+        let collider = crate_collider();
+        let cuboid = collider
+            .shape()
+            .as_cuboid()
+            .expect("the crate is a box");
+
+        assert_eq!(
+            cuboid.half_extents,
+            Vec3::splat(CRATE_SIZE * 0.5),
+            "Collider::cuboid takes full side lengths, so the crate must span +/- half its size"
+        );
+    }
 }

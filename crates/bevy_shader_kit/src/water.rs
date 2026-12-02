@@ -83,6 +83,9 @@ pub struct WakeRun {
     pub birth: f32,
     pub end_birth: f32,
     pub start_arc: f32,
+    pub speed: f32,
+    pub pad0: f32,
+    pub pad1: f32,
 }
 
 #[repr(C)]
@@ -764,11 +767,11 @@ mod tests {
     #[test]
     fn wake_uniform_matches_the_shader_layout() {
         assert_eq!(WakeNode::min_size().get(), 32);
-        assert_eq!(WakeRun::min_size().get(), 32);
-        assert_eq!(WakeHead::min_size().get(), 192);
+        assert_eq!(WakeRun::min_size().get(), 48);
+        assert_eq!(WakeHead::min_size().get(), 256);
         assert_eq!(
             WakeSet::min_size().get(),
-            16 + 192 * MAX_WAKES as u64 + 32 * MAX_WAKE_NODES as u64
+            16 + 256 * MAX_WAKES as u64 + 32 * MAX_WAKE_NODES as u64
         );
         let source = include_str!("shaders/water/wake.wesl");
         assert!(source.contains(&format!("array<WakeNode, {MAX_WAKE_NODES}>")));
@@ -785,6 +788,20 @@ mod tests {
             head.find("runs:").unwrap() < head.find("first:").unwrap(),
             "an array member must lead the struct, or the uniform alignment will not match Rust"
         );
+    }
+
+    #[test]
+    fn uniform_arrays_use_a_legal_stride() {
+        let strides = [
+            ("WakeNode", WakeNode::min_size().get()),
+            ("WakeRun", WakeRun::min_size().get()),
+            ("WakeHead", WakeHead::min_size().get()),
+            ("RippleWave", RippleWave::min_size().get()),
+            ("SwellWave", SwellWave::min_size().get()),
+        ];
+        for (name, stride) in strides {
+            assert_eq!(stride % 16, 0, "{name} needs padding to {stride}");
+        }
     }
 
     #[test]

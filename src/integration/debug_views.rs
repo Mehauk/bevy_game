@@ -70,6 +70,10 @@ fn sync_surface_debug(
     mut materials: ResMut<Assets<WetSandMaterial>>,
     mut applied: Local<Option<SurfaceDebug>>,
 ) {
+    let cleared = applied.is_none_or(|applied| applied == SurfaceDebug::default());
+    if registry.active().is_none() && cleared {
+        return;
+    }
     let desired = desired_surface_debug(&registry, &terrain, &viewer, &chunks);
     if applied.as_ref() == Some(&desired) {
         return;

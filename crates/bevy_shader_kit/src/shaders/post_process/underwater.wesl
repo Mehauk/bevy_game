@@ -55,8 +55,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         water_distance = distance(origin, scene_world_position(in.uv, depth));
     }
     if (ray.y > 0.0) {
-        let exit_distance = (settings.water_height - origin.y) / ray.y;
-        water_distance = min(water_distance, max(exit_distance, 0.0));
+        let flat_exit = (surface_y - origin.y) / ray.y;
+        let exit_height = surface_height(origin.xz + ray.xz * flat_exit, settings.time);
+        water_distance = min(water_distance, max((exit_height - origin.y) / ray.y, 0.0));
     }
     water_distance = min(water_distance, settings.optics.max_depth);
 

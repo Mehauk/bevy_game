@@ -6,7 +6,7 @@ use bevy::prelude::*;
 
 use super::erosion;
 use super::generator::TerrainConfig;
-use crate::utils::math::mix;
+use crate::utils::math::lerp;
 
 fn sortable(level: f32) -> u32 {
     let bits = level.to_bits();
@@ -192,9 +192,9 @@ pub(crate) fn bilinear(
     let east = at(ix1, iz);
     let north = at(ix, iz1);
     let south = at(ix1, iz1);
-    mix(
-        mix(west, east, weight.x),
-        mix(north, south, weight.x),
+    lerp(
+        lerp(west, east, weight.x),
+        lerp(north, south, weight.x),
         weight.y,
     )
 }
@@ -232,9 +232,9 @@ mod tests {
         let east = load(origin.x + 1.0, origin.y);
         let north = load(origin.x, origin.y + 1.0);
         let south = load(origin.x + 1.0, origin.y + 1.0);
-        mix(
-            mix(west, east, weight.x),
-            mix(north, south, weight.x),
+        lerp(
+            lerp(west, east, weight.x),
+            lerp(north, south, weight.x),
             weight.y,
         )
     }

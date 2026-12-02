@@ -11,6 +11,9 @@ use bevy::{
 use crate::post_process::PostProcessEffect;
 use crate::water::{SwellSet, WaterOptics};
 
+pub const MENISCUS_BAND_SCALE: f32 = 0.1;
+pub const MIN_MENISCUS_BAND: f32 = 1e-4;
+
 #[repr(C)]
 #[derive(Component, ExtractComponent, Clone, Copy, Debug, ShaderType, Reflect)]
 #[extract_app(RenderApp)]
@@ -43,6 +46,12 @@ impl Default for UnderwaterPostProcess {
             pad2: 0.0,
             meniscus_color: Vec3::new(0.55, 0.75, 0.72),
         }
+    }
+}
+
+impl UnderwaterPostProcess {
+    pub fn meniscus_band(&self) -> f32 {
+        (self.meniscus_thickness * MENISCUS_BAND_SCALE).max(MIN_MENISCUS_BAND)
     }
 }
 
@@ -91,5 +100,22 @@ mod tests {
     #[test]
     fn disabled_by_default() {
         assert_eq!(UnderwaterPostProcess::default().enabled, 0);
+    }
+
+    #[test]
+    fn the_meniscus_band_matches_the_shader_transition() {
+        let settings = UnderwaterPostProcess::default();
+        assert!(
+            (settings.meniscus_band() - settings.meniscus_thickness * MENISCUS_BAND_SCALE).abs()
+                < 1e-9
+        );
+        assert!(UnderwaterPostProcess { meniscus_thickness: 0.0, ..default() }.meniscus_band() > 0.0);
+        let source = include_str!("shaders/post_process/underwater.wesl");
+        assert!(
+            source.contains(&format!(
+                "settings.meniscus_thickness * {MENISCUS_BAND_SCALE}"
+            )),
+            "underwater.wesl must fade across the same band the CPU reports"
+        );
     }
 }

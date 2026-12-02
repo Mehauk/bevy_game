@@ -21,6 +21,12 @@ use crate::dom::{DomRuntime, queue_xml_subtree, root_node};
 use crate::focus::MenuFocusState;
 use crate::state::{MenuCmd, MenuManager, ToggleMenu};
 
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MenuReloaded {
+    pub stale: Entity,
+    pub fresh: Entity,
+}
+
 #[derive(Component)]
 pub struct MenuRoot {
     pub(crate) name: String,
@@ -179,9 +185,11 @@ fn close_menu_at(world: &mut World, pos: usize) {
     if let Ok(e) = world.get_entity_mut(root) {
         e.despawn();
     }
+    world
+        .resource_mut::<MenuFocusState>()
+        .forget(root);
     if !world.resource::<MenuManager>().any_open() {
         world.resource_mut::<InputFocus>().clear();
-        world.resource_mut::<MenuFocusState>().last_focused = None;
     }
 }
 
@@ -257,6 +265,10 @@ fn spawn_menu_root(world: &mut World, name: &str, z: i32) -> Option<Entity> {
 }
 
 pub(crate) fn open_menu_in_world(world: &mut World, name: &str) {
+    if let Some(pos) = world.resource::<MenuManager>().index_of(name) {
+        bring_menu_to_front(world, pos);
+        return;
+    }
     let z = world.resource::<MenuConfig>().base_z_index + world.resource::<MenuManager>().depth() as i32;
     let Some(root_entity) = spawn_menu_root(world, name, z) else {
         return;
@@ -266,8 +278,22 @@ pub(crate) fn open_menu_in_world(world: &mut World, name: &str) {
         .push(name.to_string(), root_entity);
 }
 
-pub(crate) fn reload_menu_at(world: &mut World, pos: usize) {
-    let Some((name, stale)) = world.resource::<MenuManager>().entry_at(pos) else {
+fn bring_menu_to_front(world: &mut World, pos: usize) {
+    let Some(entity) = world.resource_mut::<MenuManager>().bring_to_front(pos) else {
+        return;
+    };
+    let top = world.resource::<MenuManager>().depth() - 1;
+    let z = world.resource::<MenuConfig>().base_z_index + top as i32;
+    if let Some(mut index) = world.get_mut::<GlobalZIndex>(entity) {
+        index.0 = z;
+    }
+}
+
+pub(crate) fn reload_menu(world: &mut World, stale: Entity) {
+    let Some(pos) = world.resource::<MenuManager>().position_of(stale) else {
+        return;
+    };
+    let Some((name, _)) = world.resource::<MenuManager>().entry_at(pos) else {
         return;
     };
     let Some(z) = world.get::<GlobalZIndex>(stale).map(|index| index.0) else {
@@ -280,8 +306,8 @@ pub(crate) fn reload_menu_at(world: &mut World, pos: usize) {
     }
     if focused.is_some_and(|entity| world.get_entity(entity).is_err()) {
         world.resource_mut::<InputFocus>().clear();
-        world.resource_mut::<MenuFocusState>().last_focused = None;
     }
+    world.resource_mut::<MenuFocusState>().forget(stale);
 
     let Some(fresh) = spawn_menu_root(world, &name, z) else {
         return;
@@ -289,4 +315,5 @@ pub(crate) fn reload_menu_at(world: &mut World, pos: usize) {
     world
         .resource_mut::<MenuManager>()
         .replace_at(pos, name, fresh);
+    world.write_message(MenuReloaded { stale, fresh });
 }

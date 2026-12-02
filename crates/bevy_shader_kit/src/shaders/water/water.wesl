@@ -41,9 +41,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     var ctx: WaterContext;
     ctx.p = pbr_input.world_position.xyz;
     let flood = flood_depth_at(ctx.p.xz);
-    let fade = flood_fade(flood);
+    var open_coast: bool = false;
     @if(WATER_COAST) {
-        let open_coast = terrain_spill_at(ctx.p.xz) <= water.water_height + coast.swash_reach;
+        open_coast = terrain_spill_at(ctx.p.xz) <= water.water_height + coast.swash_reach;
         if (!open_coast && flood <= 0.0) {
             discard;
         }
@@ -56,11 +56,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     ctx.view_fade = view_distance_fade(ctx.p, view.world_position, WATER_VIEW_FADE_RANGE);
 
     var geo_depth: f32 = water.optics.max_depth;
-    var edge_fade: f32 = fade;
+    var edge_fade: f32 = flood_fade(flood);
     var coast_lap = CoastWave(vec2<f32>(0.0), 0.0, 0.0);
     @if(WATER_COAST) {
         geo_depth = max(ctx.p.y - terrain_height_at(ctx.p.xz), 0.0);
-        coast_lap = coast_wave(ctx.p.xz, water.time, geo_depth);
+        if (open_coast) {
+            edge_fade = 1.0;
+            coast_lap = coast_wave(ctx.p.xz, water.time, geo_depth);
+        }
     }
 
     ctx.detail = vec2<f32>(0.0);
@@ -93,7 +96,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     @if(DEPTH_PREPASS) {
         let surface_view_z = depth_ndc_to_view_z(in.position.z);
         @if(WATER_REFRACT) {
-            var refraction_strength: f32 = water.refraction * fade;
+            var refraction_strength: f32 = water.refraction * edge_fade;
             @if(WATER_COAST) {
                 refraction_strength = refraction_strength * smoothstep(0.0, coast.feather_depth, geo_depth);
             }
@@ -150,12 +153,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
             ctx.edge = max(ctx.edge, detail_foam(ctx.detail));
         }
         @if(WATER_BODY_FOAM) {
-            let surface_proximity = 1.0 - smoothstep(0.0, water.foam_width, abs(ctx.p.y - water.water_height));
-            ctx.edge = max(ctx.edge, body_contact_mask(body_distance, surface_proximity));
+            ctx.edge = max(ctx.edge, body_contact_mask(body_distance));
         }
         ctx.pattern = scrolling_fbm_2d(ctx.p.xz * 2.2, water.time);
         @if(WATER_COAST) {
-            ctx.edge = max(ctx.edge, coast_surf_foam(coast_lap, ctx.pattern));
+            if (open_coast) {
+                ctx.edge = max(ctx.edge, coast_surf_foam(coast_lap, ctx.pattern));
+            }
         }
         ctx.edge = ctx.edge * edge_fade;
         ctx.foam = foam_noise_mask(ctx.edge, ctx.pattern, water.foam_strength, ctx.view_fade);

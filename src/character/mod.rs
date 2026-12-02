@@ -112,11 +112,11 @@ fn setup_character(
 
     let spawn_translation = spawn_translation(ground_height.map_or(0.0, |height| height.0));
 
-    let mut char_entity = commands.spawn_scene(bsn! {
-        Character
-        Transform::from_translation(spawn_translation)
-        Visibility::default()
-    });
+    let mut char_entity = commands.spawn((
+        Character::default(),
+        Transform::from_translation(spawn_translation),
+        Visibility::default(),
+    ));
 
     let entity_id = char_entity.id();
 

@@ -29,7 +29,10 @@ pub struct CommandArgs {
 
 impl CommandArgs {
     pub fn get_f32(&self, index: usize) -> Option<f32> {
-        self.args.get(index).and_then(|s| s.parse::<f32>().ok())
+        self.args
+            .get(index)
+            .and_then(|s| s.parse::<f32>().ok())
+            .filter(|value| value.is_finite())
     }
 
     pub fn get_str(&self, index: usize) -> Option<&str> {
@@ -234,6 +237,24 @@ mod tests {
         assert_eq!(args.get_f32(0), Some(10.0));
         assert_eq!(args.get_f32(1), None, "unparseable is None, not a panic");
         assert_eq!(args.get_f32(9), None, "out of range is None");
+    }
+
+    #[test]
+    fn args_reject_non_finite_numbers() {
+        let args = CommandArgs {
+            args: ["NaN", "inf", "-inf", "infinity", "1e400", "7.5"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        };
+        for index in 0..5 {
+            assert_eq!(
+                args.get_f32(index),
+                None,
+                "a non-finite argument must read as missing, not as a poison value"
+            );
+        }
+        assert_eq!(args.get_f32(5), Some(7.5));
     }
 
     fn a_registered_command() {}

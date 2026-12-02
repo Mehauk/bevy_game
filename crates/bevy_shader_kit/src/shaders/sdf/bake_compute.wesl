@@ -12,6 +12,18 @@ var<storage, read> bake_vertices: array<vec4<f32>>;
 @group(0) @binding(3)
 var<storage, read> bake_indices: array<u32>;
 
+struct BakeSlice {
+    origin: vec3<u32>,
+    pad0: u32,
+    extent: vec3<u32>,
+    pad1: u32,
+}
+
+@group(0) @binding(4)
+var<uniform> bake_slice: BakeSlice;
+
+const EMPTY_SDF_DISTANCE: f32 = 1000000.0;
+
 fn closest_point_on_triangle(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> vec3<f32> {
     let ab = b - a;
     let ac = c - a;
@@ -68,15 +80,19 @@ fn triangle_solid_angle(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) 
 }
 
 @compute @workgroup_size(4, 4, 4)
-fn bake_sdf(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn bake_sdf(@builtin(global_invocation_id) local: vec3<u32>) {
+    let gid = bake_slice.origin + local;
     let res = vec3<u32>(bake_volume.resolution);
-    if (gid.x >= res.x || gid.y >= res.y || gid.z >= res.z) {
+    if (any(local >= bake_slice.extent) || any(gid >= res)) {
         return;
     }
-
     let texel_size = (bake_volume.bounds_max - bake_volume.bounds_min) / bake_volume.resolution;
     let p = bake_volume.bounds_min + (vec3<f32>(gid) + vec3<f32>(0.5)) * texel_size;
     let tri_count = arrayLength(&bake_indices) / 3u;
+    if (tri_count == 0u) {
+        textureStore(bake_out, gid, vec4<f32>(EMPTY_SDF_DISTANCE, 0.0, 0.0, 0.0));
+        return;
+    }
 
     var best_d2 = 1.0e30;
     var winding = 0.0;

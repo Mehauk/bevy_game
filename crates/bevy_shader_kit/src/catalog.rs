@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use bevy::prelude::*;
+use bevy::{asset::AssetEvent, prelude::*};
 
-use crate::compose::{ShaderHook, ShaderHookPoint, ShaderModification};
+use crate::compose::{DynamicShaderRegistry, ShaderHook, ShaderHookPoint, ShaderModification};
 use crate::discovery::{hook_names, is_entry_point, split_imports};
 use crate::water::WaterMaterialExt;
 
@@ -47,6 +47,7 @@ pub enum ShaderKind {
 pub struct DiscoveredFile {
     pub name: String,
     pub asset_path: String,
+    pub path: PathBuf,
     pub prefix: String,
     pub kind: ShaderKind,
     pub hooks: Vec<String>,
@@ -57,6 +58,7 @@ pub struct DiscoveredFile {
 pub struct DiscoveredShader {
     pub name: String,
     pub asset_path: String,
+    pub path: PathBuf,
     pub prefix: String,
     pub handle: Handle<Shader>,
     pub kind: ShaderKind,
@@ -163,6 +165,7 @@ pub fn discover(config: &ShaderKitConfig, assets: &AssetServer) -> Vec<Discovere
             handle: assets.load(file.asset_path.clone()),
             name: file.name,
             asset_path: file.asset_path,
+            path: file.path,
             prefix: file.prefix,
             kind: file.kind,
             hooks: file.hooks,
@@ -194,6 +197,7 @@ pub fn scan_shader_files(config: &ShaderKitConfig) -> Vec<DiscoveredFile> {
             found.push(DiscoveredFile {
                 name,
                 asset_path,
+                path,
                 prefix: root.prefix.clone(),
                 kind: if is_entry_point(&source) {
                     ShaderKind::EntryPoint
@@ -208,6 +212,57 @@ pub fn scan_shader_files(config: &ShaderKitConfig) -> Vec<DiscoveredFile> {
     found.sort_by(|a, b| a.name.cmp(&b.name));
     found.dedup_by(|a, b| a.name == b.name);
     found
+}
+
+fn reread(shader: &mut DiscoveredShader) -> bool {
+    let Ok(source) = std::fs::read_to_string(&shader.path) else {
+        return false;
+    };
+    if source == shader.source {
+        return false;
+    }
+    shader.hooks = hook_names(&source);
+    shader.source = source;
+    true
+}
+
+pub fn refresh_library_sources(
+    mut events: MessageReader<AssetEvent<Shader>>,
+    mut catalog: ResMut<ShaderCatalog>,
+    mut registry: ResMut<DynamicShaderRegistry>,
+) {
+    let mut refreshed: Vec<String> = Vec::new();
+    for event in events.read() {
+        let AssetEvent::Modified { id } = event else {
+            continue;
+        };
+        for shader in catalog.shaders.iter_mut() {
+            if shader.handle.id() != *id {
+                continue;
+            }
+            if reread(shader) {
+                refreshed.push(shader.name.clone());
+            }
+        }
+    }
+    if refreshed.is_empty() {
+        return;
+    }
+    for entry in registry.entries.iter_mut() {
+        let attached: Vec<String> = entry
+            .modifications
+            .iter()
+            .map(|modification| modification.id.clone())
+            .filter(|id| refreshed.contains(id))
+            .collect();
+        for id in attached {
+            let Some(modification) = catalog.find(&id).and_then(|s| s.library_modification())
+            else {
+                continue;
+            };
+            entry.push(modification);
+        }
+    }
 }
 
 fn collect(dir: &Path, files: &mut Vec<PathBuf>) {
@@ -245,11 +300,37 @@ mod tests {
         DiscoveredShader {
             name: file.name.clone(),
             asset_path: file.asset_path.clone(),
+            path: file.path.clone(),
             prefix: file.prefix.clone(),
             handle: Handle::default(),
             kind: file.kind,
             hooks: file.hooks.clone(),
             source: file.source.clone(),
+        }
+    }
+
+    fn catalog_of(files: Vec<DiscoveredFile>) -> ShaderCatalog {
+        ShaderCatalog {
+            shaders: files
+                .into_iter()
+                .map(|file| DiscoveredShader {
+                    handle: Handle::default(),
+                    name: file.name,
+                    asset_path: file.asset_path,
+                    path: file.path,
+                    prefix: file.prefix,
+                    kind: file.kind,
+                    hooks: file.hooks,
+                    source: file.source,
+                })
+                .collect(),
+            revision: 1,
+        }
+    }
+
+    fn root_of(path: &Path) -> ShaderKitConfig {
+        ShaderKitConfig {
+            roots: vec![ShaderAssetRoot::new(path.to_string_lossy().to_string(), "")],
         }
     }
 
@@ -320,6 +401,7 @@ mod tests {
         let file = DiscoveredFile {
             name: "water/glow".to_string(),
             asset_path: "mods://shaders/water/glow.wesl".to_string(),
+            path: PathBuf::new(),
             prefix: "mods://".to_string(),
             kind: ShaderKind::Library,
             hooks: vec!["hook_post_lighting".to_string()],
@@ -345,6 +427,7 @@ mod tests {
         let file = DiscoveredFile {
             name: "water/tide_tint".to_string(),
             asset_path: "shaders/water/tide_tint.wesl".to_string(),
+            path: PathBuf::new(),
             prefix: String::new(),
             kind: ShaderKind::Library,
             hooks: vec!["hook_post_lighting".to_string()],
@@ -377,5 +460,58 @@ mod tests {
         assert_eq!(hook_for_stage("post_lighting"), Some(ShaderHook::PostLighting));
         assert_eq!(hook_for_stage("foam_pattern"), Some(ShaderHook::FoamPattern));
         assert_eq!(hook_for_stage("not_a_stage"), None);
+    }
+
+    #[test]
+    fn a_library_edited_on_disk_reaches_the_shaders_that_use_it() {
+        use crate::compose::DynamicShader;
+
+        let root = scratch("hot_reload");
+        let config = root_of(&root);
+        write(&root, "water/tide_tint.wesl", "fn hook_post_lighting(inout ctx: WaterContext, inout out: FragmentOutput) {}\n");
+        let catalog = catalog_of(scan_shader_files(&config));
+
+        let mut registry = DynamicShaderRegistry::default();
+        let mut entry = DynamicShader::new("water", water_blueprint());
+        entry.push(catalog.shaders[0].library_modification().unwrap());
+        entry.dirty = false;
+        registry.entries.push(entry);
+
+        write(
+            &root,
+            "water/tide_tint.wesl",
+            "fn hook_post_lighting(inout ctx: WaterContext, inout out: FragmentOutput) {\n\
+             \x20   out.color.rgb += 0.5;\n}\n",
+        );
+
+        let library_id = catalog.shaders[0].handle.id();
+        let mut app = App::new();
+        app.add_message::<AssetEvent<Shader>>()
+            .insert_resource(catalog)
+            .insert_resource(registry)
+            .add_systems(Update, refresh_library_sources);
+        app.update();
+        app.world_mut()
+            .resource_mut::<Messages<AssetEvent<Shader>>>()
+            .write(AssetEvent::Modified { id: library_id });
+        app.update();
+
+        let entry = registry_of(&app).get("water").unwrap();
+        assert!(entry.dirty, "a library that changed on disk must recompose its shader");
+        assert_eq!(
+            entry.modifications.len(),
+            1,
+            "the refreshed library replaces the one already attached"
+        );
+        assert!(
+            entry.modifications[0].declarations[0].contains("out.color.rgb += 0.5"),
+            "{:?}",
+            entry.modifications[0].declarations
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn registry_of(app: &App) -> &DynamicShaderRegistry {
+        app.world().resource::<DynamicShaderRegistry>()
     }
 }

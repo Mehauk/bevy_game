@@ -4,7 +4,7 @@ use world_water::SeaState;
 use crate::boat::{
     Boat, BoatFleet, BoatSystems, float_step, hull_probes, pitch_step, roll_step, tilt_angles,
 };
-use crate::buoyancy::{Buoyant, BuoyancyProbe, BuoyancyWaterSamples};
+use crate::buoyancy::{Buoyant, BuoyancyProbe, BuoyancySystems, BuoyancyWaterSamples};
 
 const HULL_DRAFT: f32 = 0.6;
 const HULL_WEIGHTS: [f32; 5] = [0.4, 0.15, 0.15, 0.15, 0.15];
@@ -34,7 +34,17 @@ impl Default for HullRide {
 
 pub(super) fn register(app: &mut App) {
     app.add_observer(float_hull)
+        .add_systems(
+            FixedUpdate,
+            moor_the_fleet.before(BuoyancySystems::Sample),
+        )
         .add_systems(Update, ride_the_waves.after(BoatSystems::Sail));
+}
+
+fn moor_the_fleet(fleet: Res<BoatFleet>, mut hulls: Query<&mut Buoyant, With<Boat>>) {
+    for mut buoyant in &mut hulls {
+        buoyant.enabled = fleet.enabled;
+    }
 }
 
 fn float_hull(trigger: On<Add<Boat>>, mut commands: Commands) {
@@ -114,6 +124,7 @@ mod tests {
             })
             .init_resource::<BoatFleet>()
             .add_observer(float_hull)
+            .add_systems(FixedUpdate, moor_the_fleet)
             .add_systems(Update, ride_the_waves);
         let hull = app
             .world_mut()
@@ -143,6 +154,20 @@ mod tests {
         assert!(
             !buoyant.lift_enabled,
             "the helm steers the ship, so the solver hands it no lift"
+        );
+    }
+
+    #[test]
+    fn a_moored_fleet_stops_reading_the_sea() {
+        let (mut app, hull) = hull_afloat();
+        app.world_mut().resource_mut::<BoatFleet>().enabled = false;
+        for _ in 0..4 {
+            app.update();
+        }
+
+        assert!(
+            !app.world().get::<Buoyant>(hull).unwrap().enabled,
+            "a moored hull stops sampling the water it is not riding"
         );
     }
 

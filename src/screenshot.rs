@@ -1,10 +1,12 @@
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy::{
     camera::{Exposure, RenderTarget, visibility::RenderLayers},
-    pbr::DistanceFog,
+    core_pipeline::prepass::DepthPrepass,
+    pbr::{DistanceFog, ScreenSpaceTransmission},
     prelude::*,
     render::{
         render_resource::TextureFormat,
@@ -63,6 +65,8 @@ type CaptureCameras<'w, 's> = Query<
         Option<&'static Exposure>,
         Option<&'static Tonemapping>,
         Option<&'static RenderLayers>,
+        Option<&'static DepthPrepass>,
+        Option<&'static ScreenSpaceTransmission>,
     ),
 >;
 
@@ -120,8 +124,22 @@ fn handle_capture_requests(
     cameras: CaptureCameras,
 ) {
     for request in requests.read() {
-        let Some((_, camera, global_transform, projection, render_target, _, fog, exposure, tonemapping, layers)) =
-            resolve_camera(&cameras, &request.camera).map(|entity| cameras.get(entity).unwrap())
+        let Some(
+            (
+                _,
+                camera,
+                global_transform,
+                projection,
+                render_target,
+                _,
+                fog,
+                exposure,
+                tonemapping,
+                layers,
+                depth_prepass,
+                transmission,
+            ),
+        ) = resolve_camera(&cameras, &request.camera).map(|entity| cameras.get(entity).unwrap())
         else {
             warn!("Screenshot request for unknown camera {:?}", request.camera);
             continue;
@@ -187,6 +205,12 @@ fn handle_capture_requests(
                 if let Some(layers) = layers {
                     capture.insert(layers.clone());
                 }
+                if let Some(depth_prepass) = depth_prepass {
+                    capture.insert(depth_prepass.clone());
+                }
+                if let Some(transmission) = transmission {
+                    capture.insert(transmission.clone());
+                }
             }
         }
     }
@@ -217,18 +241,21 @@ fn default_screenshot_path() -> PathBuf {
     Path::new("screenshots").join(format!("screenshot-{seconds}.png"))
 }
 
-fn screenshot_path(name: Option<&String>) -> PathBuf {
-    let file_name = match name {
-        Some(raw) if !raw.is_empty() => {
-            let mut file = raw.clone();
-            if Path::new(&file).extension().is_none() {
-                file.push_str(".png");
-            }
-            file
-        }
-        _ => return default_screenshot_path(),
+const INVALID_SCREENSHOT_NAME: &str =
+    "error: use a plain file name, such as aerial.png (no directories)";
+
+fn screenshot_path(name: Option<&String>) -> Option<PathBuf> {
+    let Some(raw) = name.filter(|raw| !raw.is_empty()) else {
+        return Some(default_screenshot_path());
     };
-    Path::new("screenshots").join(file_name)
+    let file_name = Path::new(raw)
+        .file_name()
+        .filter(|file| *file == OsStr::new(raw))?;
+    let mut file = file_name.to_os_string();
+    if Path::new(&file).extension().is_none() {
+        file.push(".png");
+    }
+    Some(Path::new("screenshots").join(file))
 }
 
 fn parse_resolution(args: &CommandArgs) -> Option<UVec2> {
@@ -246,7 +273,10 @@ fn screenshot(
     mut output: ResMut<CommandOutput>,
     mut requests: MessageWriter<CaptureScreenshot>,
 ) {
-    let path = screenshot_path(args.args.first());
+    let Some(path) = screenshot_path(args.args.first()) else {
+        output.set(INVALID_SCREENSHOT_NAME);
+        return;
+    };
     let resolution = parse_resolution(&args);
     requests.write(CaptureScreenshot {
         camera: CameraSelector::ActivePrimary,
@@ -262,7 +292,10 @@ fn screenshot_window(
     mut output: ResMut<CommandOutput>,
     mut requests: MessageWriter<CaptureScreenshot>,
 ) {
-    let path = screenshot_path(args.args.first());
+    let Some(path) = screenshot_path(args.args.first()) else {
+        output.set(INVALID_SCREENSHOT_NAME);
+        return;
+    };
     requests.write(CaptureScreenshot {
         camera: CameraSelector::ActivePrimary,
         mode: CaptureMode::RenderTarget,
@@ -286,7 +319,10 @@ fn screenshot_camera(
         output.set(format!("error: no camera named '{camera_name}'"));
         return;
     }
-    let path = screenshot_path(args.args.get(1));
+    let Some(path) = screenshot_path(args.args.get(1)) else {
+        output.set(INVALID_SCREENSHOT_NAME);
+        return;
+    };
     requests.write(CaptureScreenshot {
         camera: CameraSelector::Named(camera_name.clone()),
         mode: CaptureMode::CameraView,
@@ -389,15 +425,34 @@ mod tests {
 
     #[test]
     fn screenshot_path_adds_png_extension_when_missing() {
-        let path = screenshot_path(Some(&"aerial".to_string()));
+        let path = screenshot_path(Some(&"aerial".to_string())).unwrap();
         assert_eq!(path.file_name().unwrap(), "aerial.png");
-        let path = screenshot_path(Some(&"aerial.jpg".to_string()));
+        let path = screenshot_path(Some(&"aerial.jpg".to_string())).unwrap();
         assert_eq!(path.file_name().unwrap(), "aerial.jpg");
     }
 
     #[test]
+    fn screenshot_path_stays_inside_the_screenshots_directory() {
+        for escape in [
+            "../escape",
+            "..\\escape",
+            "sub/dir",
+            "sub\\dir",
+            "/tmp/x",
+            "C:\\Windows\\x",
+            "..",
+        ] {
+            assert_eq!(
+                screenshot_path(Some(&escape.to_string())),
+                None,
+                "{escape:?} must not resolve outside screenshots/"
+            );
+        }
+    }
+
+    #[test]
     fn screenshot_path_defaults_into_the_screenshots_directory() {
-        let path = screenshot_path(None);
+        let path = screenshot_path(None).unwrap();
         assert_eq!(path.parent().unwrap(), Path::new("screenshots"));
         assert!(
             path.file_name()
@@ -455,6 +510,53 @@ mod tests {
         assert!(
             app.world().get::<PendingCapture>(capture).is_none(),
             "the pending capture is armed and consumed"
+        );
+    }
+
+    #[test]
+    fn camera_view_capture_mirrors_the_source_camera_render_components() {
+        let mut app = App::new();
+        app.add_message::<CaptureScreenshot>()
+            .init_resource::<Assets<Image>>()
+            .add_systems(
+                Update,
+                (handle_capture_requests, start_pending_captures).chain(),
+            );
+        app.world_mut().spawn((
+            Camera::default(),
+            Projection::default(),
+            GlobalTransform::default(),
+            DepthPrepass,
+            ScreenSpaceTransmission::default(),
+        ));
+
+        {
+            let world = app.world_mut();
+            world
+                .resource_mut::<Messages<CaptureScreenshot>>()
+                .write(CaptureScreenshot {
+                    camera: CameraSelector::ActivePrimary,
+                    mode: CaptureMode::CameraView,
+                    resolution: Some(UVec2::new(8, 8)),
+                    output_path: Some(Path::new("target/test-screenshots/mirrored.png").into()),
+                });
+        }
+        app.update();
+
+        let capture = app
+            .world_mut()
+            .query_filtered::<Entity, (With<PendingCapture>, With<Camera3d>)>()
+            .single(app.world())
+            .expect("the request spawns a pending capture camera");
+        assert!(
+            app.world().get::<DepthPrepass>(capture).is_some(),
+            "an offscreen capture must keep the depth prepass"
+        );
+        assert!(
+            app.world()
+                .get::<ScreenSpaceTransmission>(capture)
+                .is_some(),
+            "an offscreen capture must keep water refraction"
         );
     }
 

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_1_SQRT_2, SQRT_2};
+use std::str::FromStr;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use avian3d::prelude::Collider;
@@ -9,7 +10,7 @@ use bevy::{
     prelude::*,
 };
 
-use crate::utils::math::{ease, mix};
+use crate::utils::math::{ease, lerp};
 use crate::utils::registry::commands::{CommandArgs, CommandOutput};
 
 use super::erosion::ErosionConfig;
@@ -26,6 +27,8 @@ const NOISE_AMPLITUDE: f32 = 10.0;
 const NOISE_EDGE_MARGIN: f32 = 0.08;
 const NOISE_EDGE_DEPTH: f32 = -4.0;
 const NOISE_MAX_OCTAVES: u32 = 16;
+const DEFAULT_OCTAVES: u32 = 4;
+const DEFAULT_NOISE_SCALE: f32 = 0.01;
 const DIAGONAL_GRADIENT: f32 = FRAC_1_SQRT_2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -91,17 +94,17 @@ fn gradient_noise(seed: u32, x: f32, z: f32) -> f32 {
         let (gx, gz) = NOISE_GRADIENTS[(hash2(seed, cx, cz) & 7) as usize];
         gx * dx + gz * dz
     };
-    let low = mix(
+    let low = lerp(
         corner(x0, z0, x - ix, z - iz),
         corner(x1, z0, x - x1 as f32, z - iz),
         fx,
     );
-    let high = mix(
+    let high = lerp(
         corner(x0, z1, x - ix, z - z1 as f32),
         corner(x1, z1, x - x1 as f32, z - z1 as f32),
         fx,
     );
-    mix(low, high, fz) * SQRT_2
+    lerp(low, high, fz) * SQRT_2
 }
 
 fn fbm(seed: u32, octaves: u32, scale: f32, x: f32, z: f32) -> f32 {
@@ -290,6 +293,17 @@ pub(super) fn toggle_erosion(mut terrain: ResMut<Terrain>, mut output: ResMut<Co
     output.set(format!("Erosion: {}", if enabled { "on" } else { "off" }));
 }
 
+fn noise_param<T: FromStr>(
+    raw: Option<&String>,
+    fallback: T,
+    valid: impl Fn(&T) -> bool,
+) -> Option<T> {
+    match raw {
+        None => Some(fallback),
+        Some(raw) => raw.parse::<T>().ok().filter(valid),
+    }
+}
+
 pub(super) fn set_terrain_generator(
     args: Res<CommandArgs>,
     mut terrain: ResMut<Terrain>,
@@ -301,15 +315,28 @@ pub(super) fn set_terrain_generator(
     };
     let generator = match kind.as_str() {
         "crater" => Generator::Crater,
-        "noise" => Generator::Noise {
-            seed: args.args.get(1).and_then(|s| s.parse().ok()).unwrap_or(0),
-            octaves: args.args.get(2).and_then(|s| s.parse().ok()).unwrap_or(4),
-            scale: args
-                .args
-                .get(3)
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(0.01),
-        },
+        "noise" => {
+            let seed = args.args.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+            let octaves = match noise_param(args.args.get(2), DEFAULT_OCTAVES, |n| *n > 0) {
+                Some(octaves) => octaves,
+                None => {
+                    output.set("Noise octaves must be a whole number greater than 0");
+                    return;
+                }
+            };
+            let scale = match noise_param(
+                args.args.get(3),
+                DEFAULT_NOISE_SCALE,
+                |scale| scale.is_finite() && *scale > 0.0,
+            ) {
+                Some(scale) => scale,
+                None => {
+                    output.set("Noise scale must be a finite number greater than 0");
+                    return;
+                }
+            };
+            Generator::Noise { seed, octaves, scale }
+        }
         other => {
             output.set(format!(
                 "Unknown generator '{other}', expected crater or noise"
@@ -996,6 +1023,43 @@ mod tests {
             "a rejected command must not regenerate"
         );
         assert_eq!(terrain.config().generator, Generator::Crater);
+    }
+
+    #[test]
+    fn the_generator_command_rejects_out_of_domain_noise_params() {
+        for bad in ["0", "-1", "NaN", "inf", "-inf"] {
+            let mut world = World::new();
+            world.insert_resource(Terrain::default());
+            world.insert_resource(CommandArgs {
+                args: vec!["noise".into(), "7".into(), bad.into(), "0.02".into()],
+            });
+            world.insert_resource(CommandOutput::default());
+            let id = world.register_system(set_terrain_generator);
+            world.run_system(id).unwrap();
+
+            assert_eq!(
+                world.resource::<Terrain>().revision(),
+                0,
+                "octaves {bad:?} must not regenerate the terrain"
+            );
+        }
+
+        for bad in ["0", "-2", "NaN", "inf", "-inf"] {
+            let mut world = World::new();
+            world.insert_resource(Terrain::default());
+            world.insert_resource(CommandArgs {
+                args: vec!["noise".into(), "7".into(), "3".into(), bad.into()],
+            });
+            world.insert_resource(CommandOutput::default());
+            let id = world.register_system(set_terrain_generator);
+            world.run_system(id).unwrap();
+
+            assert_eq!(
+                world.resource::<Terrain>().revision(),
+                0,
+                "scale {bad:?} must not regenerate the terrain"
+            );
+        }
     }
 
     #[test]

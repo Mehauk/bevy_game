@@ -70,6 +70,14 @@ impl PauseTracker {
         self.pausing_menus.retain(|menu| is_open(*menu));
         !self.is_paused()
     }
+
+    pub(crate) fn hand_over(&mut self, stale: Entity, fresh: Entity) {
+        for menu in &mut self.pausing_menus {
+            if *menu == stale {
+                *menu = fresh;
+            }
+        }
+    }
 }
 
 pub struct StatePlugin;
@@ -174,6 +182,24 @@ mod tests {
             "all menus closed with nothing else pausing resumes"
         );
         assert!(t.pausing_menus.is_empty());
+    }
+
+    #[test]
+    fn a_reloaded_menu_hands_its_pause_to_its_replacement() {
+        let mut t = PauseTracker::default();
+        let palette = menu(1);
+        let stale = menu(2);
+        let fresh = menu(3);
+        t.request(Some(palette));
+        t.request(Some(stale));
+
+        t.hand_over(stale, fresh);
+
+        assert!(
+            !t.sync_menus(|open| open == palette || open == fresh),
+            "the reloaded menu keeps the pause through its replacement"
+        );
+        assert_eq!(t.pausing_menus, vec![palette, fresh]);
     }
 
     #[test]

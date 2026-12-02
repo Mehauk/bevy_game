@@ -46,7 +46,7 @@ impl DistanceFieldSource {
     pub fn prop() -> Self {
         Self {
             texel: Vec3::splat(0.1),
-            water_margin: 3.0,
+            water_margin: 0.5,
             clay_alpha: 1.0,
             ..default()
         }

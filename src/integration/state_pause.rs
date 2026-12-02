@@ -3,14 +3,15 @@ use bevy_mod_scripting::bindings::{
     InteropError, WorldExtensions,
     function::{namespace::NamespaceBuilder, script_function::FunctionCallContext},
 };
-use bevy_script_menus::MenuManager;
+use bevy_script_menus::{MenuManager, MenuReloaded};
 
 use crate::state::{GameState, PauseTracker, PlayState};
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        sync_menu_pauses
+        (hand_over_reloaded_pauses, sync_menu_pauses)
+            .chain()
             .run_if(in_state(GameState::InGame))
             .run_if(resource_exists::<MenuManager>),
     );
@@ -52,6 +53,15 @@ pub(super) fn register(app: &mut App) {
         );
 }
 
+fn hand_over_reloaded_pauses(
+    mut reloads: MessageReader<MenuReloaded>,
+    mut tracker: ResMut<PauseTracker>,
+) {
+    for reload in reloads.read() {
+        tracker.hand_over(reload.stale, reload.fresh);
+    }
+}
+
 fn sync_menu_pauses(
     menu_manager: Res<MenuManager>,
     mut tracker: ResMut<PauseTracker>,
@@ -74,9 +84,11 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, StatesPlugin, StatePlugin))
             .init_resource::<MenuManager>()
+            .add_message::<MenuReloaded>()
             .add_systems(
                 PostUpdate,
-                sync_menu_pauses
+                (hand_over_reloaded_pauses, sync_menu_pauses)
+                    .chain()
                     .run_if(in_state(GameState::InGame))
                     .run_if(resource_exists::<MenuManager>),
             );
@@ -160,6 +172,48 @@ mod tests {
             app.world().resource::<PauseTracker>().pausing_menus,
             vec![palette],
             "only the reloaded menu loses its pause"
+        );
+    }
+
+    #[test]
+    fn hot_reloading_a_pausing_menu_never_resumes_the_sim() {
+        let mut app = pause_test_app();
+
+        let palette = app.world_mut().spawn_empty().id();
+        let keyboard = app.world_mut().spawn_empty().id();
+        {
+            let mut mgr = app.world_mut().resource_mut::<MenuManager>();
+            mgr.push("command_palette".into(), palette);
+            mgr.push("keyboard".into(), keyboard);
+        }
+        pause(&mut app, Some(palette));
+        pause(&mut app, Some(keyboard));
+        app.update();
+        app.update();
+
+        let fresh = app.world_mut().spawn_empty().id();
+        {
+            let world = app.world_mut();
+            let pos = world.resource::<MenuManager>().index_of("keyboard").unwrap();
+            world.resource_mut::<MenuManager>().remove_at(pos);
+            world.resource_mut::<MenuManager>().push("keyboard".into(), fresh);
+            world.write_message(MenuReloaded {
+                stale: keyboard,
+                fresh,
+            });
+        }
+        app.update();
+
+        assert_eq!(
+            *app.world().resource::<State<PlayState>>().get(),
+            PlayState::Paused,
+            "a hot reload must not open a frame where the sim runs"
+        );
+        assert!(app.world().resource::<Time<Virtual>>().is_paused());
+        assert_eq!(
+            app.world().resource::<PauseTracker>().pausing_menus,
+            vec![palette, fresh],
+            "the reloaded menu keeps pausing through its replacement"
         );
     }
 

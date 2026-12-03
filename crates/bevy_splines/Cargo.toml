@@ -1,0 +1,17 @@
+[package]
+name = "bevy_splines"
+version = "0.1.0"
+edition = "2024"
+description = "Arc-length splines, corridor meshes, and heightfield stamping for Bevy"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = [
+    "bevy_asset",
+    "bevy_curve",
+    "bevy_mesh",
+] }
+
+[features]
+default = []
+gizmos = ["bevy/bevy_gizmos"]

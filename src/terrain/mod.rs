@@ -15,6 +15,7 @@ mod chunks;
 mod erosion;
 mod generator;
 mod grid;
+mod splines;
 
 pub(crate) use atmosphere::SkyBox;
 pub use atmosphere::{SkyGloom, TerrainFog};
@@ -32,6 +33,8 @@ use generator::{regenerate_terrain, set_terrain_generator, toggle_erosion};
 pub use generator::Terrain;
 #[cfg(test)]
 pub use generator::{Generator, TerrainConfig};
+#[cfg(test)]
+pub use splines::TerrainSplineFeature;
 
 fn sync_spawn_ground_height(
     terrain: Res<Terrain>,
@@ -99,6 +102,11 @@ impl Plugin for TerrainPlugin {
         debug_info!(app, "Chunks", chunk_debug_info);
         debug_view!(app, "chunks", "Chunk grid painted on the terrain surface");
         debug_view!(app, "lod", "Chunk LOD regions painted on the terrain surface");
+        debug_view!(
+            app,
+            "splines",
+            "Spline feature centerlines and corridor edges drawn in the world"
+        );
     }
 }
 

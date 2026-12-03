@@ -107,6 +107,7 @@ mod tests {
     use crate::buoyancy::WaterPointSample;
     use crate::integration::buoyancy::sample_water;
     use crate::integration::currents::CurrentsToggle;
+    use crate::integration::river_flow::RiverIndex;
     use crate::terrain::Terrain;
     use bevy::time::TimeUpdateStrategy;
     use world_water::{FloodField, SeaState};
@@ -179,6 +180,7 @@ mod tests {
             .init_resource::<Terrain>()
             .init_resource::<FloodField>()
             .init_resource::<CurrentsToggle>()
+            .init_resource::<RiverIndex>()
             .insert_resource(SeaState::default())
             .add_observer(float_hull)
             .add_systems(FixedUpdate, sample_water);

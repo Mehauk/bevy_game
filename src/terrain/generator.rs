@@ -15,6 +15,7 @@ use crate::utils::registry::commands::{CommandArgs, CommandOutput};
 
 use super::erosion::ErosionConfig;
 use super::grid::HeightGrid;
+use super::splines::TerrainSplineFeature;
 
 const CRATER_DEPTH: f32 = 30.0;
 const CRATER_RIM_X: f32 = 30.0;
@@ -134,7 +135,7 @@ fn noise_height(world: Vec2, seed: u32, octaves: u32, scale: f32, x: f32, z: f32
     fbm(seed, octaves, scale, x, z) * NOISE_AMPLITUDE * t + NOISE_EDGE_DEPTH * (1.0 - t)
 }
 
-#[derive(Resource, Clone, Copy)]
+#[derive(Resource, Clone)]
 pub struct TerrainConfig {
     pub world: Vec2,
     pub chunk_size: f32,
@@ -144,6 +145,7 @@ pub struct TerrainConfig {
     pub generator: Generator,
     pub grid_resolution: u32,
     pub erosion: ErosionConfig,
+    pub splines: Arc<Vec<TerrainSplineFeature>>,
 }
 
 impl Default for TerrainConfig {
@@ -157,6 +159,7 @@ impl Default for TerrainConfig {
             generator: Generator::Crater,
             grid_resolution: 512,
             erosion: ErosionConfig::default(),
+            splines: Arc::new(Vec::new()),
         }
     }
 }
@@ -185,7 +188,7 @@ impl Terrain {
     }
 
     pub fn config(&self) -> TerrainConfig {
-        self.config
+        self.config.clone()
     }
 
     pub fn revision(&self) -> u64 {
@@ -198,6 +201,10 @@ impl Terrain {
 
     pub fn set_erosion_enabled(&mut self, enabled: bool) {
         self.config.erosion.enabled = enabled;
+    }
+
+    pub fn spline_features(&self) -> &[TerrainSplineFeature] {
+        &self.config.splines
     }
 
     pub fn regenerate(&mut self) {

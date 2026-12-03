@@ -8,6 +8,8 @@ use world_water::{
 use crate::terrain::Terrain;
 use crate::utils::registry::commands::{CommandAppExt, CommandArgs, CommandOutput, command};
 
+use super::river_flow::river_inflow;
+
 const CELLS_PER_SIM_CELL: u32 = 2;
 
 #[derive(Resource, Default)]
@@ -20,7 +22,7 @@ pub(super) fn register(app: &mut App) {
         .init_resource::<Rain>()
         .add_systems(
             FixedUpdate,
-            (reset_flood_field, rain_falls, step_flood_field).chain(),
+            (reset_flood_field, rain_falls, river_inflow, step_flood_field).chain(),
         )
         .add_systems(Update, (upload_flood_depth, upload_flood_wetness).chain());
 

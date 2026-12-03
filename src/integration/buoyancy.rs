@@ -7,6 +7,7 @@ use crate::character::{Character, CharacterSystems, MovementState};
 use crate::terrain::Terrain;
 
 use super::currents::{CurrentsToggle, tidal_flow};
+use super::river_flow::{self, RiverIndex, river_flow};
 
 const FLOAT_DENSITY: f32 = 1.7;
 const CHEST_RADIUS: f32 = 0.45;
@@ -68,6 +69,7 @@ pub(super) fn sample_water(
     flood: Res<FloodField>,
     terrain: Res<Terrain>,
     currents: Res<CurrentsToggle>,
+    mut rivers: ResMut<RiverIndex>,
     mut bodies: Query<(
         &Buoyant,
         &mut BuoyancyWaterSamples,
@@ -76,6 +78,7 @@ pub(super) fn sample_water(
         Option<&Transform>,
     )>,
 ) {
+    river_flow::sync(&terrain, &mut rivers);
     let now = time.elapsed_secs();
     for (buoyant, mut samples, position, rotation, transform) in &mut bodies {
         if !buoyant.enabled {
@@ -89,7 +92,10 @@ pub(super) fn sample_water(
             *sample = WaterPointSample {
                 surface_height: surface,
                 flow: surface
-                    .map(|_| tidal_flow(&currents, &sea, &terrain, at.x, at.z))
+                    .map(|_| {
+                        tidal_flow(&currents, &sea, &terrain, at.x, at.z)
+                            + river_flow(&rivers, at.x, at.z)
+                    })
                     .unwrap_or(Vec3::ZERO),
             };
         }
@@ -170,6 +176,7 @@ mod tests {
             .insert_resource(Terrain::new(Default::default()))
             .init_resource::<FloodField>()
             .init_resource::<CurrentsToggle>()
+            .init_resource::<RiverIndex>()
             .insert_resource(SeaState {
                 sea_level,
                 ..default()
@@ -221,6 +228,7 @@ mod tests {
             .init_resource::<Terrain>()
             .init_resource::<FloodField>()
             .init_resource::<CurrentsToggle>()
+            .init_resource::<RiverIndex>()
             .insert_resource(SeaState::default())
             .insert_resource(TimeUpdateStrategy::ManualDuration(TICK))
             .add_systems(FixedUpdate, sample_water);

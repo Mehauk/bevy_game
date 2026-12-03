@@ -18,6 +18,7 @@ mod input_wiring;
 mod menu_callbacks;
 mod menu_wiring;
 mod post_process;
+mod river_flow;
 mod ripples;
 mod shader_kit;
 mod state_pause;
@@ -66,6 +67,7 @@ impl Plugin for IntegrationPlugin {
         buoyancy::register(app);
         distance_field::register(app);
         flood_sim::register(app);
+        river_flow::register(app);
         ripples::register(app);
         shader_kit::register(app);
         state_pause::register(app);

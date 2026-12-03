@@ -6,6 +6,7 @@ use bevy::prelude::*;
 
 use super::erosion;
 use super::generator::TerrainConfig;
+use super::splines;
 use crate::utils::math::lerp;
 
 fn sortable(level: f32) -> u32 {
@@ -83,7 +84,9 @@ impl HeightGrid {
                     config.generator.sample(config.world, x, z);
             }
         }
+        splines::apply(&config.splines, true, &mut heights, resolution, bounds_min, texel);
         erosion::apply(&config.erosion, &mut heights, resolution, bounds_min, texel);
+        splines::apply(&config.splines, false, &mut heights, resolution, bounds_min, texel);
         let spill = compute_spill(&heights, resolution);
         let size = resolution.as_vec2() * texel;
         Arc::new(Self {

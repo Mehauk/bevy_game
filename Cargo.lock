@@ -2242,6 +2242,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bevy_splines"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+]
+
+[[package]]
 name = "bevy_sprite"
 version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8135,6 +8142,7 @@ dependencies = [
  "bevy_mod_scripting",
  "bevy_script_menus",
  "bevy_shader_kit",
+ "bevy_splines",
  "toml",
  "world_water",
 ]

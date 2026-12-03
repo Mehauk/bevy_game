@@ -43,7 +43,10 @@ fn apply_foam_roughness(roughness: f32, foam: f32) -> f32 {
     return clamp(roughness + 0.6 * foam, 0.0, 1.0);
 }
 
-fn blend_foam_color(color: vec3<f32>, normal: vec3<f32>, foam: f32) -> vec3<f32> {
-    let foam_color = hemisphere_mix(vec3<f32>(FOAM_TINT_SHADE), vec3<f32>(FOAM_TINT_SKY), normal);
-    return mix(color, foam_color, min(foam, FOAM_OPAQUE));
+fn foam_surface_tint(normal: vec3<f32>) -> vec3<f32> {
+    return hemisphere_mix(vec3<f32>(FOAM_TINT_SHADE), vec3<f32>(FOAM_TINT_SKY), normal);
+}
+
+fn blend_foam_color(color: vec3<f32>, tint: vec3<f32>, foam: f32) -> vec3<f32> {
+    return mix(color, tint, min(foam, FOAM_OPAQUE));
 }

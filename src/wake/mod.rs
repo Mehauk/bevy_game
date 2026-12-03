@@ -2,13 +2,22 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 use bevy_shader_kit::{
-    KELVIN_SLOPE, MAX_WAKE_NODES, MAX_WAKE_NODES_PER_HEAD, MAX_WAKES, WakeHead, WakeNode, WakeSet,
+    KELVIN_SLOPE, MAX_WAKE_NODES, MAX_WAKE_NODES_PER_HEAD, MAX_WAKE_SURGES, MAX_WAKES, WakeHead,
+    WakeNode, WakeSet, WakeSurge,
 };
 
 use crate::utils::registry::commands::{CommandAppExt, CommandOutput, command};
 use crate::utils::registry::debug_info::{DebugInfoAppExt, debug_info};
 
 pub const WAKE_MARGIN: f32 = 8.0;
+
+const SURGE_DROP_FRACTION: f32 = 0.4;
+const SURGE_MIN_DROP: f32 = 0.3;
+const SURGE_MIN_LAUNCH: f32 = 0.5;
+const SURGE_LIFETIME_SCALE: f32 = 0.5;
+const SURGE_DRAG: f32 = 0.35;
+const SURGE_COOLDOWN: f32 = 1.0;
+const MAX_TRAIL_SURGES: usize = 4;
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WakeSystems {
@@ -48,17 +57,32 @@ impl WakeRig {
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct WakeStraddle;
 
-#[derive(Component, Clone, Copy, Debug, Default)]
+#[derive(Component, Clone, Copy, Debug)]
 pub struct WakeMotion {
     pub position: Vec2,
     pub heading: Vec2,
     pub speed: f32,
+    pub breaks_surface: bool,
+}
+
+impl Default for WakeMotion {
+    fn default() -> Self {
+        Self {
+            position: Vec2::ZERO,
+            heading: Vec2::ZERO,
+            speed: 0.0,
+            breaks_surface: true,
+        }
+    }
 }
 
 #[derive(Component, Default)]
 pub struct WakeTrail {
     nodes: VecDeque<WakeNode>,
     last: Option<Vec2>,
+    surges: VecDeque<WakeSurge>,
+    peak_speed: f32,
+    surge_cooldown: f32,
 }
 
 impl WakeTrail {
@@ -71,10 +95,10 @@ impl WakeTrail {
         self.last = None;
     }
 
-    fn advance(&mut self, node: WakeNode, spacing: f32) {
+    fn advance(&mut self, node: WakeNode, rig: &WakeRig, motion: &WakeMotion, dt: f32) {
         let stride = self
             .last
-            .is_none_or(|last| last.distance(node.position) >= spacing);
+            .is_none_or(|last| last.distance(node.position) >= rig.spacing);
         if stride || self.nodes.is_empty() {
             self.last = Some(node.position);
             self.nodes.push_front(node);
@@ -85,6 +109,49 @@ impl WakeTrail {
             self.nodes.pop_back();
         }
         self.settle();
+        self.run_surges(rig, motion, dt);
+    }
+
+    fn run_surges(&mut self, rig: &WakeRig, motion: &WakeMotion, dt: f32) {
+        let drag = SURGE_DRAG / (1.0 + 0.1 * rig.length);
+        self.surge_cooldown = (self.surge_cooldown - dt).max(0.0);
+        for surge in &mut self.surges {
+            surge.age += dt;
+            surge.position += surge.direction * surge.speed * dt;
+            surge.speed *= (-drag * dt).exp();
+        }
+        self.surges.retain(|surge| surge.age < surge.lifetime);
+
+        if !motion.breaks_surface {
+            return;
+        }
+        self.peak_speed = self.peak_speed.max(motion.speed);
+        let drop = self.peak_speed - motion.speed;
+        if self.surge_cooldown > 0.0
+            || self.peak_speed < rig.full_speed * SURGE_MIN_LAUNCH
+            || drop < (self.peak_speed * SURGE_DROP_FRACTION).max(SURGE_MIN_DROP)
+        {
+            return;
+        }
+        self.surge_cooldown = SURGE_COOLDOWN;
+        let speed = self.peak_speed;
+        self.peak_speed = motion.speed;
+        self.surges.push_back(WakeSurge {
+            position: motion.position + motion.heading * rig.length * 0.5,
+            direction: motion.heading,
+            speed,
+            initial_speed: speed,
+            age: 0.0,
+            lifetime: SURGE_LIFETIME_SCALE * speed / drag,
+            beam: rig.beam,
+            length: rig.length,
+            gain: rig.gain,
+            full_speed: rig.full_speed,
+            ..default()
+        });
+        while self.surges.len() > MAX_TRAIL_SURGES {
+            self.surges.pop_front();
+        }
     }
 
     fn settle(&mut self) {
@@ -162,6 +229,7 @@ impl Plugin for WakePlugin {
 
 fn advance_trails(time: Res<Time>, mut movers: Query<(&WakeRig, &WakeMotion, &mut WakeTrail)>) {
     let now = time.elapsed_secs();
+    let dt = time.delta_secs();
     for (rig, motion, mut trail) in &mut movers {
         trail.advance(
             WakeNode {
@@ -172,7 +240,9 @@ fn advance_trails(time: Res<Time>, mut movers: Query<(&WakeRig, &WakeMotion, &mu
                 arc: 0.0,
                 beam: rig.beam,
             },
-            rig.spacing,
+            rig,
+            motion,
+            dt,
         );
     }
 }
@@ -187,9 +257,15 @@ fn pack_wakes(
         ..default()
     };
     let mut ranked: Vec<(&WakeRig, &WakeTrail)> = Vec::new();
+    let mut surges: Vec<WakeSurge> = Vec::new();
     if field.enabled {
         ranked.extend(movers.iter().filter(|(_, trail)| trail.len() >= 2));
         ranked.sort_by(|left, right| right.0.beam.total_cmp(&left.0.beam));
+        surges.extend(movers.iter().flat_map(|(_, trail)| trail.surges.iter().copied()));
+        surges.sort_by(|left, right| {
+            (right.gain * right.beam).total_cmp(&(left.gain * left.beam))
+        });
+        surges.truncate(MAX_WAKE_SURGES);
     }
 
     let mut first = 0usize;
@@ -211,11 +287,16 @@ fn pack_wakes(
             chop: rig.chop,
             gain: rig.gain,
             full_speed: rig.full_speed,
-            reach: tail + WAKE_MARGIN,
+            reach: tail + rig.length + rig.beam + WAKE_MARGIN,
             ..default()
         };
         first += count;
         movers_packed += 1;
+    }
+
+    set.surge_count = surges.len() as u32;
+    for (slot, surge) in surges.into_iter().enumerate() {
+        set.surges[slot] = surge;
     }
 
     field.set = set;
@@ -325,6 +406,7 @@ mod tests {
         WakeTrail {
             nodes: nodes.into(),
             last: None,
+            ..default()
         }
     }
 
@@ -501,6 +583,7 @@ mod tests {
                     position: Vec2::new(x, 0.0),
                     heading: Vec2::Y,
                     speed: 6.0,
+                    breaks_surface: true,
                 },
                 WakeTrail::default(),
             ));
@@ -546,6 +629,7 @@ mod tests {
                     position: Vec2::new(index as f32 * 40.0, 0.0),
                     heading: Vec2::Y,
                     speed: 6.0,
+                    breaks_surface: true,
                 },
                 WakeTrail::default(),
             ));
@@ -581,7 +665,128 @@ mod tests {
             head.reach > tail,
             "a wake is invisible beyond the reach that bounds it"
         );
-        assert!((head.reach - tail - WAKE_MARGIN).abs() < 1e-4);
+        assert!(
+            (head.reach - tail - rig().length - rig().beam - WAKE_MARGIN).abs() < 1e-4,
+            "the reach also bounds the bow arc ahead of the newest node"
+        );
+    }
+
+    fn coast(app: &mut App, x: f32, z: f32) {
+        let world = app.world_mut();
+        for mut motion in world.query::<&mut WakeMotion>().iter_mut(world) {
+            motion.position = Vec2::new(x, z);
+            motion.heading = Vec2::Y;
+            motion.speed = 0.0;
+        }
+        app.update();
+    }
+
+    fn surging_app() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<WakeField>()
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_secs_f32(0.5),
+            ))
+            .add_systems(Update, (advance_trails, pack_wakes).chain());
+        app.world_mut().spawn((
+            rig(),
+            WakeMotion {
+                heading: Vec2::Y,
+                speed: 6.0,
+                ..default()
+            },
+            WakeTrail::default(),
+        ));
+        app
+    }
+
+    #[test]
+    fn a_run_that_stops_sheds_a_surge_ahead() {
+        let mut app = surging_app();
+        for step in 1..=6 {
+            sail(&mut app, step as f32 * 4.0, 0.0);
+        }
+        coast(&mut app, 24.0, 0.0);
+        coast(&mut app, 24.0, 0.0);
+
+        let set = set_of(&app);
+        assert!(
+            set.surge_count >= 1,
+            "the bow surge detaches when the run ends"
+        );
+        let surge = set.surges[0];
+        assert_eq!(surge.direction, Vec2::Y);
+        assert!(
+            surge.position.y > rig().length * 0.5,
+            "the surge runs ahead of the stopped hull"
+        );
+        assert!(
+            surge.speed < surge.initial_speed,
+            "and starts slowing the moment it detaches"
+        );
+        assert!(
+            surge.initial_speed > 5.0,
+            "it leaves at the speed of the run, not the crawl"
+        );
+    }
+
+    #[test]
+    fn a_detached_surge_keeps_its_own_speed() {
+        let mut app = surging_app();
+        for step in 1..=6 {
+            sail(&mut app, step as f32 * 4.0, 0.0);
+        }
+        coast(&mut app, 24.0, 0.0);
+
+        let mut last_speed = f32::MAX;
+        let mut last_ahead = 0.0;
+        for _ in 0..6 {
+            coast(&mut app, 24.0, 0.0);
+            let surge = set_of(&app).surges[0];
+            assert!(
+                surge.speed <= last_speed,
+                "a surge only ever gives its speed back to the water"
+            );
+            assert!(
+                surge.position.y >= last_ahead,
+                "and keeps running ahead of the hull it left"
+            );
+            last_speed = surge.speed;
+            last_ahead = surge.position.y;
+        }
+    }
+
+    #[test]
+    fn a_surge_fades_out_after_its_run() {
+        let mut app = surging_app();
+        for step in 1..=6 {
+            sail(&mut app, step as f32 * 4.0, 0.0);
+        }
+        for _ in 0..120 {
+            coast(&mut app, 24.0, 0.0);
+        }
+        assert_eq!(set_of(&app).surge_count, 0, "a spent surge leaves the uniform");
+    }
+
+    #[test]
+    fn a_mover_below_the_surface_sheds_no_surge() {
+        let mut app = surging_app();
+        for step in 1..=6 {
+            sail(&mut app, step as f32 * 4.0, 0.0);
+        }
+        for _ in 0..4 {
+            let world = app.world_mut();
+            for mut motion in world.query::<&mut WakeMotion>().iter_mut(world) {
+                motion.speed = 0.0;
+                motion.breaks_surface = false;
+            }
+            app.update();
+        }
+        assert_eq!(
+            set_of(&app).surge_count, 0,
+            "a hull under water pushes no bow surge"
+        );
     }
 
     #[test]
@@ -597,6 +802,7 @@ mod tests {
                     position: Vec2::new(index as f32 * 40.0, 0.0),
                     heading: Vec2::Y,
                     speed: 6.0,
+                    breaks_surface: true,
                 },
                 WakeTrail::default(),
             ));
@@ -625,6 +831,7 @@ mod tests {
                     position: Vec2::new(index as f32 * 40.0, 0.0),
                     heading: Vec2::Y,
                     speed: 6.0,
+                    breaks_surface: true,
                 },
                 WakeTrail::default(),
             ));
@@ -669,3 +876,4 @@ mod tests {
         assert!(set_of(&app).heads.iter().all(|head| head.count == 0));
     }
 }
+

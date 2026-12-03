@@ -18,7 +18,7 @@ struct UnderwaterSettings {
     enabled: u32,
     fft_swell_height: f32,
     fft_on: f32,
-    pad2: f32,
+    fft_swell_slope: vec2<f32>,
     meniscus_color: vec3<f32>,
 }
 
@@ -26,10 +26,12 @@ struct UnderwaterSettings {
 
 const DISTORTION_FADE: f32 = 0.35;
 const DISTORTION_WAVE_SCALE: f32 = 1.5;
+const MENISCUS_GAIN: f32 = 0.35;
 
 fn surface_height(p: vec2<f32>, time: f32) -> f32 {
     let legacy = swell_height(settings.swells, p, time);
-    return settings.water_height + mix(legacy, settings.fft_swell_height, settings.fft_on);
+    let fft = settings.fft_swell_height + dot(settings.fft_swell_slope, p - view.world_position.xz);
+    return settings.water_height + mix(legacy, fft, settings.fft_on);
 }
 
 @fragment
@@ -40,11 +42,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let ray = normalize(lens - origin);
 
     let surface_y = surface_height(lens.xz, settings.time);
-    let lens_submersion = surface_y - lens.y;
-    let cam_submersion = surface_height(origin.xz, settings.time) - origin.y;
-    let submersion = max(cam_submersion, lens_submersion);
+    let submersion = surface_y - lens.y;
     let half_band = max(settings.meniscus_thickness * 0.1, 1.0e-4);
-    if (submersion <= -half_band) {
+    if (submersion <= -settings.meniscus_thickness) {
         return above;
     }
     let submerged = smoothstep(-half_band, half_band, submersion);
@@ -79,6 +79,8 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         0.0,
     );
 
-    let color = mix(above.rgb, scene.rgb * transmittance + in_scatter, submerged);
+    let band = smoothstep(1.0, 0.0, abs(submersion) / max(settings.meniscus_thickness, 1.0e-4));
+    let body = mix(above.rgb, scene.rgb * transmittance + in_scatter, submerged);
+    let color = mix(body, settings.meniscus_color, band * MENISCUS_GAIN);
     return vec4<f32>(color, above.a);
 }

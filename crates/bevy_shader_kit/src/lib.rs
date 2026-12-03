@@ -55,9 +55,9 @@ pub use params::{
 };
 pub use water::{
     COAST_LAP_DEPTH, COAST_SHORE_ZONE, COAST_SLOPE_FLOOR, COAST_WOBBLE, KELVIN_SLOPE, MAX_RIPPLES,
-    MAX_SWELLS, MAX_WAKE_NODES, MAX_WAKE_NODES_PER_HEAD,
+    MAX_SWELLS, MAX_WAKE_NODES, MAX_WAKE_NODES_PER_HEAD, MAX_WAKE_SURGES,
     MAX_WAKES, REFRACTION_STRENGTH, RippleSet, RippleWave, ShoreContext, SHORE_ZONE, SHOAL_DEPTH,
-    SwellSet, SwellWave, WakeHead, WakeNode, WakeSet,
+    SwellSet, SwellWave, WakeHead, WakeNode, WakeSet, WakeSurge,
     WaterCaustics, WaterCoast, WaterDye, WorldField, WaterDetail, WaterMaterial, WaterMaterialExt,
     WaterMaterialKey, WaterOptics, WaterParams, shore_factor, shore_horiz_damp, shore_vert_damp,
     water_shader_defs,

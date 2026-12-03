@@ -1,9 +1,9 @@
-- [ ] water is looking good from above but from bloew it looks wrong
-- [ ] atmosphere only changes when camera completely submerged. should be partial in air partial underwater.
-- [ ] water wake should be created by both the front and back of object
-- [ ] wake bend/angle should depend on speed. slow moving leaves wide arc wake in front and back
-- [ ] fast moving bends the wake inwards and behind
-- [ ] importantly when speed drops wakes are sent ahead at the initial speed and then slow and fade away slowly over time
+- [x] water is looking good from above but from bloew it looks wrong
+- [x] atmosphere only changes when camera completely submerged. should be partial in air partial underwater.
+- [x] water wake should be created by both the front and back of object
+- [x] wake bend/angle should depend on speed. slow moving leaves wide arc wake in front and back
+- [x] fast moving bends the wake inwards and behind
+- [x] importantly when speed drops wakes are sent ahead at the initial speed and then slow and fade away slowly over time
 
 Here is a complete implementation plan covering all items in `tickets/incomplete/water-and-wake-changes.md`, grounded in the current shaders, `subcrates/world_water`, `src/wake`, and `src/integration/`.
 

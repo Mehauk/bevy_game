@@ -65,6 +65,7 @@ fn steer_surface_movers(
     for (boat, transform, position, velocity, submersion, mut motion, mut trail) in &mut straddlers {
         let Some(boat) = boat else {
             if submersion.is_some_and(|state| !state.breaks_surface()) {
+                motion.breaks_surface = false;
                 trail.clear();
                 continue;
             }
@@ -76,8 +77,11 @@ fn steer_surface_movers(
                 .or_else(|| transform.map(|transform| transform.translation))
                 .unwrap_or_default();
             motion.position = at.xz();
-            motion.heading = drift.normalize_or_zero();
+            if drift.length_squared() > 1.0e-4 {
+                motion.heading = drift.normalize();
+            }
             motion.speed = drift.length();
+            motion.breaks_surface = true;
             continue;
         };
         if !fleet.enabled {
@@ -226,6 +230,29 @@ mod tests {
         assert_eq!(motion.heading, Vec2::Y, "the wake trails behind the drift");
         assert_eq!(motion.speed, 2.0);
         assert_eq!(app.world().resource::<WakeField>().movers, 1);
+    }
+
+    #[test]
+    fn a_stopped_swimmer_keeps_its_last_heading() {
+        let mut app = swimmer_app(-0.3, Vec3::new(0.0, 0.0, 2.0));
+        app.update();
+
+        let world = app.world_mut();
+        for mut velocity in world
+            .query::<&mut LinearVelocity>()
+            .iter_mut(world)
+        {
+            velocity.0 = Vec3::ZERO;
+        }
+        app.update();
+
+        let motion = motion_of(&mut app);
+        assert_eq!(
+            motion.heading,
+            Vec2::Y,
+            "a swimmer that stops still points the way it last swam"
+        );
+        assert_eq!(motion.speed, 0.0);
     }
 
     #[test]

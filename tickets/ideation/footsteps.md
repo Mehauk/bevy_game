@@ -1,0 +1,4 @@
+- [ ] add footsteps abstraction to be used for various creatures
+- [ ] use abstraction on mud, snow, sand
+    - [ ] on mud if comes in contact with water, update the texture? to retain some of the water?
+    - [ ] on sand if it comes in contact with waters, it clears the footprint completely after two backwashes

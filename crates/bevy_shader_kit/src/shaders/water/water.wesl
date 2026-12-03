@@ -16,9 +16,9 @@ import package::shaders::water::dye::{depth_blend, depth_tint, transmitted_tint}
 import package::shaders::water::fft::fft_surface;
 import package::shaders::water::flood::{flood_depth_at, flood_fade};
 import package::shaders::water::foam::{
-    apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, foam_web, shore_edge_mask, shore_foam_lip,
+    apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, foam_surface_tint, foam_web, shore_edge_mask, shore_foam_lip,
 };
-import package::shaders::water::optics::{sky_reflection, water_volume_in_scatter};
+import package::shaders::water::optics::{sky_reflection, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
 import package::shaders::water::refract::{refracted_probe, refracted_uv};
 import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
 import package::shaders::water::terrain::{terrain_height_at, terrain_spill_at};
@@ -118,7 +118,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     @if(WATER_BODY_FOAM) {
         body_distance = volume_sample_world(body_volume, body_sdf, ctx.p);
     }
-    pbr_input.material.thickness = select(0.05, min(ctx.depth * 0.25, 0.35) * edge_fade, front);
+    var tir: f32 = 0.0;
+    if (!front) {
+        let ndv = max(dot(pbr_input.N, pbr_input.V), 0.0);
+        let eta = pbr_input.material.ior;
+        let k = 1.0 - eta * eta * (1.0 - ndv * ndv);
+        if (k > 0.0) {
+            tir = water_internal_fresnel(ndv, sqrt(k));
+            pbr_input.material.ior = 1.0 / eta;
+        } else {
+            tir = 1.0;
+        }
+    }
+    pbr_input.material.thickness = select(mix(0.25, 0.05, tir) * edge_fade, min(ctx.depth * 0.25, 0.35) * edge_fade, front);
 
     ctx.blend = 0.0;
     ctx.tint = 0.0;
@@ -168,17 +180,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         }
     }
 
-    var tir: f32 = 0.0;
     if (!front) {
-        let ndv = max(dot(pbr_input.N, pbr_input.V), 0.0);
-        let eta = pbr_input.material.ior;
-        let k = 1.0 - eta * eta * (1.0 - ndv * ndv);
-        tir = 1.0 - smoothstep(0.0, 0.15, k);
-        if (k > 0.0) {
-            pbr_input.material.ior = 1.0 / eta;
-        }
         pbr_input.material.base_color = vec4<f32>(
-            pbr_input.material.base_color.rgb * (1.0 - tir),
+            pbr_input.material.base_color.rgb * ((1.0 - tir) * edge_fade + (1.0 - edge_fade)),
             pbr_input.material.base_color.a,
         );
         pbr_input.material.reflectance = mix(pbr_input.material.reflectance, vec3<f32>(1.0), tir);
@@ -195,7 +199,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     out.color = apply_pbr_lighting(pbr_input);
 
     if (!front) {
-        out.color = vec4<f32>(mix(out.color.rgb, water.optics.ambient_illuminance, tir), out.color.a);
+        let mirror = underwater_reflection(pbr_input.V, pbr_input.N, water.optics);
+        out.color = vec4<f32>(mix(out.color.rgb, mirror, tir * edge_fade), out.color.a);
     }
 
     if (front) {
@@ -211,8 +216,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
 
     @if(WATER_FOAM) {
+        var foam_tint = foam_surface_tint(pbr_input.N);
+        if (!front) {
+            foam_tint = water.optics.ambient_illuminance + min(water.optics.sun_illuminance, vec3<f32>(1.0)) * 0.5;
+        }
         if (ctx.foam > 0.0) {
-            out.color = vec4<f32>(blend_foam_color(out.color.rgb, pbr_input.N, ctx.foam), max(out.color.a, ctx.foam));
+            out.color = vec4<f32>(blend_foam_color(out.color.rgb, foam_tint, ctx.foam), max(out.color.a, ctx.foam));
         }
     }
 

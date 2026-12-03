@@ -27,6 +27,7 @@ pub const MAX_SWELLS: usize = 4;
 pub const MAX_WAKE_NODES: usize = MAX_WAKES * MAX_WAKE_NODES_PER_HEAD;
 pub const MAX_WAKES: usize = 4;
 pub const MAX_WAKE_NODES_PER_HEAD: usize = 48;
+pub const MAX_WAKE_SURGES: usize = 12;
 pub const KELVIN_SLOPE: f32 = 0.354_1;
 pub const SHOAL_DEPTH: f32 = 4.0;
 pub const SHORE_ZONE: f32 = 6.0;
@@ -95,25 +96,46 @@ pub struct WakeHead {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
+pub struct WakeSurge {
+    pub position: Vec2,
+    pub direction: Vec2,
+    pub speed: f32,
+    pub initial_speed: f32,
+    pub age: f32,
+    pub lifetime: f32,
+    pub beam: f32,
+    pub length: f32,
+    pub gain: f32,
+    pub full_speed: f32,
+    pub pad0: f32,
+    pub pad1: f32,
+    pub pad2: f32,
+    pub pad3: f32,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
 pub struct WakeSet {
     pub time: f32,
-    pub pad0: f32,
+    pub surge_count: u32,
     pub pad1: f32,
     pub pad2: f32,
     pub heads: [WakeHead; MAX_WAKES],
     pub nodes: [WakeNode; MAX_WAKE_NODES],
+    pub surges: [WakeSurge; MAX_WAKE_SURGES],
 }
 
 impl Default for WakeSet {
     fn default() -> Self {
         Self {
             time: 0.0,
-            pad0: 0.0,
+            surge_count: 0,
             pad1: 0.0,
             pad2: 0.0,
             heads: [WakeHead::default(); MAX_WAKES],
             nodes: [WakeNode::default(); MAX_WAKE_NODES],
+            surges: [WakeSurge::default(); MAX_WAKE_SURGES],
         }
     }
 }
@@ -756,16 +778,22 @@ mod tests {
     fn wake_uniform_matches_the_shader_layout() {
         assert_eq!(WakeNode::min_size().get(), 32);
         assert_eq!(WakeHead::min_size().get(), 64);
+        assert_eq!(WakeSurge::min_size().get(), 64);
         assert_eq!(
             WakeSet::min_size().get(),
-            16 + 64 * MAX_WAKES as u64 + 32 * MAX_WAKE_NODES as u64
+            16 + 64 * MAX_WAKES as u64
+                + 32 * MAX_WAKE_NODES as u64
+                + 64 * MAX_WAKE_SURGES as u64
         );
         let source = include_str!("shaders/water/wake.wesl");
         assert!(source.contains(&format!("array<WakeNode, {MAX_WAKE_NODES}>")));
         assert!(source.contains(&format!("array<WakeHead, {MAX_WAKES}>")));
+        assert!(source.contains(&format!("array<WakeSurge, {MAX_WAKE_SURGES}>")));
         assert!(source.contains(&format!("const WAKE_HEADS: u32 = {MAX_WAKES}u;")));
         assert!(source
             .contains(&format!("const WAKE_NODES_PER_HEAD: u32 = {MAX_WAKE_NODES_PER_HEAD}u;")));
+        assert!(source.contains(&format!("const WAKE_SURGES: u32 = {MAX_WAKE_SURGES}u;")));
+        assert!(source.contains(&format!("const WAKE_KELVIN_SLOPE: f32 = {KELVIN_SLOPE};")));
         assert!(source.contains("@binding(119)"));
     }
 
@@ -774,6 +802,7 @@ mod tests {
         let strides = [
             ("WakeNode", WakeNode::min_size().get()),
             ("WakeHead", WakeHead::min_size().get()),
+            ("WakeSurge", WakeSurge::min_size().get()),
             ("RippleWave", RippleWave::min_size().get()),
             ("SwellWave", SwellWave::min_size().get()),
         ];

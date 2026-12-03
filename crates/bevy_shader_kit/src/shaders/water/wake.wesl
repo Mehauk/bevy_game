@@ -29,13 +29,31 @@ struct WakeHead {
     pad4: f32,
 }
 
+struct WakeSurge {
+    position: vec2<f32>,
+    direction: vec2<f32>,
+    speed: f32,
+    initial_speed: f32,
+    age: f32,
+    lifetime: f32,
+    beam: f32,
+    length: f32,
+    gain: f32,
+    full_speed: f32,
+    pad0: f32,
+    pad1: f32,
+    pad2: f32,
+    pad3: f32,
+}
+
 struct WakeSet {
     time: f32,
-    pad0: f32,
+    surge_count: u32,
     pad1: f32,
     pad2: f32,
     heads: array<WakeHead, 4>,
     nodes: array<WakeNode, 192>,
+    surges: array<WakeSurge, 12>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(119)
@@ -59,6 +77,17 @@ const WAKE_CHURN_SLOPE: f32 = 0.6;
 const WAKE_HEADS: u32 = 4u;
 const WAKE_NODES_PER_HEAD: u32 = 48u;
 const WAKE_MAX_K: f32 = 1.2;
+const WAKE_KELVIN_SLOPE: f32 = 0.3541;
+const WAKE_WIDE_SLOPE: f32 = 2.2;
+const WAKE_ARMS_CALM: f32 = 0.08;
+const WAKE_ARMS_RUN: f32 = 0.5;
+const WAKE_ARC_WIDTH: f32 = 0.4;
+const WAKE_SURGES: u32 = 12u;
+const SURGE_REACH: f32 = 14.0;
+const SURGE_LIFT: f32 = 0.24;
+const SURGE_FOAM: f32 = 0.8;
+const SURGE_WIDTH: f32 = 0.4;
+const SURGE_SPREAD: f32 = 0.3;
 
 fn wake_perp(dir: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(-dir.y, dir.x);
@@ -72,11 +101,19 @@ fn wake_unit(dir: vec2<f32>) -> vec2<f32> {
     return dir / long;
 }
 
-fn wake_bump(width: f32, centre: f32, along: f32, side: f32, beam: f32) -> vec3<f32> {
-    let dx = (along - centre) / width;
-    let dy = side / (beam * 0.5);
-    let bell = exp(-dx * dx - dy * dy);
-    return vec3<f32>(bell, bell * (-2.0 * dx / width), bell * (-2.0 * dy / (beam * 0.5)));
+fn wake_arm_slope(speed: f32, length: f32, kelvin: f32) -> f32 {
+    let froude = speed / sqrt(WAKE_GRAVITY * max(length, 0.5));
+    return mix(WAKE_WIDE_SLOPE, max(kelvin, 0.05), smoothstep(WAKE_ARMS_CALM, WAKE_ARMS_RUN, froude));
+}
+
+fn wake_arc(behind: f32, side: f32, beam: f32, arm: f32, width: f32) -> vec3<f32> {
+    let core = beam * 0.6;
+    let ridge = -beam * 0.5 + (sqrt(side * side + core * core) - core) / max(arm, 0.05);
+    let d = (behind - ridge) / width;
+    let bell = exp(-d * d);
+    let along = -2.0 * d / width * bell;
+    let across = side / (max(arm, 0.05) * sqrt(side * side + core * core));
+    return vec3<f32>(bell, along, -along * across);
 }
 
 fn wake_roller(width: f32, along: f32, side: f32, k: f32) -> vec3<f32> {
@@ -114,19 +151,19 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
     }
 
     let beam = head.beam;
-    let arm = max(head.arm_slope, 0.05);
     let stem_dir = wake_unit(stem.tangent);
     let stem_side = wake_perp(stem_dir);
     let stem_pace = max(stem.speed, 0.1);
     let stem_drive = clamp(stem.speed / max(head.full_speed, 0.1), 0.0, 1.0);
     let stem_glow = head.gain * stem_drive * max(1.0 - (time - stem.birth) / head.lifetime, 0.0);
 
+    let stem_arm = wake_arm_slope(stem_pace, head.length, head.arm_slope);
     let ahead = dot(off, stem_dir);
     let athwart = dot(off, stem_side);
-    let bow = wake_bump(head.length * 0.16, head.length * 0.5, ahead, athwart, beam);
-    let stern = wake_bump(head.length * 0.2, head.length * -0.5, ahead, athwart, beam);
+    let bow = wake_arc(head.length * 0.5 - ahead, athwart, beam, stem_arm, beam * WAKE_ARC_WIDTH);
+    let stern = wake_arc(-head.length * 0.5 - ahead, athwart, beam, stem_arm, beam * WAKE_ARC_WIDTH);
     var height = stem_glow * (WAKE_BOW_LIFT * bow.x + WAKE_STERN_LIFT * stern.x);
-    var slope = stem_dir * stem_glow * (WAKE_BOW_LIFT * bow.y + WAKE_STERN_LIFT * stern.y)
+    var slope = -stem_dir * stem_glow * (WAKE_BOW_LIFT * bow.y + WAKE_STERN_LIFT * stern.y)
         + stem_side * stem_glow * (WAKE_BOW_LIFT * bow.z + WAKE_STERN_LIFT * stern.z);
     var foam = 0.0;
 
@@ -155,6 +192,7 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
         }
     }
 
+    let arm = wake_arm_slope(pace, head.length, head.arm_slope);
     let reach = beam * 0.5 + arm * along + WAKE_MARGIN;
     let edge = 1.0 - smoothstep(0.65, 1.0, sqrt(min(best, reach * reach)) / reach);
     let fade = max(1.0 - age / head.lifetime, 0.0);
@@ -199,10 +237,44 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
     return vec4<f32>(height, slope.x, slope.y, min(foam, 1.0));
 }
 
+fn wake_surge_effects(surge: WakeSurge, p: vec2<f32>, time: f32) -> vec4<f32> {
+    if (surge.lifetime <= 0.0 || surge.gain <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let off = p - surge.position;
+    let reach = surge.beam * SURGE_REACH;
+    if (dot(off, off) > reach * reach) {
+        return vec4<f32>(0.0);
+    }
+    let dir = wake_unit(surge.direction);
+    let behind = -dot(off, dir);
+    let side = dot(off, wake_perp(dir));
+    let fade = max(1.0 - surge.age / surge.lifetime, 0.0);
+    let drive = clamp(surge.speed / max(surge.initial_speed, 0.1), 0.0, 1.0);
+    let glow = surge.gain * fade * drive;
+    let arm = wake_arm_slope(surge.speed, surge.length, WAKE_KELVIN_SLOPE);
+    let width = surge.beam * (SURGE_WIDTH + SURGE_SPREAD * surge.age);
+    let arc = wake_arc(behind, side, surge.beam, arm, width);
+    let lace = cellular_seams_2d(
+        vec2<f32>(behind, side) * WAKE_WEB_SCALE + vec2<f32>(time * WAKE_WEB_DRIFT, 0.0),
+        WAKE_WEB_SEAM,
+    );
+    let lift = glow * SURGE_LIFT;
+    let slope = -dir * (arc.y * lift) + wake_perp(dir) * (arc.z * lift);
+    let foam = arc.x * glow * SURGE_FOAM * (0.45 + 0.55 * lace);
+    return vec4<f32>(arc.x * lift, slope.x, slope.y, min(foam, 1.0));
+}
+
 fn wake_effects(p: vec2<f32>, time: f32) -> vec4<f32> {
     var total = vec4<f32>(0.0);
     for (var head: u32 = 0u; head < WAKE_HEADS; head = head + 1u) {
         total = total + wake_head_effects(wakes.heads[head], p, time);
+    }
+    for (var index: u32 = 0u; index < WAKE_SURGES; index = index + 1u) {
+        if (index >= wakes.surge_count) {
+            break;
+        }
+        total = total + wake_surge_effects(wakes.surges[index], p, time);
     }
     return total;
 }

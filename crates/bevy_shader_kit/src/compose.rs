@@ -382,7 +382,7 @@ const WATER_SLOTS: [WaterSlot; 13] = [
     },
     WaterSlot {
         hook: ShaderHook::FoamShade,
-        default: "            out.color = vec4<f32>(blend_foam_color(out.color.rgb, pbr_input.N, ctx.foam), max(out.color.a, ctx.foam));\n",
+        default: "            out.color = vec4<f32>(blend_foam_color(out.color.rgb, foam_tint, ctx.foam), max(out.color.a, ctx.foam));\n",
         locator: None,
     },
     WaterSlot {
@@ -444,8 +444,8 @@ pub fn water_blueprint() -> ShaderBlueprint {
             "import bevy_shader_kit::shaders::water::dye::{depth_blend, depth_tint, transmitted_tint};",
             "import bevy_shader_kit::shaders::water::fft::fft_surface;",
             "import bevy_shader_kit::shaders::water::flood::{flood_depth_at, flood_fade};",
-            "import bevy_shader_kit::shaders::water::foam::{\n    apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, foam_web, shore_edge_mask, shore_foam_lip,\n};",
-            "import bevy_shader_kit::shaders::water::optics::{sky_reflection, water_volume_in_scatter};",
+            "import bevy_shader_kit::shaders::water::foam::{\n    apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, foam_surface_tint, foam_web, shore_edge_mask, shore_foam_lip,\n};",
+            "import bevy_shader_kit::shaders::water::optics::{sky_reflection, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};",
             "import bevy_shader_kit::shaders::water::refract::{refracted_probe, refracted_uv};",
             "import bevy_shader_kit::shaders::water::ripples::{ripple_foam_edge, ripple_slope};",
             "import bevy_shader_kit::shaders::water::terrain::{terrain_height_at, terrain_spill_at};",

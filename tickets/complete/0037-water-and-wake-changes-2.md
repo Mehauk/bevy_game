@@ -1,0 +1,4 @@
+- [ ] slow speeds should be even wider. 
+- [ ] high speeds should be even narrower. 
+- [ ] slow speeds the wakes are correct size. 
+- [ ] fast speeds wakes should be larger.

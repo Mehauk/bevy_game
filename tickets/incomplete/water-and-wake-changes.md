@@ -108,6 +108,39 @@ Here is a complete implementation plan covering all items in `tickets/incomplete
     - Increment `surge.age += dt` and retire when `age >= lifetime`.
   - In `pack_wakes`, pack active surges (sorted by `gain` / `beam`, capped at `MAX_WAKE_SURGES`) into `WakeSet.surges`.
 
+**Partially.** The plan preserves and passes through object size fields (`beam`, `length`, `gain`, `lifetime`, `full_speed`), so larger objects won't be identical to small ones—**but several critical parts of the new bow/stern/surge math aren't explicitly scaled by size yet**, which could leave a large ship looking like it has two thin, short-lived lines spaced farther apart rather than a truly massive wake.
+
+---
+
+### What the plan *already* scales with object size
+* **Bow/stern separation & reach:** Bow and stern arcs are offset by `± head.length * 0.5`, and `head.reach` is expanded by `+ head.length` so longer vessels place their front and back wakes properly at the bow and stern without clipping.
+* **Surge metadata & priority:** `WakeSurge` stores `beam`, `length`, `gain`, `lifetime` (scaled by `rig.lifetime`), and `full_speed`. `pack_wakes` sorts surges by `gain` / `beam`, so large vessels beat out small swimmers for the `MAX_WAKE_SURGES` slots.
+* **Existing trail width/strength:** Assuming `WakeHead.beam`, `gain`, and `WakeRig.lifetime` are already configured larger for big vessels, the stern trail width, wave amplitude, and fade duration carry over.
+
+---
+
+### Gaps to fix in Phase 3 so larger objects actually make *larger* wakes
+
+1. **Scale `wake_arc` geometry and falloff by `beam` and `length` (not just lateral offset):**
+   * The plan passes `beam` into `wake_arc(behind, side, beam, arm, lead, curvature)`, but doesn't specify scaling **nose radius `r_c`**, **forward `lead`**, **ridge thickness**, **foam band width**, or **outer arm extent / falloff distance** with `beam`/`length`.
+   * Without scaling those, a wide ship's bow wave will have the same thin crest and narrow fade distance as a swimmer's—just shifted sideways by `beam * 0.5`.
+   * *Fix:* Make `r_c`, `lead`, ridge width, crest height (`gain`), and the arc's lateral/longitudinal fade-out radius proportional to `beam` (and `length` for stern/bow reach). Also add `head.beam` (not just `+ head.length`) into the `head.reach` expansion so wide low-speed arcs aren't clipped.
+
+2. **Scale `SURGE_DRAG` and launch threshold by size:**
+   * Right now, `SURGE_DRAG` is a single constant (`surge.speed *= (-SURGE_DRAG * dt).exp()`). That means a giant ship's detached bow wave will decelerate and stall over the same distance as a swimmer's ripple.
+   * Similarly, a fixed `SURGE_DROP_THRESHOLD` in `m/s` may be huge for a slow heavy ship (`full_speed = 4`) and tiny for a fast boat (`full_speed = 20`).
+   * *Fix:* Scale surge drag inversely with object size (e.g., `SURGE_DRAG / (1.0 + k * length)` or scaled via `rig.lifetime`), so large vessels' detached waves carry much farther forward. Express `SURGE_DROP_THRESHOLD` relative to `full_speed` (or a small fraction of it) as well as a minimum absolute floor.
+
+3. **Check `wake_arm_slope(speed, full_speed)` vs. size:**
+   * Normalizing by `full_speed` means wake bend depends on *fraction of top speed*, not absolute size/speed.
+   * That's fine if you want every object to show a dramatic wide-to-narrow transition across its own playable speed range; however, physically, wake transition depends on **Froude number** (`speed / sqrt(g * length)`), meaning longer ships require higher absolute speed to bend their wake inward. Decide whether `full_speed` or `sqrt(length)` (or a blend) should drive `wake_arm_slope`.
+
+4. **Don't overwrite `WakeNode.beam` with `wedge` if width can vary:**
+   * Section 3.1 suggests *"Repurpose `WakeNode.beam` (currently redundant with `WakeHead.beam`) or add `wedge` calculation"*. Keeping `beam` distinct (or deriving node width cleanly from `head.beam` + cumulative `wedge`) avoids coupling trail width and cumulative arc angle into one overloaded field.
+
+5. **Ensure `WakeSurge` doesn't use a fixed cutoff radius in `wake.wesl`:**
+   * When evaluating each `WakeSurge`, make sure its bounding/falloff envelope scales with `surge.beam` and `surge.length` (e.g., `max_dist ~ k * (surge.beam + surge.length)`) so large ship surges aren't cropped to a swimmer-sized bounding box.
+
 ---
 
 ## Verification Plan

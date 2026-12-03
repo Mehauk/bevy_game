@@ -5,8 +5,7 @@ use bevy_mod_scripting::asset::ScriptAsset;
 
 use crate::config::MenuConfig;
 use crate::html::HtmlAsset;
-use crate::lifecycle::{MenuRoot, reload_menu};
-use crate::state::MenuManager;
+use crate::lifecycle::{MenuLifecycle, MenuReloaded, MenuRoot, reload_menu};
 
 pub(crate) fn resolve_menu_asset(config: &MenuConfig, relative_path: &str) -> Option<String> {
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")
@@ -29,8 +28,8 @@ pub(crate) fn reload_menus_on_asset_change(
     mut script_events: MessageReader<AssetEvent<ScriptAsset>>,
     mut html_events: MessageReader<AssetEvent<HtmlAsset>>,
     q_roots: Query<&MenuRoot>,
-    manager: Res<MenuManager>,
-    mut commands: Commands,
+    mut reloaded: MessageWriter<MenuReloaded>,
+    mut life: MenuLifecycle,
 ) {
     let modified_scripts: Vec<AssetId<ScriptAsset>> = script_events
         .read()
@@ -45,7 +44,8 @@ pub(crate) fn reload_menus_on_asset_change(
         return;
     }
 
-    let affected: Vec<Entity> = manager
+    let affected: Vec<Entity> = life
+        .manager
         .entries()
         .filter(|(_, _, entity)| {
             q_roots
@@ -55,13 +55,7 @@ pub(crate) fn reload_menus_on_asset_change(
         .map(|(_, _, entity)| entity)
         .collect();
 
-    if affected.is_empty() {
-        return;
+    for stale in affected {
+        reload_menu(&mut life, &mut reloaded, stale);
     }
-
-    commands.queue(move |world: &mut World| {
-        for stale in affected {
-            reload_menu(world, stale);
-        }
-    });
 }

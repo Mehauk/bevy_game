@@ -1,14 +1,16 @@
 use bevy::prelude::*;
 use bevy_shader_kit::UnderwaterPostProcess;
 
-use world_water::{FloodField, SeaState};
+use world_water::SeaState;
 
 use crate::camera::MainCamera;
 use crate::distance_field::DistanceFieldView;
 use crate::screenshot::ScreenshotCaptureCamera;
-use crate::terrain::{Terrain, TerrainFog, TerrainSystems};
+use crate::terrain::{TerrainFog, TerrainSystems};
 use crate::utils::registry::commands::{CommandAppExt, CommandOutput, command};
 use crate::utils::registry::debug_info::{DebugInfoAppExt, debug_info};
+
+use super::WaterProbe;
 
 const SUBMERGENCE_HYSTERESIS: f32 = 0.5;
 const STRADDLE_MARGIN: f32 = 2.0;
@@ -91,23 +93,19 @@ fn mirror_underwater_capture(
 }
 
 fn lens_surface_height(
-    sea_state: &SeaState,
-    flood: &FloodField,
-    terrain: &Terrain,
+    probe: &WaterProbe,
     camera: &GlobalTransform,
     time: f32,
 ) -> Option<f32> {
     let lens = camera.translation();
-    flood.surface_at(sea_state, terrain, lens.x, lens.z, time)
+    probe.surface(lens.x, lens.z, time)
 }
 
 fn sync_underwater_post_process(
-    time: Res<Time>,
+    probe: WaterProbe,
     toggle: Res<UnderwaterToggle>,
     field_view: Res<DistanceFieldView>,
     sea_state: Res<SeaState>,
-    flood: Res<FloodField>,
-    terrain: Res<Terrain>,
     terrain_fog: Res<TerrainFog>,
     cameras: Query<(&GlobalTransform, &Projection), With<MainCamera>>,
     mut post_processes: Query<&mut UnderwaterPostProcess, With<MainCamera>>,
@@ -121,7 +119,7 @@ fn sync_underwater_post_process(
         return;
     };
 
-    let now = time.elapsed_secs();
+    let now = probe.now();
     let mut settings = *post_process;
     settings.time = now;
     settings.swells = sea_state.effective_swells();
@@ -134,9 +132,11 @@ fn sync_underwater_post_process(
         .fft_wave_slope_at(lens.x, lens.z, now)
         .unwrap_or(Vec2::ZERO);
 
-    let lens_surface = lens_surface_height(&sea_state, &flood, &terrain, camera, now);
+    let lens_surface = lens_surface_height(&probe, camera, now);
     settings.water_height = lens_surface
-        .map(|surface| surface - sea_state.swell_displacement_at(&*terrain, lens.x, lens.z, now))
+        .map(|surface| {
+            surface - sea_state.swell_displacement_at(&*probe.terrain, lens.x, lens.z, now)
+        })
         .unwrap_or(sea_state.sea_level);
     let reach = near_reach(Some(projection));
     let lens_in_water =
@@ -166,15 +166,11 @@ fn toggle_underwater(mut toggle: ResMut<UnderwaterToggle>, mut output: ResMut<Co
 }
 
 fn submersion_debug_info(
-    time: Res<Time>,
-    sea_state: Res<SeaState>,
-    flood: Res<FloodField>,
-    terrain: Res<Terrain>,
+    probe: WaterProbe,
     cameras: Query<(&GlobalTransform, &Projection), With<MainCamera>>,
 ) -> Option<String> {
     let (camera, projection) = cameras.iter().next()?;
-    let water_height =
-        lens_surface_height(&sea_state, &flood, &terrain, camera, time.elapsed_secs())?;
+    let water_height = lens_surface_height(&probe, camera, probe.now())?;
     let band = near_reach(Some(projection));
     let delta = camera.translation().y - water_height;
     Some(format!(

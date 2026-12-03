@@ -14,13 +14,74 @@ pub struct RemapBindingMessage {
 }
 
 #[derive(Clone)]
-struct BindingSnapshot {
+pub(super) struct BindingSnapshot {
+    pub(super) entity: Entity,
+    pub(super) key: String,
+    pub(super) mods: ModKeys,
+    pub(super) label: Option<String>,
+    pub(super) context: Option<&'static str>,
+    pub(super) active: bool,
+    pub(super) is_movement: bool,
+}
+
+fn snapshot_of(
     entity: Entity,
-    key: String,
-    mods: ModKeys,
-    label: Option<String>,
-    context: Option<&'static str>,
-    is_movement: bool,
+    binding: &Binding,
+    label: Option<&HotkeyLabel>,
+    movement: Option<&MovementBinding>,
+    action: (Option<&HotkeyLabel>, Option<&ActionContext>),
+) -> Option<BindingSnapshot> {
+    let (key, mods) = binding_key_and_mods(binding)?;
+    let (action_label, action_context) = action;
+    Some(BindingSnapshot {
+        entity,
+        key,
+        mods,
+        label: label.or(action_label).map(|l| l.0.to_string()),
+        context: action_context.map(|ctx| ctx.name),
+        active: action_context.is_none_or(|ctx| ctx.active),
+        is_movement: movement.is_some(),
+    })
+}
+
+pub(super) fn collect_bindings(
+    q_bindings: &Query<(
+        Entity,
+        &Binding,
+        &BindingOf,
+        Option<&HotkeyLabel>,
+        Option<&MovementBinding>,
+    )>,
+    q_actions: &Query<(Option<&HotkeyLabel>, Option<&ActionContext>)>,
+) -> Vec<BindingSnapshot> {
+    q_bindings
+        .iter()
+        .filter_map(|(e, b, b_of, lbl, movement)| {
+            let action = q_actions.get(b_of.get()).ok().unwrap_or((None, None));
+            snapshot_of(e, b, lbl, movement, action)
+        })
+        .collect()
+}
+
+pub(super) fn collect_bindings_in(world: &mut World) -> Vec<BindingSnapshot> {
+    let mut q_actions = world.query::<(Option<&HotkeyLabel>, Option<&ActionContext>)>();
+    let mut q_bindings = world.query::<(
+        Entity,
+        &Binding,
+        &BindingOf,
+        Option<&HotkeyLabel>,
+        Option<&MovementBinding>,
+    )>();
+    q_bindings
+        .iter(world)
+        .filter_map(|(e, b, b_of, lbl, movement)| {
+            let action = q_actions
+                .get(world, b_of.get())
+                .ok()
+                .unwrap_or((None, None));
+            snapshot_of(e, b, lbl, movement, action)
+        })
+        .collect()
 }
 
 impl BindingSnapshot {
@@ -42,8 +103,27 @@ const MODIFIER_CHAIN: [(&str, ModKeys); 4] = [
     ("Super", ModKeys::SUPER),
 ];
 
+const UNREBINDABLE_KEYS: [KeyCode; 8] = [
+    KeyCode::ShiftLeft,
+    KeyCode::ShiftRight,
+    KeyCode::ControlLeft,
+    KeyCode::ControlRight,
+    KeyCode::AltLeft,
+    KeyCode::AltRight,
+    KeyCode::SuperLeft,
+    KeyCode::SuperRight,
+];
+
 fn is_aim_look(code: &str) -> bool {
     parse_input_code(code) == Some(InputCode::MouseMotion)
+}
+
+pub(super) fn can_remap_key(code: &str) -> bool {
+    match parse_input_code(code) {
+        Some(InputCode::Key(key)) => !UNREBINDABLE_KEYS.contains(&key),
+        Some(InputCode::Mouse(_)) | Some(InputCode::MouseWheel) => true,
+        _ => false,
+    }
 }
 
 fn hotkey_chain(binding: &BindingSnapshot) -> String {
@@ -126,6 +206,68 @@ fn remap_rejection(
         })
 }
 
+struct RemapPlan {
+    source: BindingSnapshot,
+    target: Option<BindingSnapshot>,
+    target_code: InputCode,
+}
+
+fn remap_plan(
+    bindings: &[BindingSnapshot],
+    source_key: &str,
+    source_mods: ModKeys,
+    target_key: &str,
+    target_mods: ModKeys,
+) -> Result<RemapPlan, String> {
+    let find = |key: &str, mods: ModKeys, exclude: Option<Entity>| {
+        bindings.iter().find(|s| {
+            Some(s.entity) != exclude
+                && s.key.eq_ignore_ascii_case(key)
+                && s.mods == mods
+        })
+    };
+
+    let Some(source) = find(source_key, source_mods, None).cloned() else {
+        return Err(format!("Source binding '{source_key}' not found"));
+    };
+
+    let Some(target_code) = parse_input_code(target_key) else {
+        return Err(format!("Unknown key or button '{target_key}'"));
+    };
+
+    let target = find(target_key, target_mods, Some(source.entity)).cloned();
+
+    if let Some(rejection) = remap_rejection(
+        bindings,
+        &source,
+        target_code,
+        target_key,
+        target_mods,
+        target.as_ref(),
+    ) {
+        return Err(rejection);
+    }
+
+    Ok(RemapPlan {
+        source,
+        target,
+        target_code,
+    })
+}
+
+pub(super) fn validate_remap(
+    bindings: &[BindingSnapshot],
+    source_key: &str,
+    source_mods: ModKeys,
+    target_key: &str,
+    target_mods: ModKeys,
+) -> (bool, String) {
+    match remap_plan(bindings, source_key, source_mods, target_key, target_mods) {
+        Ok(_) => (true, String::new()),
+        Err(message) => (false, message),
+    }
+}
+
 pub(super) fn handle_remap_bindings(
     mut messages: MessageReader<RemapBindingMessage>,
     q_bindings: Query<(
@@ -140,58 +282,29 @@ pub(super) fn handle_remap_bindings(
     mut remap_status: ResMut<RemapStatus>,
 ) {
     for msg in messages.read() {
-        let bindings: Vec<BindingSnapshot> = q_bindings
-            .iter()
-            .filter_map(|(e, b, b_of, lbl, movement)| {
-                let (key, mods) = binding_key_and_mods(b)?;
-                let (action_label, action_context) = q_actions
-                    .get(b_of.get())
-                    .ok()
-                    .unwrap_or((None, None));
-                Some(BindingSnapshot {
-                    entity: e,
-                    key,
-                    mods,
-                    label: lbl.or(action_label).map(|l| l.0.to_string()),
-                    context: action_context.map(|ctx| ctx.name),
-                    is_movement: movement.is_some(),
-                })
-            })
-            .collect();
+        let bindings = collect_bindings(&q_bindings, &q_actions);
 
-        let find = |key: &str, mods: ModKeys, exclude: Option<Entity>| {
-            bindings.iter().find(|s| {
-                Some(s.entity) != exclude
-                    && s.key.eq_ignore_ascii_case(key)
-                    && s.mods == mods
-            })
-        };
-
-        let Some(source) = find(&msg.source_key, msg.source_mods, None).cloned() else {
-            remap_status.set_error(format!("Source binding '{}' not found", msg.source_key));
-            continue;
-        };
-
-        let Some(target_code) = parse_input_code(&msg.target_key) else {
-            remap_status.set_error(format!("Unknown key or button '{}'", msg.target_key));
-            continue;
-        };
-
-        let target = find(&msg.target_key, msg.target_mods, Some(source.entity)).cloned();
-        let source_label = source.display_label();
-
-        if let Some(rejection) = remap_rejection(
+        let plan = match remap_plan(
             &bindings,
-            &source,
-            target_code,
+            &msg.source_key,
+            msg.source_mods,
             &msg.target_key,
             msg.target_mods,
-            target.as_ref(),
         ) {
-            warn!("{rejection}");
-            remap_status.set_error(rejection);
-            continue;
-        }
+            Ok(plan) => plan,
+            Err(message) => {
+                warn!("{message}");
+                remap_status.set_error(message);
+                continue;
+            }
+        };
+
+        let RemapPlan {
+            source,
+            target,
+            target_code,
+        } = plan;
+        let source_label = source.display_label();
 
         let result = match target {
             None => {
@@ -449,6 +562,70 @@ mod tests {
             &message,
             "Cannot bind hotkey chain to movement key 'KeyW'",
         );
+    }
+
+    fn snapshot(
+        id: u32,
+        key: &str,
+        mods: ModKeys,
+        context: Option<&'static str>,
+        is_movement: bool,
+    ) -> BindingSnapshot {
+        BindingSnapshot {
+            entity: Entity::from_bits(id as u64),
+            key: key.to_string(),
+            mods,
+            label: None,
+            context,
+            active: true,
+            is_movement,
+        }
+    }
+
+    #[test]
+    fn validate_remap_applies_the_same_rules_as_the_remap_itself() {
+        let bindings = vec![
+            snapshot(1, "KeyW", ModKeys::empty(), Some(GAMEPLAY_CONTEXT), true),
+            snapshot(2, "KeyM", ModKeys::empty(), Some(GAMEPLAY_CONTEXT), false),
+            snapshot(3, "F7", ModKeys::empty(), None, false),
+        ];
+
+        let (ok, _) = validate_remap(&bindings, "KeyM", ModKeys::empty(), "KeyF", ModKeys::empty());
+        assert!(ok, "a plain gameplay hotkey may move to a free key");
+
+        let (ok, message) =
+            validate_remap(&bindings, "KeyW", ModKeys::empty(), "KeyM", ModKeys::SHIFT);
+        assert!(!ok);
+        assert_rejected(&message, "Movement keys cannot have modifier keys");
+
+        let (ok, message) = validate_remap(&bindings, "F7", ModKeys::empty(), "KeyM", ModKeys::empty());
+        assert!(!ok);
+        assert_rejected(&message, GAMEPLAY_ONLY);
+
+        let (ok, message) = validate_remap(&bindings, "KeyM", ModKeys::empty(), "Nope", ModKeys::empty());
+        assert!(!ok);
+        assert_rejected(&message, "Unknown key or button 'Nope'");
+    }
+
+    #[test]
+    fn bare_modifiers_and_mouse_motion_are_not_rebindable() {
+        for code in [
+            "ShiftLeft",
+            "ShiftRight",
+            "ControlLeft",
+            "ControlRight",
+            "AltLeft",
+            "AltRight",
+            "SuperLeft",
+            "SuperRight",
+            "MouseMotion",
+            "NotAKey",
+        ] {
+            assert!(!can_remap_key(code), "`{code}` must not be rebindable");
+        }
+        for code in ["KeyW", "F9", "MouseRight", "MouseWheel"] {
+            assert!(can_remap_key(code), "`{code}` must be rebindable");
+        }
     }
 
     #[test]

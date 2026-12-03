@@ -1,4 +1,5 @@
 use bevy::asset::AssetId;
+use bevy::ecs::system::SystemParam;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_flair::prelude::*;
@@ -88,35 +89,41 @@ pub fn broadcast_menu_callback(
     }
 }
 
+#[derive(SystemParam)]
+pub(crate) struct MenuLifecycle<'w, 's> {
+    commands: Commands<'w, 's>,
+    pub(crate) manager: ResMut<'w, MenuManager>,
+    focus: ResMut<'w, InputFocus>,
+    remembered: ResMut<'w, MenuFocusState>,
+    runtime: ResMut<'w, DomRuntime>,
+    config: Res<'w, MenuConfig>,
+    assets: Res<'w, AssetServer>,
+    z_indices: Query<'w, 's, &'static mut GlobalZIndex>,
+}
+
 pub(crate) fn handle_menu_commands(
     mut toggles: MessageReader<ToggleMenu>,
     mut cmds: MessageReader<MenuCmd>,
-    mut commands: Commands,
+    mut life: MenuLifecycle,
 ) {
     let toggle_list: Vec<String> = toggles.read().map(|m| m.0.clone()).collect();
     let cmd_list: Vec<MenuCmd> = cmds.read().cloned().collect();
-    if toggle_list.is_empty() && cmd_list.is_empty() {
-        return;
+    for cmd in cmd_list {
+        match cmd {
+            MenuCmd::Open(name) => open_menu(&mut life, &name),
+            MenuCmd::Close(Some(name)) => {
+                close_menu_by_name(&mut life, &name);
+            }
+            MenuCmd::Close(None) => {
+                close_top_menu(&mut life);
+            }
+        }
     }
-
-    commands.queue(move |world: &mut World| {
-        for cmd in cmd_list {
-            match cmd {
-                MenuCmd::Open(name) => open_menu_in_world(world, &name),
-                MenuCmd::Close(Some(name)) => {
-                    close_menu_by_name(world, &name);
-                }
-                MenuCmd::Close(None) => {
-                    close_top_menu(world);
-                }
-            }
+    for name in toggle_list {
+        if !close_menu_by_name(&mut life, &name) {
+            open_menu(&mut life, &name);
         }
-        for name in toggle_list {
-            if !close_menu_by_name(world, &name) {
-                open_menu_in_world(world, &name);
-            }
-        }
-    });
+    }
 }
 
 pub(crate) fn build_loaded_menu_doms(
@@ -180,44 +187,39 @@ pub(crate) fn dispatch_menu_ready(
     }
 }
 
-fn close_menu_at(world: &mut World, pos: usize) {
-    let (_, root) = world.resource_mut::<MenuManager>().remove_at(pos);
-    if let Ok(e) = world.get_entity_mut(root) {
-        e.despawn();
-    }
-    world
-        .resource_mut::<MenuFocusState>()
-        .forget(root);
-    if !world.resource::<MenuManager>().any_open() {
-        world.resource_mut::<InputFocus>().clear();
+fn close_menu_at(life: &mut MenuLifecycle, pos: usize) {
+    let (_, root) = life.manager.remove_at(pos);
+    life.commands.entity(root).despawn();
+    life.remembered.forget(root);
+    if !life.manager.any_open() {
+        life.focus.clear();
     }
 }
 
-pub(crate) fn close_top_menu(world: &mut World) -> bool {
-    let Some(top) = world.resource::<MenuManager>().depth().checked_sub(1) else {
+fn close_top_menu(life: &mut MenuLifecycle) -> bool {
+    let Some(top) = life.manager.depth().checked_sub(1) else {
         return false;
     };
-    close_menu_at(world, top);
+    close_menu_at(life, top);
     true
 }
 
-fn close_menu_by_name(world: &mut World, name: &str) -> bool {
-    let Some(pos) = world.resource::<MenuManager>().index_of(name) else {
+fn close_menu_by_name(life: &mut MenuLifecycle, name: &str) -> bool {
+    let Some(pos) = life.manager.index_of(name) else {
         return false;
     };
-    close_menu_at(world, pos);
+    close_menu_at(life, pos);
     true
 }
 
-fn spawn_menu_root(world: &mut World, name: &str, z: i32) -> Option<Entity> {
-    let config = world.resource::<MenuConfig>().clone();
-    let asset_server = world.resource::<AssetServer>();
+fn spawn_menu_root(life: &mut MenuLifecycle, name: &str, z: i32) -> Option<Entity> {
+    let config = life.config.clone();
     let html_handle = resolve_menu_asset(&config, &format!("menus/{name}/index.html"))
-        .map(|asset| asset_server.load(asset));
+        .map(|asset| life.assets.load(asset));
     let css_handle = resolve_menu_asset(&config, &format!("menus/{name}/style.css"))
-        .map(|asset| asset_server.load(asset));
+        .map(|asset| life.assets.load(asset));
     let script_handle = resolve_menu_asset(&config, &format!("menus/{name}/script.lua"))
-        .map(|asset| asset_server.load(asset));
+        .map(|asset| life.assets.load(asset));
     let Some(html_handle) = html_handle else {
         warn!("Menu HTML not found for '{name}'");
         return None;
@@ -226,7 +228,7 @@ fn spawn_menu_root(world: &mut World, name: &str, z: i32) -> Option<Entity> {
         warn!("Menu script not found for '{name}'");
     }
 
-    let mut root_mut = world.spawn((
+    let mut root_mut = life.commands.spawn((
         Node {
             position_type: PositionType::Absolute,
             width: Val::Percent(100.0),
@@ -245,75 +247,71 @@ fn spawn_menu_root(world: &mut World, name: &str, z: i32) -> Option<Entity> {
     }
     let root_entity = root_mut.id();
 
-    let root_dom_id = world.resource_mut::<DomRuntime>().open_root(root_entity);
+    let root_dom_id = life.runtime.open_root(root_entity);
 
-    if let Ok(mut e) = world.get_entity_mut(root_entity) {
-        e.insert((
-            root_node(root_dom_id, root_entity),
-            MenuRoot {
-                name: name.to_string(),
-                dom_id: root_dom_id,
-                script: script_handle,
-                html: Some(html_handle),
-                ready_sent: false,
-                dom_built: false,
-            },
-        ));
-    }
+    root_mut.insert((
+        root_node(root_dom_id, root_entity),
+        MenuRoot {
+            name: name.to_string(),
+            dom_id: root_dom_id,
+            script: script_handle,
+            html: Some(html_handle),
+            ready_sent: false,
+            dom_built: false,
+        },
+    ));
 
     Some(root_entity)
 }
 
-pub(crate) fn open_menu_in_world(world: &mut World, name: &str) {
-    if let Some(pos) = world.resource::<MenuManager>().index_of(name) {
-        bring_menu_to_front(world, pos);
+fn open_menu(life: &mut MenuLifecycle, name: &str) {
+    if let Some(pos) = life.manager.index_of(name) {
+        bring_menu_to_front(life, pos);
         return;
     }
-    let z = world.resource::<MenuConfig>().base_z_index + world.resource::<MenuManager>().depth() as i32;
-    let Some(root_entity) = spawn_menu_root(world, name, z) else {
+    let z = life.config.base_z_index + life.manager.depth() as i32;
+    let Some(root_entity) = spawn_menu_root(life, name, z) else {
         return;
     };
-    world
-        .resource_mut::<MenuManager>()
-        .push(name.to_string(), root_entity);
+    life.manager.push(name.to_string(), root_entity);
 }
 
-fn bring_menu_to_front(world: &mut World, pos: usize) {
-    let Some(entity) = world.resource_mut::<MenuManager>().bring_to_front(pos) else {
+fn bring_menu_to_front(life: &mut MenuLifecycle, pos: usize) {
+    let Some(entity) = life.manager.bring_to_front(pos) else {
         return;
     };
-    let top = world.resource::<MenuManager>().depth() - 1;
-    let z = world.resource::<MenuConfig>().base_z_index + top as i32;
-    if let Some(mut index) = world.get_mut::<GlobalZIndex>(entity) {
+    let top = life.manager.depth() - 1;
+    let z = life.config.base_z_index + top as i32;
+    if let Ok(mut index) = life.z_indices.get_mut(entity) {
         index.0 = z;
     }
 }
 
-pub(crate) fn reload_menu(world: &mut World, stale: Entity) {
-    let Some(pos) = world.resource::<MenuManager>().position_of(stale) else {
+pub(crate) fn reload_menu(
+    life: &mut MenuLifecycle,
+    reloaded: &mut MessageWriter<MenuReloaded>,
+    stale: Entity,
+) {
+    let Some(pos) = life.manager.position_of(stale) else {
         return;
     };
-    let Some((name, _)) = world.resource::<MenuManager>().entry_at(pos) else {
+    let Some((name, _)) = life.manager.entry_at(pos) else {
         return;
     };
-    let Some(z) = world.get::<GlobalZIndex>(stale).map(|index| index.0) else {
+    let Ok(z) = life.z_indices.get(stale).map(|index| index.0) else {
         return;
     };
-    let focused = world.resource::<InputFocus>().get();
+    let focused = life.focus.get();
 
-    if let Ok(entity) = world.get_entity_mut(stale) {
-        entity.despawn();
+    life.commands.entity(stale).despawn();
+    if focused == Some(stale) {
+        life.focus.clear();
     }
-    if focused.is_some_and(|entity| world.get_entity(entity).is_err()) {
-        world.resource_mut::<InputFocus>().clear();
-    }
-    world.resource_mut::<MenuFocusState>().forget(stale);
+    life.remembered.forget(stale);
 
-    let Some(fresh) = spawn_menu_root(world, &name, z) else {
+    let Some(fresh) = spawn_menu_root(life, &name, z) else {
         return;
     };
-    world
-        .resource_mut::<MenuManager>()
-        .replace_at(pos, name, fresh);
-    world.write_message(MenuReloaded { stale, fresh });
+    life.manager.replace_at(pos, name, fresh);
+    reloaded.write(MenuReloaded { stale, fresh });
 }

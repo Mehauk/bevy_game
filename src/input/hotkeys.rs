@@ -1,8 +1,8 @@
-use bevy::{ecs::relationship::Relationship, prelude::*};
+use bevy::prelude::*;
 use bevy_enhanced_input::prelude::*;
 
+use super::remap::collect_bindings;
 use super::{ActionContext, HotkeyLabel, MovementBinding};
-use crate::utils::keys::binding_key_and_mods;
 
 #[derive(Clone, Debug)]
 pub struct HotkeyEntry {
@@ -36,6 +36,7 @@ pub(super) fn sync_hotkey_registry(
     mut removed_bindings: RemovedComponents<Binding>,
     mut removed_labels: RemovedComponents<HotkeyLabel>,
     q_bindings: Query<(
+        Entity,
         &Binding,
         &BindingOf,
         Option<&HotkeyLabel>,
@@ -51,33 +52,18 @@ pub(super) fn sync_hotkey_registry(
         return;
     }
 
-    let mut entries = Vec::new();
-    for (binding, binding_of, binding_label, movement) in &q_bindings {
-        let Some((key_str, mod_keys)) = binding_key_and_mods(binding) else {
-            continue;
-        };
-
-        let (action_label, action_ctx) = q_actions
-            .get(binding_of.get())
-            .ok()
-            .unwrap_or((None, None));
-        let label = binding_label
-            .or(action_label)
-            .map(|l| l.0)
-            .unwrap_or("Bound");
-        let (context, active) = action_ctx.map_or(("unknown", true), |c| (c.name, c.active));
-
-        entries.push(HotkeyEntry {
-            key: key_str,
-            label: label.to_string(),
-            context: context.to_string(),
-            active,
-            is_movement: movement.is_some(),
-            ctrl: mod_keys.contains(ModKeys::CONTROL),
-            shift: mod_keys.contains(ModKeys::SHIFT),
-            alt: mod_keys.contains(ModKeys::ALT),
-            super_key: mod_keys.contains(ModKeys::SUPER),
-        });
-    }
-    registry.entries = entries;
+    registry.entries = collect_bindings(&q_bindings, &q_actions)
+        .into_iter()
+        .map(|snapshot| HotkeyEntry {
+            key: snapshot.key,
+            label: snapshot.label.unwrap_or_else(|| "Bound".to_string()),
+            context: snapshot.context.unwrap_or("unknown").to_string(),
+            active: snapshot.active,
+            is_movement: snapshot.is_movement,
+            ctrl: snapshot.mods.contains(ModKeys::CONTROL),
+            shift: snapshot.mods.contains(ModKeys::SHIFT),
+            alt: snapshot.mods.contains(ModKeys::ALT),
+            super_key: snapshot.mods.contains(ModKeys::SUPER),
+        })
+        .collect();
 }

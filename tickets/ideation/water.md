@@ -2,3 +2,7 @@
 - [ ] back wake should also create new dips/waves for each ship bobbing
 - [ ] have ai explain what each function in wake does.
 - [ ] wake size depends on speed and object size
+- [ ] font and back wake sizes should be relative (scale front wake sizes too)
+- [ ] smaller wakes for slow moving
+- [ ] ripples for player instead? (per step?0) unles submerged more than half way?
+- [ ] waves and wakes should affect objects (including player) in the way

@@ -6,7 +6,7 @@ use bevy_mod_scripting::bindings::{
 };
 
 use super::hotkeys::HotkeyRegistry;
-use super::remap::RemapBindingMessage;
+use super::remap::{RemapBindingMessage, can_remap_key, collect_bindings_in, validate_remap};
 use crate::utils::keys::{current_modifier_flags, modifier_map, parse_mod_keys};
 use crate::utils::remap_status::RemapStatus;
 use crate::utils::script::{script_map, script_str};
@@ -70,6 +70,28 @@ pub(super) fn register_input_namespace(app: &mut App) {
                 Ok(())
             },
         )
+        .register(
+            "validate_remap",
+            |ctx: FunctionCallContext,
+             source_key: String,
+             source_mods: ScriptValue,
+             target_key: String,
+             target_mods: ScriptValue|
+             -> Result<ScriptValue, InteropError> {
+                let source_m = parse_mod_keys(&source_mods);
+                let target_m = parse_mod_keys(&target_mods);
+                ctx.world()?.with_world_mut(|world| {
+                    let bindings = collect_bindings_in(world);
+                    let (success, message) =
+                        validate_remap(&bindings, &source_key, source_m, &target_key, target_m);
+                    script_map([
+                        ("success", ScriptValue::Bool(success)),
+                        ("message", script_str(&message)),
+                    ])
+                })
+            },
+        )
+        .register("can_remap", |key: String| ScriptValue::Bool(can_remap_key(&key)))
         .register(
             "remap_status",
             |ctx: FunctionCallContext| -> Result<ScriptValue, InteropError> {

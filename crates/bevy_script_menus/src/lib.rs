@@ -12,6 +12,7 @@ mod state;
 pub use config::{MenuAssetRoot, MenuConfig};
 pub use html::{HtmlAsset, HtmlLoader};
 pub use lifecycle::{MenuReloaded, MenuRoot, broadcast_menu_callback};
+pub use script_value::{script_map, script_str};
 pub use state::{MenuCmd, MenuManager, ToggleMenu};
 
 use bevy::prelude::*;

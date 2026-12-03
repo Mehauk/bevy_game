@@ -30,9 +30,6 @@ pub const MAX_WAKE_NODES_PER_HEAD: usize = 48;
 pub const MAX_WAKE_SURGES: usize = 12;
 pub const KELVIN_SLOPE: f32 = 0.354_1;
 pub const SHOAL_DEPTH: f32 = 4.0;
-pub const SHORE_ZONE: f32 = 6.0;
-pub const REFRACTION_STRENGTH: f32 = 0.8;
-pub const CREST_SKEW: f32 = 0.5;
 pub const COAST_SHORE_ZONE: f32 = 6.0;
 pub const COAST_LAP_DEPTH: f32 = 0.35;
 pub const COAST_SLOPE_FLOOR: f32 = 0.08;
@@ -436,96 +433,21 @@ impl SwellSet {
     }
 
     pub fn height_at(&self, x: f32, z: f32, time: f32) -> f32 {
-        let drift = self.offset_at(x, z, time);
-        self.offset_at(x - drift.x, z - drift.z, time).y
-    }
-
-    pub fn offset_at_shored(&self, x: f32, z: f32, time: f32, shore: ShoreContext) -> Vec3 {
-        let point = Vec2::new(x, z);
-        let mut offset = Vec3::ZERO;
-        let vert = shore_vert_damp(shore.rest_depth);
-        let horiz = shore_horiz_damp(shore.rest_depth);
-        for wave in self.waves.iter().take(self.count as usize) {
-            let shaped = shore.shaped_wave(wave);
-            let k = TAU / shaped.wavelength;
-            let phase = k * (shaped.direction.dot(point) - wave.speed * time);
-            let (s, c) = phase.sin_cos();
-            let horizontal = wave.steepness * shaped.amplitude * c * horiz;
-            offset += Vec3::new(
-                shaped.direction.x * horizontal,
-                shaped.amplitude * s * vert,
-                shaped.direction.y * horizontal,
-            );
-            if shore.shore_factor > 0.0 {
-                let skew = shore.shore_factor * wave.steepness * shaped.amplitude * c * CREST_SKEW * horiz;
-                offset += Vec3::new(shore.shore_dir.x * skew, 0.0, shore.shore_dir.y * skew);
-            }
-        }
-        offset
-    }
-
-    pub fn height_at_shored(&self, x: f32, z: f32, time: f32, shore: ShoreContext) -> f32 {
-        let drift = self.offset_at_shored(x, z, time, shore);
-        self.offset_at_shored(x - drift.x, z - drift.z, time, shore).y
+        gerstner_height(|x, z| self.offset_at(x, z, time), x, z)
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct ShoreContext {
-    pub rest_depth: f32,
-    pub shore_dir: Vec2,
-    pub shore_factor: f32,
-    pub energy: f32,
-}
-
-impl Default for ShoreContext {
-    fn default() -> Self {
-        Self {
-            rest_depth: f32::INFINITY,
-            shore_dir: Vec2::ZERO,
-            shore_factor: 0.0,
-            energy: 0.35,
-        }
-    }
-}
-
-impl ShoreContext {
-    fn shaped_wave(&self, wave: &SwellWave) -> ShapedWave {
-        let mut direction = wave.direction;
-        if self.shore_factor > 0.0 {
-            let bent = direction.lerp(self.shore_dir, self.shore_factor * REFRACTION_STRENGTH);
-            if bent.length_squared() > 1.0e-6 {
-                direction = bent.normalize();
-            }
-        }
-        let depth = self.rest_depth.max(0.25);
-        let shoal = (SHOAL_DEPTH / depth).powf(0.25).clamp(1.0, 2.5);
-        let squeeze = (depth / SHOAL_DEPTH).sqrt().clamp(0.4, 1.0);
-        ShapedWave {
-            direction,
-            amplitude: wave.amplitude * shoal * (0.5 + self.energy),
-            wavelength: wave.wavelength * squeeze,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-struct ShapedWave {
-    direction: Vec2,
-    amplitude: f32,
-    wavelength: f32,
+pub(crate) fn gerstner_height(
+    offset_at: impl Fn(f32, f32) -> Vec3,
+    x: f32,
+    z: f32,
+) -> f32 {
+    let drift = offset_at(x, z);
+    offset_at(x - drift.x, z - drift.z).y
 }
 
 pub fn shore_vert_damp(rest_depth: f32) -> f32 {
     smoothstep(0.0, SHOAL_DEPTH, rest_depth)
-}
-
-pub fn shore_horiz_damp(rest_depth: f32) -> f32 {
-    smoothstep(0.5, SHOAL_DEPTH, rest_depth)
-}
-
-pub fn shore_factor(rest_depth: f32) -> f32 {
-    1.0 - smoothstep(0.0, SHORE_ZONE, rest_depth)
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -861,93 +783,9 @@ mod tests {
     }
 
     #[test]
-    fn deep_water_keeps_the_full_swell() {
-        let set = SwellSet {
-            count: 1,
-            waves: [
-                SwellWave {
-                    direction: Vec2::X,
-                    amplitude: 0.2,
-                    wavelength: 8.0,
-                    speed: 0.0,
-                    steepness: 0.0,
-                    pad0: 0.0,
-                    pad1: 0.0,
-                },
-                default(),
-                default(),
-                default(),
-            ],
-            ..default()
-        };
-        let deep = ShoreContext {
-            energy: 0.5,
-            ..default()
-        };
-        let parity = set.height_at_shored(2.0, 0.0, 0.0, deep);
-        assert!((parity - set.height_at(2.0, 0.0, 0.0)).abs() < 1e-5);
-    }
-
-    #[test]
-    fn shallow_water_damps_the_swell_away() {
-        let set = SwellSet {
-            count: 1,
-            waves: [
-                SwellWave {
-                    direction: Vec2::X,
-                    amplitude: 0.2,
-                    wavelength: 8.0,
-                    speed: 0.0,
-                    steepness: 0.0,
-                    pad0: 0.0,
-                    pad1: 0.0,
-                },
-                default(),
-                default(),
-                default(),
-            ],
-            ..default()
-        };
-        let beach = ShoreContext {
-            rest_depth: 0.0,
-            energy: 0.5,
-            ..default()
-        };
-        assert!(set.height_at_shored(2.0, 0.0, 0.0, beach).abs() < 1e-6);
+    fn shore_vert_damp_rises_with_depth() {
         assert!(shore_vert_damp(0.0) < shore_vert_damp(2.0));
         assert!(shore_vert_damp(2.0) < shore_vert_damp(8.0));
-        assert!(shore_factor(0.0) > shore_factor(8.0));
-    }
-
-    #[test]
-    fn refraction_bends_waves_toward_the_shore() {
-        let set = SwellSet {
-            count: 1,
-            waves: [
-                SwellWave {
-                    direction: Vec2::X,
-                    amplitude: 0.2,
-                    wavelength: 8.0,
-                    speed: 0.0,
-                    steepness: 0.0,
-                    pad0: 0.0,
-                    pad1: 0.0,
-                },
-                default(),
-                default(),
-                default(),
-            ],
-            ..default()
-        };
-        let onshore = ShoreContext {
-            rest_depth: 2.0,
-            shore_dir: Vec2::NEG_X,
-            shore_factor: 1.0,
-            energy: 0.5,
-        };
-        let bent = set.height_at_shored(2.0, 0.0, 0.0, onshore);
-        let straight = set.height_at_shored(2.0, 0.0, 0.0, ShoreContext { rest_depth: 2.0, energy: 0.5, ..default() });
-        assert!(bent * straight < 0.0, "a fully refracted wave runs back the way it came");
     }
 
     #[test]

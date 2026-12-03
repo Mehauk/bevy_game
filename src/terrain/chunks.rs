@@ -6,7 +6,7 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
 use bevy_shader_kit::{WetSandExt, WetSandMaterial};
-use world_water::{WetSandSurface, wetness_placeholder_image};
+use world_water::{WetSandSurface, scalar_placeholder_image};
 
 use super::generator::{StitchFlags, Terrain, build_chunk_collider, build_chunk_mesh};
 
@@ -95,7 +95,7 @@ pub(super) fn spawn_terrain_chunks(
             ..default()
         },
         extension: WetSandExt {
-            wetness_map: wetness_placeholder_image(&mut images),
+            wetness_map: scalar_placeholder_image(&mut images, 0.0),
             ..default()
         },
     });

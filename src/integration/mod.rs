@@ -1,34 +1,51 @@
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_script_menus::MenuUpdateSystems;
+use world_water::{FloodField, SeaState};
 
 use crate::character::CharacterSystems;
 use crate::input::InputUpdateSystems;
 use crate::state::PlayState;
+use crate::terrain::Terrain;
 
+#[derive(SystemParam)]
+pub(super) struct WaterProbe<'w> {
+    pub time: Res<'w, Time<Virtual>>,
+    pub sea: Res<'w, SeaState>,
+    pub flood: Res<'w, FloodField>,
+    pub terrain: Res<'w, Terrain>,
+}
+
+impl WaterProbe<'_> {
+    pub fn now(&self) -> f32 {
+        self.time.elapsed_secs()
+    }
+
+    pub fn surface(&self, x: f32, z: f32, at: f32) -> Option<f32> {
+        self.flood.surface_at(&self.sea, &*self.terrain, x, z, at)
+    }
+}
+
+mod atmosphere_sea;
 mod body_foam;
-mod boat_float;
 mod bridges;
 mod buoyancy;
 mod currents;
 mod debug_views;
 mod distance_field;
 mod flood_sim;
-mod focus_pause;
 mod input_wiring;
 mod menu_callbacks;
 mod menu_wiring;
+mod pause;
 mod post_process;
 mod river_flow;
 mod ripples;
 mod shader_kit;
-mod sky;
-mod state_pause;
 mod submersion;
-mod terrain_height;
-mod terrain_viewer;
+mod terrain_sea;
 mod wake;
 mod water_commands;
-mod weather;
 
 pub struct IntegrationPlugin;
 
@@ -55,14 +72,14 @@ impl Plugin for IntegrationPlugin {
             CharacterSystems::Playing.run_if(in_state(PlayState::Running)),
         );
 
+        atmosphere_sea::register(app);
         body_foam::register(app);
-        boat_float::register(app);
         currents::register(app);
         debug_views::register(app);
-        focus_pause::register(app);
         input_wiring::register(app);
         menu_callbacks::register(app);
         menu_wiring::register(app);
+        pause::register(app);
         post_process::register(app);
         bridges::register(app);
         buoyancy::register(app);
@@ -71,13 +88,9 @@ impl Plugin for IntegrationPlugin {
         river_flow::register(app);
         ripples::register(app);
         shader_kit::register(app);
-        sky::register(app);
-        state_pause::register(app);
         submersion::register(app);
-        terrain_height::register(app);
-        terrain_viewer::register(app);
+        terrain_sea::register(app);
         wake::register(app);
         water_commands::register(app);
-        weather::register(app);
     }
 }

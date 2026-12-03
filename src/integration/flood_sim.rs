@@ -1,12 +1,13 @@
 use bevy::prelude::*;
 use bevy_shader_kit::{WaterMaterial, WetSandMaterial, WorldField};
 use world_water::{
-    FloodField, SeaState, WaterSurface, WetSandSurface, scalar_field_image, scalar_field_matches,
-    write_scalar_field,
+    FieldUpdate, FloodField, ScalarFieldUpload, SeaState, WaterSurface, WetSandSurface,
 };
 
 use crate::terrain::Terrain;
-use crate::utils::registry::commands::{CommandAppExt, CommandArgs, CommandOutput, command};
+use crate::utils::registry::commands::{
+    CommandAppExt, CommandArgs, CommandOutput, arg_f32, command,
+};
 
 use super::river_flow::river_inflow;
 
@@ -73,41 +74,28 @@ fn upload_flood_depth(
     surface: Option<Res<WaterSurface>>,
     mut water_materials: ResMut<Assets<WaterMaterial>>,
     mut images: ResMut<Assets<Image>>,
-    mut held: Local<Option<(Handle<Image>, UVec2)>>,
-    mut seen: Local<u64>,
+    mut upload: Local<ScalarFieldUpload>,
     mut scratch: Local<Vec<f32>>,
 ) {
-    if !field.is_simulated() || *seen == field.revision() {
+    if !field.is_simulated() || upload.is_current(field.revision()) {
         return;
     }
-    *seen = field.revision();
     let Some(surface) = surface else {
         return;
     };
     field.render_depths_into(&mut scratch);
-    let fresh = held.as_ref().is_none_or(|(_, res)| *res != field.resolution);
-    if fresh {
-        let handle = images.add(scalar_field_image(field.resolution, &scratch));
-        *held = Some((handle.clone(), field.resolution));
-        if let Some(mut material) = water_materials.get_mut(&surface.material) {
-            material.extension.flood_field = WorldField {
-                bounds_min: field.bounds_min,
-                inv_size: field.inv_size,
-            };
-            material.extension.flood_depth = handle;
-        }
-        return;
-    }
-    let Some((handle, _)) = held.as_ref() else {
+    let Some(update) = upload.sync(field.revision(), field.resolution, &scratch, &mut images) else {
         return;
     };
-    if !images
-        .get(handle)
-        .is_some_and(|image| scalar_field_matches(image, &scratch))
-    {
-        if let Some(mut image) = images.get_mut(handle) {
-            write_scalar_field(&mut image, &scratch);
-        }
+    let FieldUpdate::Fresh(handle) = update else {
+        return;
+    };
+    if let Some(mut material) = water_materials.get_mut(&surface.material) {
+        material.extension.flood_field = WorldField {
+            bounds_min: field.bounds_min,
+            inv_size: field.inv_size,
+        };
+        material.extension.flood_depth = handle;
     }
 }
 
@@ -116,39 +104,27 @@ fn upload_flood_wetness(
     surface: Option<Res<WetSandSurface>>,
     mut sand_materials: ResMut<Assets<WetSandMaterial>>,
     mut images: ResMut<Assets<Image>>,
-    mut held: Local<Option<(Handle<Image>, UVec2)>>,
-    mut seen: Local<u64>,
+    mut upload: Local<ScalarFieldUpload>,
 ) {
-    if !field.is_simulated() || *seen == field.revision() {
+    if !field.is_simulated() || upload.is_current(field.revision()) {
         return;
     }
-    *seen = field.revision();
     let Some(surface) = surface else {
         return;
     };
-    let fresh = held.as_ref().is_none_or(|(_, res)| *res != field.resolution);
-    if fresh {
-        let handle = images.add(scalar_field_image(field.resolution, field.wetness()));
-        *held = Some((handle.clone(), field.resolution));
-        if let Some(mut material) = sand_materials.get_mut(&surface.material) {
-            material.extension.wetness_field = WorldField {
-                bounds_min: field.bounds_min,
-                inv_size: field.inv_size,
-            };
-            material.extension.wetness_map = handle;
-        }
-        return;
-    }
-    let Some((handle, _)) = held.as_ref() else {
+    let Some(update) = upload.sync(field.revision(), field.resolution, field.wetness(), &mut images)
+    else {
         return;
     };
-    if !images
-        .get(handle)
-        .is_some_and(|image| scalar_field_matches(image, field.wetness()))
-    {
-        if let Some(mut image) = images.get_mut(handle) {
-            write_scalar_field(&mut image, field.wetness());
-        }
+    let FieldUpdate::Fresh(handle) = update else {
+        return;
+    };
+    if let Some(mut material) = sand_materials.get_mut(&surface.material) {
+        material.extension.wetness_field = WorldField {
+            bounds_min: field.bounds_min,
+            inv_size: field.inv_size,
+        };
+        material.extension.wetness_map = handle;
     }
 }
 
@@ -175,8 +151,8 @@ fn rain(
     mut rain: ResMut<Rain>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(millimetres) = args.get_f32(0) else {
-        output.set("Usage: rain <mm/s> (0 to stop)");
+    let Some(millimetres) = arg_f32(&args, &mut output, 0, "Usage: rain <mm/s> (0 to stop)")
+    else {
         return;
     };
     if millimetres < 0.0 {

@@ -132,10 +132,7 @@ impl DomIndex {
     }
 
     fn lookup(&self, owner: Entity, html_id: &str) -> Option<i64> {
-        self.html_ids
-            .get(&(owner, html_id.to_string()))
-            .copied()
-            .filter(|id| self.entity(*id).is_some())
+        self.html_ids.get(&(owner, html_id.to_string())).copied()
     }
 
     fn drop_record(&mut self, id: i64) {
@@ -159,6 +156,7 @@ pub(crate) struct DomRuntime {
     next_id: i64,
     pub index: DomIndex,
     pub ops: Vec<DomOp>,
+    pub pending: HashMap<Entity, PendingNode>,
 }
 
 impl DomRuntime {
@@ -239,6 +237,19 @@ pub(crate) fn forget_despawned_node(
     }
 }
 
+enum NodeTarget<'a> {
+    Pending(&'a mut PendingNode),
+    Live(Entity),
+}
+
+fn node_target(runtime: &mut DomRuntime, id: i64) -> Option<NodeTarget<'_>> {
+    let entity = runtime.index.entity(id)?;
+    match runtime.pending.get_mut(&entity) {
+        Some(node) => Some(NodeTarget::Pending(node)),
+        None => Some(NodeTarget::Live(entity)),
+    }
+}
+
 pub(crate) fn process_dom_ops(
     mut commands: Commands,
     mut runtime: ResMut<DomRuntime>,
@@ -256,8 +267,6 @@ pub(crate) fn process_dom_ops(
         return;
     }
 
-    let mut pending: HashMap<Entity, PendingNode> = HashMap::default();
-
     for op in ops {
         match op {
             DomOp::Create {
@@ -274,7 +283,7 @@ pub(crate) fn process_dom_ops(
                     .spawn((ChildOf(parent), DomNodeMeta::queued(id, menu_root, &spec)))
                     .id();
                 runtime.index.attach(id, entity);
-                pending.insert(
+                runtime.pending.insert(
                     entity,
                     PendingNode {
                         id,
@@ -292,74 +301,68 @@ pub(crate) fn process_dom_ops(
                 };
                 if let Ok(kids) = children.get(entity) {
                     for kid in kids.iter() {
-                        drop_pending_subtree(
-                            &mut pending,
-                            &mut runtime.index,
-                            &mut commands,
-                            kid,
-                        );
+                        drop_pending_subtree(&mut runtime, &mut commands, kid);
                         commands.entity(kid).despawn();
                     }
                 }
-                drop_pending_subtree(&mut pending, &mut runtime.index, &mut commands, entity);
+                drop_pending_subtree(&mut runtime, &mut commands, entity);
             }
             DomOp::Remove(id) => {
                 let Some(entity) = runtime.index.entity(id) else {
                     continue;
                 };
-                pending.remove(&entity);
-                drop_pending_subtree(&mut pending, &mut runtime.index, &mut commands, entity);
+                runtime.pending.remove(&entity);
+                drop_pending_subtree(&mut runtime, &mut commands, entity);
                 runtime.index.drop_record(id);
                 commands.entity(entity).despawn();
             }
             DomOp::SetText { id, text } => {
-                let Some(entity) = runtime.index.entity(id) else {
-                    continue;
-                };
-                if let Some(node) = pending.get_mut(&entity) {
-                    node.spec.text = text;
-                    continue;
-                }
-                if let Ok(mut text_node) = texts.get_mut(entity) {
-                    if text_node.0 != text {
-                        text_node.0 = text;
+                match node_target(&mut runtime, id) {
+                    Some(NodeTarget::Pending(node)) => node.spec.text = text,
+                    Some(NodeTarget::Live(entity)) => {
+                        if let Ok(mut text_node) = texts.get_mut(entity) {
+                            if text_node.0 != text {
+                                text_node.0 = text;
+                            }
+                        } else if let Ok(mut span) = spans.get_mut(entity)
+                            && span.0 != text
+                        {
+                            span.0 = text;
+                        }
                     }
-                } else if let Ok(mut span) = spans.get_mut(entity)
-                    && span.0 != text
-                {
-                    span.0 = text;
+                    None => {}
                 }
             }
             DomOp::SetValue { id, text } => {
-                let Some(entity) = runtime.index.entity(id) else {
-                    continue;
-                };
-                if let Some(node) = pending.get_mut(&entity) {
-                    node.value = Some(text);
-                    continue;
-                }
-                if let Ok(mut editable) = editables.get_mut(entity) {
-                    editable.queue_edit(TextEdit::SelectAll);
-                    editable.queue_edit(TextEdit::Insert(text.into()));
+                match node_target(&mut runtime, id) {
+                    Some(NodeTarget::Pending(node)) => node.value = Some(text),
+                    Some(NodeTarget::Live(entity)) => {
+                        if let Ok(mut editable) = editables.get_mut(entity) {
+                            editable.queue_edit(TextEdit::SelectAll);
+                            editable.queue_edit(TextEdit::Insert(text.into()));
+                        }
+                    }
+                    None => {}
                 }
             }
             DomOp::SetClass { id, cls, add } => {
-                let Some(entity) = runtime.index.entity(id) else {
-                    continue;
-                };
-                if let Some(node) = pending.get_mut(&entity) {
-                    apply_class(&mut node.spec.classes, &cls, add);
-                    continue;
-                }
-                let Ok(mut meta) = metas.get_mut(entity) else {
-                    continue;
-                };
-                let before = meta.classes.len();
-                apply_class(&mut meta.classes, &cls, add);
-                if meta.classes.len() != before {
-                    let classes = meta.classes.clone();
-                    drop(meta);
-                    commands.entity(entity).insert(ClassList::new_with_classes(classes));
+                match node_target(&mut runtime, id) {
+                    Some(NodeTarget::Pending(node)) => {
+                        apply_class(&mut node.spec.classes, &cls, add);
+                    }
+                    Some(NodeTarget::Live(entity)) => {
+                        let Ok(mut meta) = metas.get_mut(entity) else {
+                            continue;
+                        };
+                        let before = meta.classes.len();
+                        apply_class(&mut meta.classes, &cls, add);
+                        if meta.classes.len() != before {
+                            let classes = meta.classes.clone();
+                            drop(meta);
+                            commands.entity(entity).insert(ClassList::new_with_classes(classes));
+                        }
+                    }
+                    None => {}
                 }
             }
             DomOp::BindEvent {
@@ -367,22 +370,21 @@ pub(crate) fn process_dom_ops(
                 event,
                 handler,
             } => {
-                let Some(entity) = runtime.index.entity(id) else {
-                    warn!("dom.on: entity for dom id {id} has no DomHandlers, dropping '{event}' -> '{handler}'");
-                    continue;
-                };
-                match handlers.get_mut(entity) {
-                    Ok(mut handlers) => {
-                        handlers
-                            .0
-                            .insert(canonical_event(&event).to_string(), handler);
-                    }
-                    Err(_) => match pending.get_mut(&entity) {
-                        Some(node) => node.handlers.push((event, handler)),
-                        None => {
+                match node_target(&mut runtime, id) {
+                    Some(NodeTarget::Pending(node)) => node.handlers.push((event, handler)),
+                    Some(NodeTarget::Live(entity)) => match handlers.get_mut(entity) {
+                        Ok(mut handlers) => {
+                            handlers
+                                .0
+                                .insert(canonical_event(&event).to_string(), handler);
+                        }
+                        Err(_) => {
                             warn!("dom.on: entity for dom id {id} has no DomHandlers, dropping '{event}' -> '{handler}'");
                         }
                     },
+                    None => {
+                        warn!("dom.on: entity for dom id {id} has no DomHandlers, dropping '{event}' -> '{handler}'");
+                    }
                 }
             }
             DomOp::Focus(id) => {
@@ -401,27 +403,24 @@ pub(crate) fn process_dom_ops(
         }
     }
 
+    let pending = std::mem::take(&mut runtime.pending);
     for (entity, node) in pending {
         spawn_pending_node(&mut commands, entity, node);
     }
 }
 
-fn drop_pending_subtree(
-    pending: &mut HashMap<Entity, PendingNode>,
-    index: &mut DomIndex,
-    commands: &mut Commands,
-    parent: Entity,
-) {
-    let kids: Vec<Entity> = pending
+fn drop_pending_subtree(runtime: &mut DomRuntime, commands: &mut Commands, parent: Entity) {
+    let kids: Vec<Entity> = runtime
+        .pending
         .iter()
         .filter(|(_, node)| node.parent == parent)
         .map(|(entity, _)| *entity)
         .collect();
     for entity in kids {
-        if let Some(node) = pending.remove(&entity) {
-            index.drop_record(node.id);
+        if let Some(node) = runtime.pending.remove(&entity) {
+            runtime.index.drop_record(node.id);
         }
-        drop_pending_subtree(pending, index, commands, entity);
+        drop_pending_subtree(runtime, commands, entity);
         commands.entity(entity).despawn();
     }
 }
@@ -559,7 +558,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unattached_html_id_never_resolves() {
+    fn a_queued_node_resolves_by_html_id_before_it_is_spawned() {
         let mut runtime = DomRuntime::default();
         let menu = placeholder(5);
         let root = runtime.open_root(menu);
@@ -571,8 +570,13 @@ mod tests {
 
         assert_eq!(
             runtime.find_by_html_id(root, "row"),
+            Some(named),
+            "a queued node is addressable the moment it is queued, so a script can keep styling it"
+        );
+        assert_eq!(
+            runtime.index.entity(named),
             None,
-            "a queued node must not be handed out before it is spawned"
+            "addressable is not spawned: the entity arrives when the ops run"
         );
         runtime.index.attach(named, placeholder(60));
         assert_eq!(runtime.find_by_html_id(root, "row"), Some(named));

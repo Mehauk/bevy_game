@@ -18,9 +18,10 @@ pub(super) fn register(app: &mut App) {
         .add_systems(
             Update,
             (
-                steer_surface_movers
+                steer_hulls
                     .after(BoatSystems::Sail)
                     .before(WakeSystems::Trail),
+                steer_surface_movers.before(WakeSystems::Trail),
                 publish_wakes.after(WakeSystems::Pack),
             ),
         );
@@ -50,40 +51,11 @@ fn rig_swimmer(trigger: On<Add<Character>>, mut commands: Commands) {
     ));
 }
 
-fn steer_surface_movers(
+fn steer_hulls(
     fleet: Res<BoatFleet>,
-    mut straddlers: Query<(
-        Option<&Boat>,
-        Option<&Transform>,
-        Option<&Position>,
-        Option<&LinearVelocity>,
-        Option<&SubmersionState>,
-        &mut WakeMotion,
-        &mut WakeTrail,
-    ), With<WakeStraddle>>,
+    mut hulls: Query<(&Boat, &mut WakeMotion, &mut WakeTrail), With<Boat>>,
 ) {
-    for (boat, transform, position, velocity, submersion, mut motion, mut trail) in &mut straddlers {
-        let Some(boat) = boat else {
-            if submersion.is_some_and(|state| !state.breaks_surface()) {
-                motion.breaks_surface = false;
-                trail.clear();
-                continue;
-            }
-            let Some(drift) = velocity.map(|velocity| Vec2::new(velocity.x, velocity.z)) else {
-                continue;
-            };
-            let at = position
-                .map(|position| position.0)
-                .or_else(|| transform.map(|transform| transform.translation))
-                .unwrap_or_default();
-            motion.position = at.xz();
-            if drift.length_squared() > 1.0e-4 {
-                motion.heading = drift.normalize();
-            }
-            motion.speed = drift.length();
-            motion.breaks_surface = true;
-            continue;
-        };
+    for (boat, mut motion, mut trail) in &mut hulls {
         if !fleet.enabled {
             trail.clear();
             continue;
@@ -92,6 +64,38 @@ fn steer_surface_movers(
         motion.position = boat.position;
         motion.heading = Vec2::new(side_x, side_z);
         motion.speed = fleet.speed;
+    }
+}
+
+fn steer_surface_movers(
+    mut straddlers: Query<(
+        Option<&Transform>,
+        Option<&Position>,
+        Option<&LinearVelocity>,
+        Option<&SubmersionState>,
+        &mut WakeMotion,
+        &mut WakeTrail,
+    ), (With<WakeStraddle>, Without<Boat>)>,
+) {
+    for (transform, position, velocity, submersion, mut motion, mut trail) in &mut straddlers {
+        if submersion.is_some_and(|state| !state.breaks_surface()) {
+            motion.breaks_surface = false;
+            trail.clear();
+            continue;
+        }
+        let Some(drift) = velocity.map(|velocity| Vec2::new(velocity.x, velocity.z)) else {
+            continue;
+        };
+        let at = position
+            .map(|position| position.0)
+            .or_else(|| transform.map(|transform| transform.translation))
+            .unwrap_or_default();
+        motion.position = at.xz();
+        if drift.length_squared() > 1.0e-4 {
+            motion.heading = drift.normalize();
+        }
+        motion.speed = drift.length();
+        motion.breaks_surface = true;
     }
 }
 
@@ -127,7 +131,7 @@ mod tests {
             .add_observer(rig_hull)
             .add_systems(
                 Update,
-                steer_surface_movers.before(WakeSystems::Trail),
+                steer_hulls.before(WakeSystems::Trail),
             );
         app.world_mut().spawn(Boat {
             position: Vec2::ZERO,
@@ -142,7 +146,6 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .add_plugins(WakePlugin)
             .add_observer(rig_swimmer)
-            .init_resource::<BoatFleet>()
             .add_systems(Update, steer_surface_movers.before(WakeSystems::Trail));
         app.world_mut().spawn((
             Transform::from_xyz(0.0, center_y, 0.0),
@@ -260,7 +263,6 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_plugins(WakePlugin)
-            .init_resource::<BoatFleet>()
             .add_systems(Update, steer_surface_movers.before(WakeSystems::Trail));
         app.world_mut().spawn((
             WakeStraddle,
@@ -307,7 +309,6 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .add_plugins(WakePlugin)
             .add_observer(rig_swimmer)
-            .init_resource::<BoatFleet>()
             .add_systems(Update, steer_surface_movers.before(WakeSystems::Trail));
         app.world_mut().spawn((
             Transform::from_xyz(0.0, -4.0, 0.0),
@@ -345,7 +346,7 @@ mod tests {
             .add_systems(
                 Update,
                 (
-                    steer_surface_movers.before(WakeSystems::Trail),
+                    steer_hulls.before(WakeSystems::Trail),
                     publish_wakes.after(WakeSystems::Pack),
                 ),
             );

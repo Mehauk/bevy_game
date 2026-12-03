@@ -3,7 +3,7 @@ use bevy::prelude::*;
 use bevy_shader_kit::{SkyAtmosphere, SkyExt, SkyMaterial};
 
 use crate::utils::math::{ease, lerp};
-use crate::utils::registry::commands::{CommandArgs, CommandOutput};
+use crate::utils::registry::commands::{CommandArgs, CommandOutput, arg_f32};
 
 const DAY_ZENITH: [f32; 3] = [0.16, 0.36, 0.72];
 const NIGHT_ZENITH: [f32; 3] = [0.02, 0.03, 0.07];
@@ -237,8 +237,7 @@ pub(super) fn set_time_of_day(
     mut tod: ResMut<TimeOfDay>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(hour) = args.get_f32(0) else {
-        output.set("Usage: set_time_of_day <hour 0-24>");
+    let Some(hour) = arg_f32(&args, &mut output, 0, "Usage: set_time_of_day <hour 0-24>") else {
         return;
     };
     tod.hour = hour.rem_euclid(24.0);
@@ -261,8 +260,8 @@ pub(super) fn set_day_length(
     mut tod: ResMut<TimeOfDay>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(secs) = args.get_f32(0) else {
-        output.set("Usage: set_day_length <seconds per day>");
+    let Some(secs) = arg_f32(&args, &mut output, 0, "Usage: set_day_length <seconds per day>")
+    else {
         return;
     };
     if secs <= 0.0 {

@@ -101,26 +101,11 @@ local pinned_mods   = { ctrl = false, shift = false, alt = false, super = false 
 
 local remapping_source = nil
 
-local NON_REBIND_KEYS = {
-    ShiftLeft = true, ShiftRight = true,
-    ControlLeft = true, ControlRight = true,
-    AltLeft = true, AltRight = true,
-    SuperLeft = true, SuperRight = true,
-    MouseMotion = true, MouseLeft = true,
-    -- Right-click is the cancel gesture while remapping; MouseRight itself is
-    -- still bindable by left-clicking the R-CLICK widget on the mouse diagram.
-    MouseRight = true,
-}
-
 local function mods_equal(a, b)
     return (a.ctrl == true) == (b.ctrl == true)
         and (a.shift == true) == (b.shift == true)
         and (a.alt == true) == (b.alt == true)
         and (a.super == true) == (b.super == true)
-end
-
-local function has_any_mod(mods)
-    return mods.ctrl == true or mods.shift == true or mods.alt == true or mods.super == true
 end
 
 local function copy_mods(mods)
@@ -162,20 +147,6 @@ local function show_rebind_message(text, is_error)
     end
 end
 
-local function format_binding_chain(mods, key_str, label)
-    local parts = {}
-    if mods.ctrl  then table.insert(parts, "Ctrl") end
-    if mods.shift then table.insert(parts, "Shift") end
-    if mods.alt   then table.insert(parts, "Alt") end
-    if mods.super then table.insert(parts, "Super") end
-    table.insert(parts, key_str)
-    local chain = table.concat(parts, " + ")
-    if label ~= nil and label ~= "" then
-        return chain .. " (" .. label .. ")"
-    end
-    return chain
-end
-
 local function effective_mods()
     return {
         ctrl  = physical_mods.ctrl  or pinned_mods.ctrl,
@@ -200,32 +171,6 @@ local function find_binding(code, mods)
     return fallback
 end
 
-local function validate_placement(key, mods, is_movement, exclude_a, exclude_b)
-    if is_movement then
-        if has_any_mod(mods) then
-            return "Movement keys cannot have modifier keys"
-        end
-        for _, b in ipairs(all_bindings) do
-            if b ~= exclude_a and b ~= exclude_b
-                and key_matches(b.key, key)
-                and has_any_mod(b)
-            then
-                return "Cannot remap movement key to '" .. key .. "': key is part of hotkey chain '"
-                    .. format_binding_chain(b, b.key, b.label) .. "'"
-            end
-        end
-    elseif has_any_mod(mods) then
-        for _, b in ipairs(all_bindings) do
-            if b ~= exclude_a and b ~= exclude_b
-                and b.is_movement
-                and key_matches(b.key, key)
-            then
-                return "Cannot bind hotkey chain to movement key '" .. key .. "'"
-            end
-        end
-    end
-    return nil
-end
 
 local function refresh_keyboard()
     local mods = effective_mods()
@@ -293,22 +238,13 @@ local function refresh_keyboard()
 
         local is_illegal_movement_target = false
         if is_remapping_movement and not is_source then
-            local target_binding = find_binding(kw.code, mods)
-            if target_binding ~= nil and target_binding.context ~= "gameplay" then
-                is_illegal_movement_target = true
-            elseif validate_placement(kw.code, mods, true, remapping_source.binding, target_binding) ~= nil then
-                is_illegal_movement_target = true
-            elseif target_binding ~= nil
-                and validate_placement(
-                    remapping_source.code,
-                    remapping_source.mods,
-                    target_binding.is_movement == true,
-                    remapping_source.binding,
-                    target_binding
-                ) ~= nil
-            then
-                is_illegal_movement_target = true
-            end
+            local verdict = input.validate_remap(
+                remapping_source.code,
+                remapping_source.mods,
+                kw.code,
+                mods
+            )
+            is_illegal_movement_target = verdict.success ~= true
         end
 
         local is_locked = is_illegal_movement_target or (is_other_view and is_movement and (entry == nil))
@@ -405,73 +341,18 @@ local function update_pressed_widgets(pressed_list)
 end
 
 local function execute_remap(source, target_code, target_mods)
-    if source.code == "MouseMotion" or target_code == "MouseMotion" then
-        cancel_remapping()
-        show_rebind_message("Warning: Aim/Look cannot be rebound", true)
-        return
-    end
-
-    if source.binding == nil or source.binding.context ~= "gameplay" then
-        cancel_remapping()
-        show_rebind_message("Warning: Only gameplay hotkeys can be remapped", true)
-        return
-    end
-
-    local target_binding = find_binding(target_code, target_mods)
-    if target_binding == source.binding then
+    if key_matches(source.code, target_code) and mods_equal(source.mods, target_mods) then
         cancel_remapping()
         return
     end
 
-    if target_binding ~= nil then
-        if target_binding.context ~= "gameplay" then
-            cancel_remapping()
-            show_rebind_message("Cannot swap with non-gameplay keybind '" .. target_code .. "'", true)
-            return
-        end
-
-        local err = validate_placement(
-            target_code,
-            target_mods,
-            source.is_movement,
-            source.binding,
-            target_binding
-        )
-        if err ~= nil then
-            cancel_remapping()
-            show_rebind_message(err, true)
-            return
-        end
-
-        local err_swap = validate_placement(
-            source.code,
-            source.mods,
-            target_binding.is_movement == true,
-            source.binding,
-            target_binding
-        )
-        if err_swap ~= nil then
-            cancel_remapping()
-            show_rebind_message(err_swap, true)
-            return
-        end
-    else
-        local err = validate_placement(
-            target_code,
-            target_mods,
-            source.is_movement,
-            source.binding,
-            nil
-        )
-        if err ~= nil then
-            cancel_remapping()
-            show_rebind_message(err, true)
-            return
-        end
-    end
-
+    local verdict = input.validate_remap(source.code, source.mods, target_code, target_mods)
     cancel_remapping()
-    input.remap(source.code, source.mods, target_code, target_mods)
+    if verdict.success then
+        input.remap(source.code, source.mods, target_code, target_mods)
+    else
+        show_rebind_message(verdict.message, true)
+    end
 end
 
 local function bind_widget_elements(widget, elements)
@@ -688,7 +569,8 @@ function on_modifiers_changed(mods, pressed_list, just_pressed_list)
                 if key_code == "Escape" then
                     cancel_remapping()
                     break
-                elseif not NON_REBIND_KEYS[key_code] then
+                elseif input.can_remap(key_code)
+                    and key_code ~= "MouseLeft" and key_code ~= "MouseRight" then
                     if key_code == remapping_source.code and mods_equal(current_mods, remapping_source.mods) then
                         cancel_remapping()
                     else

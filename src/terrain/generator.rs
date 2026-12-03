@@ -21,7 +21,6 @@ const CRATER_DEPTH: f32 = 30.0;
 const CRATER_RIM_X: f32 = 30.0;
 const CRATER_RIM_Z: f32 = 60.0;
 const CRATER_INSET: f32 = 100.0;
-const NORMAL_SAMPLE_STEP: f32 = 0.5;
 const LOD_HYSTERESIS: f32 = 0.15;
 const MIN_LOD_SUBDIVISIONS: u32 = 8;
 const NOISE_AMPLITUDE: f32 = 10.0;
@@ -243,15 +242,6 @@ impl Terrain {
         self.grid.sample(x, z)
     }
 
-    pub fn ground_normal(&self, x: f32, z: f32) -> Vec3 {
-        let step = NORMAL_SAMPLE_STEP.max(self.grid.texel().min_element() * 0.5);
-        let slope_x =
-            self.sample_ground_height(x + step, z) - self.sample_ground_height(x - step, z);
-        let slope_z =
-            self.sample_ground_height(x, z + step) - self.sample_ground_height(x, z - step);
-        Vec3::new(-slope_x, 2.0 * step, -slope_z).normalize()
-    }
-
     pub fn max_lod(&self) -> u8 {
         self.config()
             .mesh_subdivisions
@@ -453,31 +443,32 @@ impl ChunkGrid {
     fn local(&self, ix: usize, iz: usize) -> Vec2 {
         Vec2::new(ix as f32 * self.cell.x, iz as f32 * self.cell.y) - self.half
     }
-
-    fn world(&self, ix: usize, iz: usize) -> Vec2 {
-        self.center + self.local(ix, iz)
-    }
 }
 
-fn chunk_heights(terrain: &Terrain, grid: &ChunkGrid) -> Vec<f32> {
-    let mut heights = Vec::with_capacity(grid.lines * grid.lines);
-    for iz in 0..grid.lines {
-        for ix in 0..grid.lines {
-            let world = grid.world(ix, iz);
+fn chunk_height_slice(terrain: &Terrain, grid: &ChunkGrid, pad: usize) -> Vec<f32> {
+    let side = grid.lines + 2 * pad;
+    let shift = Vec2::splat(pad as f32);
+    let mut heights = Vec::with_capacity(side * side);
+    for iz in 0..side {
+        for ix in 0..side {
+            let offset = Vec2::new(ix as f32, iz as f32) - shift;
+            let world = grid.center + (offset * grid.cell - grid.half);
             heights.push(terrain.sample_ground_height(world.x, world.y));
         }
     }
     heights
 }
 
+fn chunk_heights(terrain: &Terrain, grid: &ChunkGrid) -> Vec<f32> {
+    chunk_height_slice(terrain, grid, 0)
+}
+
 fn chunk_collider_heights(terrain: &Terrain, grid: &ChunkGrid) -> Vec<Vec<f32>> {
+    let heights = chunk_heights(terrain, grid);
     (0..grid.lines)
         .map(|ix| {
             (0..grid.lines)
-                .map(|iz| {
-                    let world = grid.world(ix, iz);
-                    terrain.sample_ground_height(world.x, world.y)
-                })
+                .map(|iz| heights[iz * grid.lines + ix])
                 .collect()
         })
         .collect()
@@ -771,16 +762,25 @@ fn index_template(lines: usize, flags: StitchFlags) -> Arc<[u32]> {
 
 pub fn build_chunk_mesh(terrain: &Terrain, coord: IVec2, lod: u8, flags: StitchFlags) -> Mesh {
     let grid = ChunkGrid::new(terrain, coord, terrain.lod_subdivisions(lod));
-    let heights = chunk_heights(terrain, &grid);
+    let side = grid.lines + 2;
+    let slice = chunk_height_slice(terrain, &grid, 1);
+    let at = |ix: usize, iz: usize| slice[iz * side + ix];
 
     let mut positions = Vec::with_capacity(grid.lines * grid.lines);
     let mut normals = Vec::with_capacity(grid.lines * grid.lines);
     for iz in 0..grid.lines {
         for ix in 0..grid.lines {
             let local = grid.local(ix, iz);
-            let world = grid.world(ix, iz);
-            positions.push([local.x, heights[iz * grid.lines + ix], local.y]);
-            normals.push(terrain.ground_normal(world.x, world.y).to_array());
+            positions.push([local.x, at(ix + 1, iz + 1), local.y]);
+            let slope_x = at(ix + 2, iz + 1) - at(ix, iz + 1);
+            let slope_z = at(ix + 1, iz + 2) - at(ix + 1, iz);
+            let normal = Vec3::new(
+                -slope_x / (2.0 * grid.cell.x),
+                1.0,
+                -slope_z / (2.0 * grid.cell.y),
+            )
+            .normalize();
+            normals.push(normal.to_array());
         }
     }
 
@@ -874,7 +874,6 @@ mod tests {
         let edge = terrain.config().world.y * 0.5;
         assert_eq!(terrain.sample_ground_height(0.0, 0.0), 0.0);
         assert_eq!(terrain.sample_ground_height(0.0, edge), -CRATER_DEPTH);
-        assert_eq!(terrain.ground_normal(0.0, 0.0), Vec3::Y);
     }
 
     #[test]

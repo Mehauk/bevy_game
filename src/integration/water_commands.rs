@@ -2,7 +2,9 @@ use bevy::prelude::*;
 use bevy_shader_kit::WaterMaterial;
 use world_water::{DyeBand, SeaState, WaterSurface, flip_material_flag};
 
-use crate::utils::registry::commands::{CommandAppExt, CommandArgs, CommandOutput, command};
+use crate::utils::registry::commands::{
+    CommandAppExt, CommandArgs, CommandOutput, arg_f32, command,
+};
 
 macro_rules! material_flag_command {
     ($app:expr, $name:ident, $desc:literal, $label:literal, $field:ident) => {
@@ -80,8 +82,7 @@ fn set_water_level(
     mut sea_state: ResMut<SeaState>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(height) = args.get_f32(0) else {
-        output.set("Usage: set_water_level <height>");
+    let Some(height) = arg_f32(&args, &mut output, 0, "Usage: set_water_level <height>") else {
         return;
     };
     output.set(sea_state.set_base_level(height));
@@ -92,8 +93,7 @@ fn set_wave_energy(
     mut sea_state: ResMut<SeaState>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(energy) = args.get_f32(0) else {
-        output.set("Usage: set_wave_energy <0..1>");
+    let Some(energy) = arg_f32(&args, &mut output, 0, "Usage: set_wave_energy <0..1>") else {
         return;
     };
     output.set(sea_state.set_wave_energy(energy));
@@ -125,8 +125,8 @@ fn set_water_refraction(
     mut sea_state: ResMut<SeaState>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(strength) = args.get_f32(0) else {
-        output.set("Usage: set_water_refraction <strength>");
+    let Some(strength) = arg_f32(&args, &mut output, 0, "Usage: set_water_refraction <strength>")
+    else {
         return;
     };
     output.set(sea_state.set_refraction(strength));
@@ -137,8 +137,8 @@ fn set_caustic_strength(
     mut sea_state: ResMut<SeaState>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(strength) = args.get_f32(0) else {
-        output.set("Usage: set_caustic_strength <strength>");
+    let Some(strength) = arg_f32(&args, &mut output, 0, "Usage: set_caustic_strength <strength>")
+    else {
         return;
     };
     output.set(sea_state.set_caustic_strength(strength));
@@ -149,8 +149,7 @@ fn set_coast_swash(
     mut sea_state: ResMut<SeaState>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(amplitude) = args.get_f32(0) else {
-        output.set("Usage: set_coast_swash <metres>");
+    let Some(amplitude) = arg_f32(&args, &mut output, 0, "Usage: set_coast_swash <metres>") else {
         return;
     };
     output.set(sea_state.set_coast_swash(amplitude));
@@ -161,8 +160,7 @@ fn set_feather_depth(
     mut sea_state: ResMut<SeaState>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(depth) = args.get_f32(0) else {
-        output.set("Usage: set_feather_depth <metres>");
+    let Some(depth) = arg_f32(&args, &mut output, 0, "Usage: set_feather_depth <metres>") else {
         return;
     };
     output.set(sea_state.set_feather_depth(depth));
@@ -173,8 +171,8 @@ fn set_swell_strength(
     mut sea_state: ResMut<SeaState>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(strength) = args.get_f32(0) else {
-        output.set("Usage: set_swell_strength <strength>");
+    let Some(strength) = arg_f32(&args, &mut output, 0, "Usage: set_swell_strength <strength>")
+    else {
         return;
     };
     output.set(sea_state.set_swell_strength(strength));
@@ -185,8 +183,8 @@ fn set_chop_strength(
     mut sea_state: ResMut<SeaState>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(strength) = args.get_f32(0) else {
-        output.set("Usage: set_chop_strength <strength>");
+    let Some(strength) = arg_f32(&args, &mut output, 0, "Usage: set_chop_strength <strength>")
+    else {
         return;
     };
     output.set(sea_state.set_chop_strength(strength));

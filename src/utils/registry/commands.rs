@@ -40,6 +40,18 @@ impl CommandArgs {
     }
 }
 
+pub fn arg_f32(
+    args: &CommandArgs,
+    output: &mut CommandOutput,
+    index: usize,
+    usage: &str,
+) -> Option<f32> {
+    args.get_f32(index).or_else(|| {
+        output.set(usage);
+        None
+    })
+}
+
 #[derive(Resource, Default)]
 pub struct CommandOutput(Option<String>);
 
@@ -255,6 +267,22 @@ mod tests {
             );
         }
         assert_eq!(args.get_f32(5), Some(7.5));
+    }
+
+    #[test]
+    fn arg_f32_reports_the_usage_only_when_the_argument_is_missing() {
+        let mut output = CommandOutput::default();
+        let missing = CommandArgs {
+            args: vec!["nope".to_string()],
+        };
+        assert_eq!(arg_f32(&missing, &mut output, 0, "Usage: thing <n>"), None);
+        assert_eq!(output.take().as_deref(), Some("Usage: thing <n>"));
+
+        let present = CommandArgs {
+            args: vec!["3.5".to_string()],
+        };
+        assert_eq!(arg_f32(&present, &mut output, 0, "Usage: thing <n>"), Some(3.5));
+        assert_eq!(output.take(), None, "a parsed argument must not touch the output");
     }
 
     fn a_registered_command() {}

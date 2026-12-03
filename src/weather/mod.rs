@@ -3,7 +3,9 @@ use std::f32::consts::TAU;
 use bevy::prelude::*;
 
 use crate::utils::math::ease;
-use crate::utils::registry::commands::{CommandAppExt, CommandArgs, CommandOutput, command};
+use crate::utils::registry::commands::{
+    CommandAppExt, CommandArgs, CommandOutput, arg_f32, command,
+};
 use crate::utils::registry::debug_info::{DebugInfoAppExt, debug_info};
 
 pub const MAX_WIND: f32 = 30.0;
@@ -144,8 +146,9 @@ fn set_weather_cycle(
     mut weather: ResMut<Weather>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(secs) = args.get_f32(0) else {
-        output.set("Usage: set_weather_cycle <seconds per cycle>");
+    let Some(secs) =
+        arg_f32(&args, &mut output, 0, "Usage: set_weather_cycle <seconds per cycle>")
+    else {
         return;
     };
     if secs <= 0.0 {

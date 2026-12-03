@@ -1,4 +1,5 @@
 mod body;
+mod hull;
 mod props;
 mod solver;
 
@@ -8,6 +9,7 @@ use bevy::prelude::*;
 use crate::utils::registry::debug_info::{DebugInfoAppExt, debug_info};
 
 pub use body::{Buoyant, BuoyancyProbe, BuoyancyWaterSamples, WaterPointSample};
+pub use hull::{settle_hulls, HullRide};
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BuoyancySystems {
@@ -25,7 +27,7 @@ impl Plugin for BuoyancyPlugin {
         );
         app.add_systems(
             FixedUpdate,
-            apply_buoyancy.in_set(BuoyancySystems::Apply),
+            (apply_buoyancy, settle_hulls).in_set(BuoyancySystems::Apply),
         );
 
         props::register(app);

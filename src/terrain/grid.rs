@@ -3,11 +3,11 @@ use std::collections::BinaryHeap;
 use std::sync::Arc;
 
 use bevy::prelude::*;
+use bevy_shader_kit::WorldGridSpec;
 
 use super::erosion;
 use super::generator::TerrainConfig;
 use super::splines;
-use crate::utils::math::lerp;
 
 fn sortable(level: f32) -> u32 {
     let bits = level.to_bits();
@@ -62,10 +62,8 @@ fn compute_spill(ground: &[f32], resolution: UVec2) -> Vec<f32> {
 
 #[derive(Clone, Debug)]
 pub struct HeightGrid {
-    resolution: UVec2,
-    bounds_min: Vec2,
+    spec: WorldGridSpec,
     texel: Vec2,
-    inv_size: Vec2,
     heights: Vec<f32>,
     spill: Vec<f32>,
 }
@@ -90,10 +88,8 @@ impl HeightGrid {
         let spill = compute_spill(&heights, resolution);
         let size = resolution.as_vec2() * texel;
         Arc::new(Self {
-            resolution,
-            bounds_min,
+            spec: WorldGridSpec::new(resolution, bounds_min, size),
             texel,
-            inv_size: Vec2::new(1.0 / size.x, 1.0 / size.y),
             heights,
             spill,
         })
@@ -109,21 +105,19 @@ impl HeightGrid {
         let spill = compute_spill(&heights, resolution);
         let size = resolution.as_vec2() * texel;
         Self {
-            resolution,
-            bounds_min,
+            spec: WorldGridSpec::new(resolution, bounds_min, size),
             texel,
-            inv_size: Vec2::new(1.0 / size.x, 1.0 / size.y),
             heights,
             spill,
         }
     }
 
     pub fn resolution(&self) -> UVec2 {
-        self.resolution
+        self.spec.resolution
     }
 
     pub fn bounds_min(&self) -> Vec2 {
-        self.bounds_min
+        self.spec.bounds_min
     }
 
     pub fn texel(&self) -> Vec2 {
@@ -131,7 +125,7 @@ impl HeightGrid {
     }
 
     pub fn inv_size(&self) -> Vec2 {
-        self.inv_size
+        self.spec.inv_size
     }
 
     pub fn heights(&self) -> &[f32] {
@@ -143,68 +137,18 @@ impl HeightGrid {
     }
 
     pub fn sample(&self, x: f32, z: f32) -> f32 {
-        bilinear(
-            &self.heights,
-            self.resolution,
-            self.bounds_min,
-            self.inv_size,
-            x,
-            z,
-        )
+        self.spec.sample_bilinear(&self.heights, x, z)
     }
 
     pub fn sample_spill(&self, x: f32, z: f32) -> f32 {
-        let origin = corner_pos(self.resolution, self.bounds_min, self.inv_size, x, z).floor();
-        let last = self.resolution - UVec2::splat(1);
-        let ix = origin.x as usize;
-        let iz = origin.y as usize;
-        let ix1 = (ix + 1).min(last.x as usize);
-        let iz1 = (iz + 1).min(last.y as usize);
-        let at = |cx: usize, cz: usize| self.spill[cz * self.resolution.x as usize + cx];
-        at(ix, iz)
-            .min(at(ix1, iz))
-            .min(at(ix, iz1))
-            .min(at(ix1, iz1))
+        self.spec.sample_min(&self.spill, x, z)
     }
-}
-
-fn corner_pos(resolution: UVec2, bounds_min: Vec2, inv_size: Vec2, x: f32, z: f32) -> Vec2 {
-    let resolution_f = resolution.as_vec2();
-    let uv = (Vec2::new(x, z) - bounds_min) * inv_size;
-    (uv * resolution_f - Vec2::splat(0.5)).clamp(Vec2::ZERO, resolution_f - Vec2::splat(1.0))
-}
-
-pub(crate) fn bilinear(
-    heights: &[f32],
-    resolution: UVec2,
-    bounds_min: Vec2,
-    inv_size: Vec2,
-    x: f32,
-    z: f32,
-) -> f32 {
-    let pos = corner_pos(resolution, bounds_min, inv_size, x, z);
-    let origin = pos.floor();
-    let weight = pos - origin;
-    let last = resolution - UVec2::splat(1);
-    let ix = origin.x as usize;
-    let iz = origin.y as usize;
-    let ix1 = (ix + 1).min(last.x as usize);
-    let iz1 = (iz + 1).min(last.y as usize);
-    let at = |cx: usize, cz: usize| heights[cz * resolution.x as usize + cx];
-    let west = at(ix, iz);
-    let east = at(ix1, iz);
-    let north = at(ix, iz1);
-    let south = at(ix1, iz1);
-    lerp(
-        lerp(west, east, weight.x),
-        lerp(north, south, weight.x),
-        weight.y,
-    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy_shader_kit::lerp;
     use crate::terrain::{Generator, TerrainConfig};
 
     fn asymmetric_grid(resolution: u32) -> HeightGrid {

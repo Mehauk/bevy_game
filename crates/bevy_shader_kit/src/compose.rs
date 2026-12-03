@@ -106,8 +106,8 @@ pub enum BlueprintSegment {
 #[derive(Clone, Debug)]
 pub struct ShaderBlueprint {
     pub name: &'static str,
-    pub imports: Vec<&'static str>,
-    pub declarations: Vec<&'static str>,
+    pub imports: Vec<String>,
+    pub declarations: Vec<String>,
     pub shader_defs: Vec<ShaderDefVal>,
     pub entry: &'static str,
     pub segments: Vec<BlueprintSegment>,
@@ -216,11 +216,7 @@ pub fn compose_wesl(
 ) -> ComposedShader {
     let active = enabled_sorted(modifications);
 
-    let mut declarations: Vec<String> = blueprint
-        .declarations
-        .iter()
-        .map(|decl| (*decl).to_string())
-        .collect();
+    let mut declarations: Vec<String> = blueprint.declarations.clone();
     for modification in &active {
         declarations.extend(modification.declarations.iter().cloned());
     }
@@ -278,7 +274,7 @@ pub fn compose_wesl(
     }
     let buffer = params.buffer();
 
-    let mut candidates: Vec<&str> = blueprint.imports.iter().copied().collect();
+    let mut candidates: Vec<&str> = blueprint.imports.iter().map(String::as_str).collect();
     for modification in &active {
         candidates.extend(modification.imports.iter().map(|line| line.as_str()));
     }
@@ -424,37 +420,22 @@ fn water_body(source: &'static str) -> Vec<BlueprintSegment> {
 }
 
 pub fn water_blueprint() -> ShaderBlueprint {
+    let (imports, body) = crate::discovery::split_imports(WATER_SHADER_SOURCE);
+    let entry_at = body
+        .find(WATER_FRAGMENT_ENTRY)
+        .expect("the shipped water shader must declare its fragment entry");
     ShaderBlueprint {
         name: "water",
-        imports: vec![
-            "import bevy_pbr::render::forward_io::{VertexOutput, FragmentOutput};",
-            "import bevy_pbr::render::mesh_view_bindings::view;",
-            "import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;",
-            "import bevy_pbr::render::pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing};",
-            "import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;",
-            "import bevy_pbr::render::view_transformations::depth_ndc_to_view_z;",
-            "import bevy_pbr::prepass::utils::prepass_depth;",
-            "import bevy_shader_kit::shaders::math::falloff::view_distance_fade;",
-            "import bevy_shader_kit::shaders::math::normal::tilt_normal;",
-            "import bevy_shader_kit::shaders::sdf::volume::volume_sample_world;",
-            "import bevy_shader_kit::shaders::water::body::{body_sdf, body_volume};",
-            "import bevy_shader_kit::shaders::water::caustics::{caustic_gain, caustic_pattern};",
-            "import bevy_shader_kit::shaders::water::coast::{coast, CoastWave, coast_surf_foam, coast_wave};",
-            "import bevy_shader_kit::shaders::water::detail::{detail, detail_foam, detail_slope};",
-            "import bevy_shader_kit::shaders::water::dye::{depth_blend, depth_tint, transmitted_tint};",
-            "import bevy_shader_kit::shaders::water::fft::fft_surface;",
-            "import bevy_shader_kit::shaders::water::flood::{flood_depth_at, flood_fade};",
-            "import bevy_shader_kit::shaders::water::foam::{\n    apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, foam_surface_tint, foam_web, shore_edge_mask, shore_foam_lip,\n};",
-            "import bevy_shader_kit::shaders::water::optics::{sky_reflection, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};",
-            "import bevy_shader_kit::shaders::water::refract::{refracted_probe, refracted_uv};",
-            "import bevy_shader_kit::shaders::water::ripples::{ripple_foam_edge, ripple_slope};",
-            "import bevy_shader_kit::shaders::water::terrain::{terrain_height_at, terrain_spill_at};",
-            "import bevy_shader_kit::shaders::water::types::{WaterContext, water};",
-            "import bevy_shader_kit::shaders::water::wake::wake_effects;",
-        ],
-        declarations: vec![
-            "const WATER_VIEW_FADE_RANGE: f32 = 60.0;",
-        ],
+        imports: imports
+            .into_iter()
+            .map(|line| line.replace("package::", "bevy_shader_kit::"))
+            .collect(),
+        declarations: body[..entry_at]
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect(),
         shader_defs: Vec::new(),
         entry: WATER_FRAGMENT_ENTRY,
         segments: water_body(WATER_SHADER_SOURCE),
@@ -638,8 +619,8 @@ mod tests {
     fn test_blueprint() -> ShaderBlueprint {
         ShaderBlueprint {
             name: "test",
-            imports: vec!["import base::thing::thing_fn;"],
-            declarations: vec!["const BASE: f32 = 1.0;"],
+            imports: vec!["import base::thing::thing_fn;".to_string()],
+            declarations: vec!["const BASE: f32 = 1.0;".to_string()],
             shader_defs: vec![ShaderDefVal::Bool("KEEP".into(), true)],
             entry: "fn fragment() {",
             segments: vec![

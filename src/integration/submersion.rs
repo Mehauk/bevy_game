@@ -1,10 +1,9 @@
 use avian3d::prelude::Position;
 use bevy::prelude::*;
 
-use world_water::{FloodField, SeaState};
-
 use crate::character::{Character, CharacterSystems, SubmersionState};
-use crate::terrain::Terrain;
+
+use super::WaterProbe;
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(
@@ -14,16 +13,13 @@ pub(super) fn register(app: &mut App) {
 }
 
 fn sync_submersion(
-    time: Res<Time<Virtual>>,
-    sea_state: Res<SeaState>,
-    flood: Res<FloodField>,
-    terrain: Res<Terrain>,
+    probe: WaterProbe,
     mut characters: Query<(Option<&Position>, &Transform, &mut SubmersionState), With<Character>>,
 ) {
-    let now = time.elapsed_secs();
+    let now = probe.now();
     for (position, transform, mut submersion) in &mut characters {
         let at = position.map(|position| position.0).unwrap_or(transform.translation);
-        let surface = flood.surface_at(&sea_state, &*terrain, at.x, at.z, now);
+        let surface = probe.surface(at.x, at.z, now);
         let measured = SubmersionState::measure(surface, at.y);
         if submersion.depth != measured.depth || submersion.water_height != measured.water_height {
             *submersion = measured;
@@ -35,7 +31,9 @@ fn sync_submersion(
 mod tests {
     use super::*;
     use crate::character::{CAPSULE_TOTAL_HEIGHT, FEET_OFFSET};
+    use crate::terrain::Terrain;
     use bevy::time::TimeUpdateStrategy;
+    use world_water::{FloodField, SeaState};
 
     fn measure_at(center_y: f32, sea_level: f32) -> SubmersionState {
         let mut app = App::new();

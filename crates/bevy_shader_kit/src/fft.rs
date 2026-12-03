@@ -365,8 +365,7 @@ impl FftSwellField {
     }
 
     pub fn height_at(&self, x: f32, z: f32, time: f32) -> f32 {
-        let drift = self.offset_at(x, z, time);
-        self.offset_at(x - drift.x, z - drift.z, time).y
+        crate::water::gerstner_height(|x, z| self.offset_at(x, z, time), x, z)
     }
 }
 
@@ -578,10 +577,14 @@ pub struct FftBakeReceiver {
 }
 
 pub fn bake_water_bands() -> (FftBakedBand, FftBakedBand) {
-    (
-        bake_band(&FftBandConfig::SWELL),
-        bake_band(&FftBandConfig::CHOP),
-    )
+    std::thread::scope(|scope| {
+        let swell = scope.spawn(|| bake_band(&FftBandConfig::SWELL));
+        let chop = scope.spawn(|| bake_band(&FftBandConfig::CHOP));
+        (
+            swell.join().expect("the swell bake must not panic"),
+            chop.join().expect("the chop bake must not panic"),
+        )
+    })
 }
 
 pub fn spawn_fft_bake() -> FftBakeReceiver {

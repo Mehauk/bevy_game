@@ -14,9 +14,14 @@ fn fine_ripples(p: vec2<f32>) -> f32 {
     return primary * 0.7 + secondary * 0.3;
 }
 
-fn fine_height(p: vec2<f32>) -> f32 {
-    let grain = value_noise_2d(rot2(p, 0.7) * FINE_GRAIN);
-    return fine_ripples(p) * 0.7 + grain * 0.06;
+fn fine_grain(p: vec2<f32>) -> f32 {
+    let a = value_noise_2d(rot2(p, 0.7) * FINE_GRAIN);
+    let b = value_noise_2d(rot2(p, -0.9) * FINE_GRAIN * 1.17);
+    return mix(a, b, 0.5);
+}
+
+fn fine_height(p: vec2<f32>, ridges: f32) -> f32 {
+    return fine_ripples(p) * ridges + fine_grain(p) * 0.06;
 }
 
 fn shell_speck(p: vec2<f32>) -> f32 {
@@ -27,16 +32,16 @@ fn shell_speck(p: vec2<f32>) -> f32 {
     return smoothstep(0.22, 0.05, dist) * present;
 }
 
-fn sand_fine(p: vec2<f32>) -> SurfaceDetail {
-    let delta = 0.05;
-    let h = fine_height(p);
-    let hx = fine_height(p + vec2<f32>(delta, 0.0));
-    let hz = fine_height(p + vec2<f32>(0.0, delta));
+fn sand_fine(p: vec2<f32>, ridges: f32) -> SurfaceDetail {
+    let delta = max(0.05, fwidth(p.x) + fwidth(p.y));
+    let h = fine_height(p, ridges);
+    let hx = fine_height(p + vec2<f32>(delta, 0.0), ridges);
+    let hz = fine_height(p + vec2<f32>(0.0, delta), ridges);
     let fade = grain_fade(p, FINE_GRAIN);
     var d: SurfaceDetail;
     d.normal = slope_from_heights(h, hx, hz, delta, fade);
     d.height = h;
     d.ao = 1.0 - (1.0 - smoothstep(0.15, 0.75, h)) * 0.18;
-    d.tone = mix(value_noise_2d(p * 0.35), shell_speck(p), 0.5);
+    d.tone = mix(value_noise_2d(p * 0.35), shell_speck(p) * fade, 0.5);
     return d;
 }

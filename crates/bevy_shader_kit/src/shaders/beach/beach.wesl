@@ -24,6 +24,7 @@ struct BeachSand {
     parallax: f32,
     sun_direction: vec4<f32>,
     sparkle_size: f32,
+    ripple_strength: f32,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
@@ -41,11 +42,11 @@ var<uniform> wetness: Wetness;
 fn sand_detail(p: vec2<f32>) -> SurfaceDetail {
     var d: SurfaceDetail;
     if (sand.helper == 1u) {
-        d = sand_coarse(p);
+        d = sand_coarse(p, sand.ripple_strength);
     } else if (sand.helper == 2u) {
         d = sand_gritty(p);
     } else {
-        d = sand_fine(p);
+        d = sand_fine(p, sand.ripple_strength);
     }
     if (sand.mud_amount > 0.0) {
         d = detail_fill(d, mud_silt(p), sand.mud_amount);
@@ -94,12 +95,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     out.color = apply_pbr_lighting(pbr_input);
     if (sand.sparkle > 0.0 && sand.sun_direction.w > 0.0) {
         let cell = floor(p * sand.sparkle_size);
+        let sparkle_fade = grain_fade(p, sand.sparkle_size);
         let tilt = vec2<f32>(hash21(cell + vec2<f32>(3.7, 11.3)), hash21(cell + vec2<f32>(7.1, 2.9))) - 0.5;
         let facet = normalize(pbr_input.N + vec3<f32>(tilt.x, 0.0, tilt.y) * 0.5);
         let glint_dir = normalize(pbr_input.V + sand.sun_direction.xyz);
         let glint = pow(max(dot(facet, glint_dir), 0.0), 160.0);
         let lit = step(0.94, hash21(cell));
-        let glint_radiance = vec3<f32>(1.0) * (glint * lit * sand.sparkle * sand.sun_direction.w * 0.05 * fade * (1.0 - film));
+        let glint_radiance = vec3<f32>(1.0) * (glint * lit * sand.sparkle * sand.sun_direction.w * 0.05 * sparkle_fade * (1.0 - film));
         out.color = vec4<f32>(out.color.rgb + glint_radiance, out.color.a);
     }
     out.color = surface_debug_overlay(out.color, world);

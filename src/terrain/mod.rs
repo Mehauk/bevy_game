@@ -19,7 +19,7 @@ mod grid;
 mod splines;
 
 pub use beach::BeachSurface;
-use beach::{set_beach, sync_beach_sun};
+use beach::{set_beach, set_beach_ridges, sync_beach_sun};
 
 pub(crate) use atmosphere::SkyBox;
 pub use atmosphere::{SkyColors, SkyGloom, TerrainFog};
@@ -113,6 +113,11 @@ impl Plugin for TerrainPlugin {
             app,
             "Paint a beach preset on the terrain: <preset|off>",
             set_beach
+        );
+        command!(
+            app,
+            "Set the beach ridge strength: <0..2>",
+            set_beach_ridges
         );
         debug_info!(app, "Chunks", chunk_debug_info);
         debug_view!(app, "chunks", "Chunk grid painted on the terrain surface");

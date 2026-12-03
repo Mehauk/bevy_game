@@ -75,6 +75,29 @@ pub(crate) fn set_beach(
     output.set(format!("beach: {name}"));
 }
 
+pub(crate) fn set_beach_ridges(
+    args: Res<CommandArgs>,
+    mut output: ResMut<CommandOutput>,
+    surface: Res<BeachSurface>,
+    mut materials: ResMut<Assets<BeachMaterial>>,
+) {
+    let Some(strength) = args.get_f32(0) else {
+        output.set("Usage: beach_ridges <strength 0..2>");
+        return;
+    };
+    let Some(handle) = surface.material.as_ref() else {
+        output.set("no beach painted; use set_beach first");
+        return;
+    };
+    let Some(mut material) = materials.get_mut(handle) else {
+        output.set("beach material missing");
+        return;
+    };
+    let clamped = strength.clamp(0.0, 2.0);
+    material.extension.sand.ripple_strength = clamped;
+    output.set(format!("beach ridges: {clamped:.2}"));
+}
+
 pub(crate) fn sync_beach_sun(
     lights: Query<(&GlobalTransform, &DirectionalLight), With<SunLight>>,
     surface: Res<BeachSurface>,
@@ -135,6 +158,7 @@ mod tests {
             ));
         }
         command!(app, "d", set_beach);
+        command!(app, "d", set_beach_ridges);
         app
     }
 
@@ -209,6 +233,37 @@ mod tests {
             beach_handle(&app),
             app.world().resource::<BeachSurface>().material,
             "every chunk carries the resource's current material"
+        );
+    }
+
+    #[test]
+    fn ridges_adjust_the_painted_material() {
+        let mut app = beach_app();
+        run(&mut app, vec!["sandy".into()]);
+        let system_id = app
+            .world()
+            .resource::<CommandRegistry>()
+            .find_command("set_beach_ridges")
+            .expect("the command is registered")
+            .system_id;
+        *app.world_mut().resource_mut::<CommandArgs>() = CommandArgs {
+            args: vec!["0.2".to_string()],
+        };
+        app.world_mut().run_system(system_id).unwrap();
+        let handle = app
+            .world()
+            .resource::<BeachSurface>()
+            .material
+            .clone()
+            .expect("a beach is painted");
+        let material = app
+            .world()
+            .resource::<Assets<BeachMaterial>>()
+            .get(&handle)
+            .expect("the painted material exists");
+        assert!(
+            (material.extension.sand.ripple_strength - 0.2).abs() < 1e-6,
+            "the ridge strength lands on the live material"
         );
     }
 

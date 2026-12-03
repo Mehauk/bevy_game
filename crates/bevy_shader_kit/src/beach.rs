@@ -26,6 +26,7 @@ pub struct BeachSand {
     pub parallax: f32,
     pub sun_direction: Vec4,
     pub sparkle_size: f32,
+    pub ripple_strength: f32,
 }
 
 impl BeachSand {
@@ -42,6 +43,7 @@ impl BeachSand {
         parallax: 0.02,
         sun_direction: Vec4::new(0.0, 1.0, 0.0, 0.0),
         sparkle_size: 26.0,
+        ripple_strength: 0.5,
     };
 }
 
@@ -103,6 +105,7 @@ impl BeachPreset {
             sand: BeachSand {
                 helper: SAND_FINE,
                 sparkle: 0.6,
+                ripple_strength: 0.45,
                 palette_low: Vec4::new(0.62, 0.57, 0.48, 1.0),
                 palette_high: Vec4::new(0.80, 0.76, 0.66, 1.0),
                 ao_strength: 0.35,
@@ -161,6 +164,7 @@ impl BeachPreset {
             sand: BeachSand {
                 helper: SAND_FINE,
                 sparkle: 0.15,
+                ripple_strength: 0.45,
                 palette_low: Vec4::new(0.16, 0.06, 0.04, 1.0),
                 palette_high: Vec4::new(0.30, 0.12, 0.08, 1.0),
                 ao_strength: 0.4,
@@ -182,6 +186,7 @@ impl BeachPreset {
                 grain_strength: 1.3,
                 sparkle: 0.9,
                 sparkle_size: 20.0,
+                ripple_strength: 0.0,
                 palette_low: Vec4::new(0.022, 0.022, 0.024, 1.0),
                 palette_high: Vec4::new(0.046, 0.046, 0.050, 1.0),
                 ao_strength: 0.8,

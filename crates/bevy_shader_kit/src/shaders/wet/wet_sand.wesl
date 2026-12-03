@@ -4,19 +4,12 @@ import bevy_pbr::render::pbr_functions::{alpha_discard, apply_pbr_lighting, main
 import package::shaders::debug::surface_debug::surface_debug_overlay;
 import package::shaders::noise::value2d::value_noise_2d;
 import package::shaders::math::field2d::{WorldField, field2d_sample_r};
+import package::shaders::wet::wetness_types::Wetness;
 
 const SAND_GRAIN_SCALE: f32 = 6.0;
 const SAND_RIPPLE_SCALE: f32 = 1.4;
 const SAND_GRAIN: f32 = 0.14;
 const SAND_RIPPLE: f32 = 0.1;
-
-struct Wetness {
-    height: f32,
-    feather: f32,
-    darkening: f32,
-    wet_roughness: f32,
-    map_gain: f32,
-}
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
 var<uniform> wetness: Wetness;

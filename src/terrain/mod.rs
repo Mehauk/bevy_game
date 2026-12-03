@@ -11,11 +11,15 @@ use crate::{
 };
 
 mod atmosphere;
+mod beach;
 mod chunks;
 mod erosion;
 mod generator;
 mod grid;
 mod splines;
+
+pub use beach::BeachSurface;
+use beach::{set_beach, sync_beach_sun};
 
 pub(crate) use atmosphere::SkyBox;
 pub use atmosphere::{SkyColors, SkyGloom, TerrainFog};
@@ -63,6 +67,7 @@ impl Plugin for TerrainPlugin {
             .init_resource::<Terrain>()
             .init_resource::<SkyColors>()
             .init_resource::<TerrainViewer>()
+            .init_resource::<BeachSurface>()
             .add_plugins((
                 MaterialPlugin::<WetSandMaterial>::default(),
                 MaterialPlugin::<SkyMaterial>::default(),
@@ -84,6 +89,7 @@ impl Plugin for TerrainPlugin {
                     sync_chunk_colliders,
                     attach_finished_chunk_meshes,
                     sync_spawn_ground_height,
+                    sync_beach_sun,
                 ),
             );
 
@@ -103,6 +109,11 @@ impl Plugin for TerrainPlugin {
             set_terrain_generator
         );
         command!(app, "Regenerate the terrain", regenerate_terrain);
+        command!(
+            app,
+            "Paint a beach preset on the terrain: <preset|off>",
+            set_beach
+        );
         debug_info!(app, "Chunks", chunk_debug_info);
         debug_view!(app, "chunks", "Chunk grid painted on the terrain surface");
         debug_view!(app, "lod", "Chunk LOD regions painted on the terrain surface");

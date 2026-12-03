@@ -281,8 +281,10 @@ pub(super) fn attach_finished_chunk_meshes(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     surface: Res<TerrainSurfaceMaterial>,
+    beach: Option<Res<super::beach::BeachSurface>>,
     mut pending: Query<(Entity, &mut ChunkMeshTask, &mut TerrainChunk)>,
 ) {
+    let beach_material = beach.as_deref().and_then(|beach| beach.material.clone());
     for (entity, mut pending, mut chunk) in &mut pending {
         let Some(mesh) = finished_mesh(&mut pending.task) else {
             continue;
@@ -290,10 +292,14 @@ pub(super) fn attach_finished_chunk_meshes(
         chunk.lod = pending.lod;
         chunk.flags = pending.flags;
         chunk.revision = pending.revision;
-        commands.entity(entity).remove::<ChunkMeshTask>().insert((
-            Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(surface.material.clone()),
-        ));
+        let mut entity_commands = commands.entity(entity);
+        entity_commands
+            .remove::<ChunkMeshTask>()
+            .insert(Mesh3d(meshes.add(mesh)));
+        match &beach_material {
+            Some(handle) => entity_commands.insert(MeshMaterial3d(handle.clone())),
+            None => entity_commands.insert(MeshMaterial3d(surface.material.clone())),
+        };
     }
 }
 

@@ -49,7 +49,7 @@ impl Default for TimeOfDay {
     fn default() -> Self {
         Self {
             hour: 12.0,
-            day_length_secs: 240.0,
+            day_length_secs: 24000.0,
             enabled: true,
         }
     }
@@ -74,7 +74,11 @@ fn daylight_factor(sun_dir: Vec3) -> f32 {
 }
 
 fn lerp_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> Color {
-    Color::srgb(lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t))
+    Color::srgb(
+        lerp(a[0], b[0], t),
+        lerp(a[1], b[1], t),
+        lerp(a[2], b[2], t),
+    )
 }
 
 fn linear_rgb(color: Color) -> Vec3 {
@@ -260,8 +264,12 @@ pub(super) fn set_day_length(
     mut tod: ResMut<TimeOfDay>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(secs) = arg_f32(&args, &mut output, 0, "Usage: set_day_length <seconds per day>")
-    else {
+    let Some(secs) = arg_f32(
+        &args,
+        &mut output,
+        0,
+        "Usage: set_day_length <seconds per day>",
+    ) else {
         return;
     };
     if secs <= 0.0 {
@@ -289,7 +297,10 @@ pub(super) fn toggle_atmospheric_fog(mut terrain_fog: ResMut<TerrainFog>) {
 }
 
 pub(super) fn toggle_fog_light_influence(mut terrain_fog: ResMut<TerrainFog>) {
-    toggle_fog_alpha(&mut terrain_fog.0.directional_light_color, DEFAULT_FOG_LIGHT_ALPHA);
+    toggle_fog_alpha(
+        &mut terrain_fog.0.directional_light_color,
+        DEFAULT_FOG_LIGHT_ALPHA,
+    );
 }
 
 #[cfg(test)]
@@ -487,14 +498,19 @@ mod tests {
     }
 
     #[test]
-    fn gloom_greys_the_distance_without_washing_it_out() {        let daylight = Color::srgb(0.35, 0.48, 0.66);
+    fn gloom_greys_the_distance_without_washing_it_out() {
+        let daylight = Color::srgb(0.35, 0.48, 0.66);
         let overcast = dim(daylight, 1.0);
         assert!(
             overcast.to_linear().to_vec3().length() < daylight.to_linear().to_vec3().length(),
             "a storm darkens the distance"
         );
         assert_eq!(overcast.alpha(), daylight.alpha(), "fog stays switched on");
-        assert_eq!(dim(daylight, 0.0), daylight, "clear weather changes nothing");
+        assert_eq!(
+            dim(daylight, 0.0),
+            daylight,
+            "clear weather changes nothing"
+        );
     }
 
     #[test]
@@ -510,14 +526,24 @@ mod tests {
     fn a_faded_fog_counts_as_off() {
         let mut color = Color::srgba(0.1, 0.2, 0.3, FOG_ON_THRESHOLD / 2.0);
         toggle_fog_alpha(&mut color, DEFAULT_FOG_ALPHA);
-        assert_eq!(color.alpha(), DEFAULT_FOG_ALPHA, "a near-zero alpha must toggle back on");
+        assert_eq!(
+            color.alpha(),
+            DEFAULT_FOG_ALPHA,
+            "a near-zero alpha must toggle back on"
+        );
     }
 
     #[test]
     fn noon_is_overhead_and_midnight_is_below() {
         assert!(sun_direction(12.0).y > 0.9, "the sun sits high at noon");
-        assert!(sun_direction(0.0).y < -0.5, "the sun is well below at midnight");
-        assert!(sun_direction(6.0).y.abs() < 0.3, "sunrise sits on the horizon");
+        assert!(
+            sun_direction(0.0).y < -0.5,
+            "the sun is well below at midnight"
+        );
+        assert!(
+            sun_direction(6.0).y.abs() < 0.3,
+            "sunrise sits on the horizon"
+        );
     }
 
     #[test]
@@ -536,7 +562,10 @@ mod tests {
             enabled: true,
         };
         tod.advance(0.2);
-        assert!(tod.hour < 1.0, "23.9 + a tenth of a day wraps to just past midnight");
+        assert!(
+            tod.hour < 1.0,
+            "23.9 + a tenth of a day wraps to just past midnight"
+        );
     }
 
     #[test]

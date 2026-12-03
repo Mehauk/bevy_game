@@ -1,10 +1,10 @@
 use bevy::prelude::*;
-use bevy_shader_kit::{WaterMaterial, WetSandMaterial, WorldField};
+use bevy_shader_kit::{BeachMaterial, WaterMaterial, WetSandMaterial, WorldField};
 use world_water::{
     FieldUpdate, FloodField, ScalarFieldUpload, SeaState, WaterSurface, WetSandSurface,
 };
 
-use crate::terrain::Terrain;
+use crate::terrain::{BeachSurface, Terrain};
 use crate::utils::registry::commands::{
     CommandAppExt, CommandArgs, CommandOutput, arg_f32, command,
 };
@@ -25,7 +25,15 @@ pub(super) fn register(app: &mut App) {
             FixedUpdate,
             (reset_flood_field, rain_falls, river_inflow, step_flood_field).chain(),
         )
-        .add_systems(Update, (upload_flood_depth, upload_flood_wetness).chain());
+        .add_systems(
+            Update,
+            (
+                upload_flood_depth,
+                upload_flood_wetness,
+                sync_beach_wetness,
+            )
+                .chain(),
+        );
 
     command!(app, "Pour water onto the land: <x> <z> [depth]", pour);
     command!(app, "Rain on the land in mm/s, 0 to stop: <rate>", rain);
@@ -102,30 +110,65 @@ fn upload_flood_depth(
 fn upload_flood_wetness(
     field: Res<FloodField>,
     surface: Option<Res<WetSandSurface>>,
+    beach: Option<Res<BeachSurface>>,
     mut sand_materials: ResMut<Assets<WetSandMaterial>>,
+    mut beach_materials: ResMut<Assets<BeachMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut upload: Local<ScalarFieldUpload>,
 ) {
     if !field.is_simulated() || upload.is_current(field.revision()) {
         return;
     }
-    let Some(surface) = surface else {
+    let beach_material = beach.as_deref().and_then(|beach| beach.material.clone());
+    if surface.is_none() && beach_material.is_none() {
         return;
-    };
+    }
     let Some(update) = upload.sync(field.revision(), field.resolution, field.wetness(), &mut images)
     else {
         return;
     };
-    let FieldUpdate::Fresh(handle) = update else {
-        return;
+    let handle = match update {
+        FieldUpdate::Fresh(handle) | FieldUpdate::Existing(handle) => handle,
     };
-    if let Some(mut material) = sand_materials.get_mut(&surface.material) {
-        material.extension.wetness_field = WorldField {
-            bounds_min: field.bounds_min,
-            inv_size: field.inv_size,
-        };
+    let world_field = WorldField {
+        bounds_min: field.bounds_min,
+        inv_size: field.inv_size,
+    };
+    if let Some(surface) = surface
+        && let Some(mut material) = sand_materials.get_mut(&surface.material)
+    {
+        material.extension.wetness_field = world_field;
+        material.extension.wetness_map = handle.clone();
+    }
+    if let Some(handle_for_beach) = beach_material
+        && let Some(mut material) = beach_materials.get_mut(&handle_for_beach)
+    {
+        material.extension.wetness_field = world_field;
         material.extension.wetness_map = handle;
     }
+}
+
+fn sync_beach_wetness(
+    sea_state: Res<SeaState>,
+    beach: Option<Res<BeachSurface>>,
+    mut materials: ResMut<Assets<BeachMaterial>>,
+) {
+    let Some(handle) = beach
+        .as_deref()
+        .and_then(|beach| beach.material.clone())
+    else {
+        return;
+    };
+    let Some(mut material) = materials.get_mut(&handle) else {
+        return;
+    };
+    let enabled = sea_state.wetness_enabled;
+    material.extension.wetness.height = if enabled {
+        sea_state.wetness_height
+    } else {
+        f32::MIN
+    };
+    material.extension.wetness.map_gain = if enabled { 1.0 } else { 0.0 };
 }
 
 fn pour(

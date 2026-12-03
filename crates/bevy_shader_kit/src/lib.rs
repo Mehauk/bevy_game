@@ -7,6 +7,7 @@ use bevy::{
 };
 
 pub mod bake;
+pub mod beach;
 pub mod catalog;
 pub mod compose;
 pub mod debug;
@@ -24,6 +25,7 @@ pub mod wet;
 pub mod math;
 
 pub use bake::{GpuBakeSdfRequest, GpuSdfBakePlugin, SdfBakeQueue, uninit_sdf_image};
+pub use beach::{BeachExt, BeachMaterial, BeachPreset, BeachSand, SAND_COARSE, SAND_FINE, SAND_GRITTY};
 pub use grid::WorldGridSpec;
 pub use math::{lerp, smoothstep};
 pub use fft::{
@@ -75,6 +77,7 @@ impl Plugin for ShaderKitPlugin {
 
         app.add_plugins(GpuSdfBakePlugin)
             .add_plugins(MaterialPlugin::<WaterMaterial>::default())
+            .add_plugins(MaterialPlugin::<BeachMaterial>::default())
             .add_plugins(PostProcessPlugin::<UnderwaterPostProcess>::default())
             .init_resource::<DynamicShaderRegistry>()
             .init_resource::<ShaderKitConfig>()

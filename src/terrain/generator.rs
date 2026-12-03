@@ -35,7 +35,11 @@ const DIAGONAL_GRADIENT: f32 = FRAC_1_SQRT_2;
 pub enum Generator {
     #[default]
     Crater,
-    Noise { seed: u32, octaves: u32, scale: f32 },
+    Noise {
+        seed: u32,
+        octaves: u32,
+        scale: f32,
+    },
 }
 
 impl Generator {
@@ -155,7 +159,11 @@ impl Default for TerrainConfig {
             mesh_subdivisions: 64,
             collider_subdivisions: 60,
             collider_radius: 120.0,
-            generator: Generator::Crater,
+            generator: Generator::Noise {
+                seed: 6,
+                octaves: 4,
+                scale: 0.01,
+            },
             grid_resolution: 512,
             erosion: ErosionConfig::default(),
             splines: Arc::new(Vec::new()),
@@ -321,18 +329,20 @@ pub(super) fn set_terrain_generator(
                     return;
                 }
             };
-            let scale = match noise_param(
-                args.args.get(3),
-                DEFAULT_NOISE_SCALE,
-                |scale| scale.is_finite() && *scale > 0.0,
-            ) {
+            let scale = match noise_param(args.args.get(3), DEFAULT_NOISE_SCALE, |scale| {
+                scale.is_finite() && *scale > 0.0
+            }) {
                 Some(scale) => scale,
                 None => {
                     output.set("Noise scale must be a finite number greater than 0");
                     return;
                 }
             };
-            Generator::Noise { seed, octaves, scale }
+            Generator::Noise {
+                seed,
+                octaves,
+                scale,
+            }
         }
         other => {
             output.set(format!(
@@ -747,7 +757,9 @@ fn index_template(lines: usize, flags: StitchFlags) -> Arc<[u32]> {
     let cache = INDEX_TEMPLATES.get_or_init(Default::default);
     let key = (lines, flags);
     {
-        let templates = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let templates = cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(template) = templates.get(&key) {
             return template.clone();
         }
@@ -865,7 +877,10 @@ mod tests {
             ),
             "the last chunk ends on the world edge"
         );
-        assert_eq!(terrain.chunk_coords().count(), count.x as usize * count.y as usize);
+        assert_eq!(
+            terrain.chunk_coords().count(),
+            count.x as usize * count.y as usize
+        );
     }
 
     #[test]
@@ -1411,7 +1426,10 @@ mod tests {
             let [rx, ry, rz] = right_positions[seam];
             let left_world = terrain.chunk_center(IVec2::new(0, 0)) + Vec2::new(lx, lz);
             let right_world = terrain.chunk_center(IVec2::new(1, 0)) + Vec2::new(rx, rz);
-            assert!(same_place(left_world, right_world), "the seam positions line up");
+            assert!(
+                same_place(left_world, right_world),
+                "the seam positions line up"
+            );
             assert_eq!(ly, ry, "the seam heights line up");
             assert_eq!(
                 left_normals[edge], right_normals[seam],

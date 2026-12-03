@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use bevy_enhanced_input::prelude::*;
 use bevy_mod_scripting::bindings::script_value::ScriptValue;
 
-use crate::utils::script_map;
+use crate::utils::script::script_map;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputCode {

@@ -8,7 +8,7 @@ use avian3d::prelude::*;
 use bevy::{prelude::*, transform::TransformSystems};
 use bevy_enhanced_input::prelude::*;
 
-use crate::utils::SpawnGroundHeight;
+use crate::utils::spawn::SpawnGroundHeight;
 use crate::utils::registry::commands::{CommandAppExt, command};
 use crate::utils::registry::debug_info::{DebugInfoAppExt, debug_info};
 

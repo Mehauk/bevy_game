@@ -21,6 +21,6 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     let gradient = pow(clamp(ray.y, 0.0, 1.0), SKY_GRADIENT_POWER);
     let glow = pow(max(dot(ray, sky.sun_direction), 0.0), SKY_SUN_POWER);
     let radiance = mix(sky.horizon, sky.zenith, gradient) + sky.sun_glow * glow;
-    out.color = vec4<f32>(view.exposure * radiance, 1.0);
+    out.color = vec4<f32>(radiance, 1.0);
     return out;
 }

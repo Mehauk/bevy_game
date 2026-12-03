@@ -16,10 +16,10 @@ use bevy_script_menus::{
     MenuManager, MenuRoot, MenuScriptingPlugin, MenuSystems, broadcast_menu_callback,
 };
 
-use crate::utils::RemapStatus;
+use crate::utils::remap_status::RemapStatus;
 use crate::utils::keys::{current_modifier_flags, modifier_map, mouse_button_name};
 use crate::utils::registry::commands::CommandHistory;
-use crate::utils::{script_str, script_str_list};
+use crate::utils::script::{script_str, script_str_list};
 
 const COPY_FLASH_SECONDS: f32 = 1.2;
 

@@ -5,7 +5,7 @@ use crate::character::spawn_translation;
 use crate::character::types::{
     Character, GroundState, MovementState, SubmersionState, horizontal_speed,
 };
-use crate::utils::SpawnGroundHeight;
+use crate::utils::spawn::SpawnGroundHeight;
 use crate::utils::registry::commands::{CommandArgs, CommandOutput};
 
 const DEFAULT_SPEED_DELTA: f32 = 2.0;
@@ -135,7 +135,7 @@ pub(crate) fn increase_character_speed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::utils::SpawnGroundHeight;
+    use crate::utils::spawn::SpawnGroundHeight;
 
     fn respawn_without_a_character() -> Option<String> {
         let mut app = App::new();

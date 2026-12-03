@@ -3,7 +3,7 @@ use bevy_enhanced_input::prelude::*;
 
 use super::{GAMEPLAY_CONTEXT, ActionContext, HotkeyLabel, MovementBinding};
 use crate::utils::keys::{binding_key_and_mods, parse_input_code, InputCode};
-use crate::utils::RemapStatus;
+use crate::utils::remap_status::RemapStatus;
 
 #[derive(Message, Clone, Debug)]
 pub struct RemapBindingMessage {

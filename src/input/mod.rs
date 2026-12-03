@@ -2,7 +2,7 @@ pub mod hotkeys;
 pub mod remap;
 mod scripting;
 
-use crate::utils::RemapStatus;
+use crate::utils::remap_status::RemapStatus;
 
 pub use hotkeys::HotkeyRegistry;
 pub use remap::RemapBindingMessage;

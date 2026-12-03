@@ -11,7 +11,7 @@ use bevy_mod_scripting::bindings::{
 use crate::utils::registry::commands::{
     CommandArgs, CommandHistory, CommandOutput, CommandRegistry, HistoryEntry, RunCommand,
 };
-use crate::utils::{script_map, script_str};
+use crate::utils::script::{script_map, script_str};
 
 const HISTORY_LIMIT: usize = 200;
 

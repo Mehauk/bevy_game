@@ -2,7 +2,7 @@ use bevy::{pbr::MaterialPlugin, prelude::*};
 use bevy_shader_kit::{SkyMaterial, WetSandMaterial};
 
 use crate::{
-    utils::SpawnGroundHeight,
+    utils::spawn::SpawnGroundHeight,
     utils::registry::{
         commands::{CommandAppExt, command},
         debug_info::{DebugInfoAppExt, debug_info},

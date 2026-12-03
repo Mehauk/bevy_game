@@ -83,6 +83,7 @@ const WAKE_KELVIN_SLOPE: f32 = 0.3541;
 const WAKE_WIDE_SLOPE: f32 = 3.0;
 const WAKE_FAST_ARM: f32 = 0.65;
 const WAKE_RUN_BOOST: f32 = 0.35;
+const WAKE_RUN_REF: f32 = 0.65;
 const WAKE_ARMS_CALM: f32 = 0.08;
 const WAKE_ARMS_RUN: f32 = 4.3;
 const WAKE_ARC_WIDTH: f32 = 0.4;
@@ -213,7 +214,7 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
     let stern_at = head.length * 0.5;
     let sternward = smoothstep(stern_at - beam * 0.35, stern_at + beam * 0.5, along);
     let trail_along = max(along - stern_at, 0.0);
-    let drive = clamp(pace / max(head.full_speed, 0.1), 0.0, 2.2);
+    let drive = clamp(pace / max(head.full_speed * WAKE_RUN_REF, 0.1), 0.0, 3.0);
     let run = 1.0 + WAKE_RUN_BOOST * drive;
     let k = min(WAKE_GRAVITY / max(pace * pace, 0.25), WAKE_MAX_K);
     let glow = head.gain * drive * run * fade * sternward;

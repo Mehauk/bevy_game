@@ -342,7 +342,7 @@ const WATER_SLOTS: [WaterSlot; 13] = [
     },
     WaterSlot {
         hook: ShaderHook::BodyDye,
-        default: "    @if(WATER_DYE || WATER_CAUSTICS) {\n        ctx.blend = depth_blend(ctx.depth);\n    }\n    @if(WATER_DYE) {\n        if (front) {\n            ctx.tint = depth_tint(ctx.blend);\n            let dyed = dyed_base_color(pbr_input.material.base_color.rgb, ctx.tint);\n            pbr_input.material.base_color = vec4<f32>(mix(vec3<f32>(1.0), dyed, edge_fade), pbr_input.material.base_color.a);\n        }\n    }\n",
+        default: "    @if(WATER_DYE || WATER_CAUSTICS) {\n        ctx.blend = depth_blend(ctx.depth);\n    }\n    @if(WATER_DYE) {\n        if (front) {\n            ctx.tint = depth_tint(ctx.blend);\n            let dyed = transmitted_tint(ctx.blend, ctx.tint);\n            pbr_input.material.base_color = vec4<f32>(mix(vec3<f32>(1.0), dyed, edge_fade), pbr_input.material.base_color.a);\n        }\n    }\n",
         locator: None,
     },
     WaterSlot {
@@ -352,7 +352,7 @@ const WATER_SLOTS: [WaterSlot; 13] = [
     },
     WaterSlot {
         hook: ShaderHook::FoamPattern,
-        default: "        ctx.pattern = scrolling_fbm_2d(ctx.p.xz * 2.2, water.time);\n",
+        default: "        ctx.pattern = foam_web(ctx.p.xz, water.time);\n",
         locator: None,
     },
     WaterSlot {
@@ -361,19 +361,19 @@ const WATER_SLOTS: [WaterSlot; 13] = [
         locator: None,
     },
     WaterSlot {
+        hook: ShaderHook::Caustics,
+        default: "    @if(WATER_CAUSTICS) {\n        if (front) {\n            let caustic = caustic_gain(caustic_pattern(ctx.p.xz, water.time), ctx.blend);\n            pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb * (1.0 + caustic), pbr_input.material.base_color.a);\n        }\n    }\n",
+        locator: None,
+    },
+    WaterSlot {
         hook: ShaderHook::PreLighting,
         default: "",
         locator: Some("    out.color = apply_pbr_lighting(pbr_input);\n"),
     },
     WaterSlot {
-        hook: ShaderHook::Caustics,
-        default: "    @if(WATER_CAUSTICS) {\n        let caustic = caustic_gain(caustic_pattern(ctx.p.xz, water.time), ctx.blend);\n        out.color = vec4<f32>(out.color.rgb * (1.0 + caustic), out.color.a);\n    }\n",
-        locator: None,
-    },
-    WaterSlot {
         hook: ShaderHook::PostLighting,
-        default: "",
-        locator: Some("    @if(WATER_OPTICS) {\n"),
+        default: "    if (front) {\n        let sky = sky_reflection(pbr_input.V, pbr_input.N, water.optics);\n        out.color = vec4<f32>(out.color.rgb + view.exposure * sky * edge_fade * (1.0 - ctx.foam), out.color.a);\n    }\n",
+        locator: None,
     },
     WaterSlot {
         hook: ShaderHook::VolumeOptics,
@@ -436,18 +436,16 @@ pub fn water_blueprint() -> ShaderBlueprint {
             "import bevy_pbr::prepass::utils::prepass_depth;",
             "import bevy_shader_kit::shaders::math::falloff::view_distance_fade;",
             "import bevy_shader_kit::shaders::math::normal::tilt_normal;",
-            "import bevy_shader_kit::shaders::noise::fbm2d::scrolling_fbm_2d;",
-            "import bevy_shader_kit::shaders::optics::fresnel::fresnel_schlick;",
             "import bevy_shader_kit::shaders::sdf::volume::volume_sample_world;",
             "import bevy_shader_kit::shaders::water::body::{body_sdf, body_volume};",
             "import bevy_shader_kit::shaders::water::caustics::{caustic_gain, caustic_pattern};",
             "import bevy_shader_kit::shaders::water::coast::{coast, CoastWave, coast_surf_foam, coast_wave};",
             "import bevy_shader_kit::shaders::water::detail::{detail, detail_foam, detail_slope};",
-            "import bevy_shader_kit::shaders::water::dye::{depth_blend, depth_tint, dyed_base_color};",
+            "import bevy_shader_kit::shaders::water::dye::{depth_blend, depth_tint, transmitted_tint};",
             "import bevy_shader_kit::shaders::water::fft::fft_surface;",
             "import bevy_shader_kit::shaders::water::flood::{flood_depth_at, flood_fade};",
-            "import bevy_shader_kit::shaders::water::foam::{\n    apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, shore_edge_mask, shore_foam_lip,\n};",
-            "import bevy_shader_kit::shaders::water::optics::water_volume_in_scatter;",
+            "import bevy_shader_kit::shaders::water::foam::{\n    apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, foam_web, shore_edge_mask, shore_foam_lip,\n};",
+            "import bevy_shader_kit::shaders::water::optics::{sky_reflection, water_volume_in_scatter};",
             "import bevy_shader_kit::shaders::water::refract::{refracted_probe, refracted_uv};",
             "import bevy_shader_kit::shaders::water::ripples::{ripple_foam_edge, ripple_slope};",
             "import bevy_shader_kit::shaders::water::terrain::{terrain_height_at, terrain_spill_at};",
@@ -775,7 +773,7 @@ mod tests {
     fn water_blueprint_composes_with_default_slots() {
         let composed = compose_wesl(&water_blueprint(), &[]);
         assert!(composed.source.contains("prepass_depth(in.position, 0u)"));
-        assert!(composed.source.contains("scrolling_fbm_2d(ctx.p.xz * 2.2, water.time);"));
+        assert!(composed.source.contains("foam_web(ctx.p.xz, water.time);"));
         assert!(composed.source.contains("water_volume_in_scatter(pbr_input.V"));
         assert!(composed.source.ends_with("    return out;\n}\n"));
     }

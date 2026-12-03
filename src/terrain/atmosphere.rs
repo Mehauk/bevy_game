@@ -1,24 +1,42 @@
 use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::prelude::*;
+use bevy_shader_kit::{SkyAtmosphere, SkyExt, SkyMaterial};
 
 use crate::utils::math::{ease, lerp};
 use crate::utils::registry::commands::{CommandArgs, CommandOutput};
 
-const DAY_SKY: [f32; 3] = [0.53, 0.53, 0.53];
-const NIGHT_SKY: [f32; 3] = [0.04, 0.06, 0.11];
+const DAY_ZENITH: [f32; 3] = [0.16, 0.36, 0.72];
+const NIGHT_ZENITH: [f32; 3] = [0.02, 0.03, 0.07];
 const DAY_FOG: [f32; 3] = [0.35, 0.48, 0.66];
 const NIGHT_FOG: [f32; 3] = [0.05, 0.07, 0.13];
 const DAY_SUN: [f32; 3] = [0.98, 0.95, 0.82];
 const NIGHT_SUN: [f32; 3] = [0.45, 0.55, 0.8];
+const DUSK_SUN: [f32; 3] = [1.0, 0.52, 0.24];
 const FOG_SUN: [f32; 3] = [1.0, 0.95, 0.85];
 const DAY_ILLUMINANCE: f32 = 12000.0;
 const NIGHT_ILLUMINANCE: f32 = 150.0;
 const SUN_SHADE: f32 = 0.55;
 const FOG_SHADE: f32 = 0.15;
 const FOG_GREY: f32 = 0.85;
+const SKY_SUN_GLOW: f32 = 0.9;
 
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Default)]
 pub struct SkyGloom(pub f32);
+
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct SkyColors {
+    pub zenith: Vec3,
+    pub horizon: Vec3,
+}
+
+impl Default for SkyColors {
+    fn default() -> Self {
+        Self {
+            zenith: linear(DAY_ZENITH),
+            horizon: linear(DAY_FOG),
+        }
+    }
+}
 
 #[derive(Resource)]
 pub struct TimeOfDay {
@@ -59,6 +77,19 @@ fn lerp_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> Color {
     Color::srgb(lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t))
 }
 
+fn linear_rgb(color: Color) -> Vec3 {
+    color.to_linear().to_vec3()
+}
+
+fn linear(rgb: [f32; 3]) -> Vec3 {
+    linear_rgb(Color::srgb(rgb[0], rgb[1], rgb[2]))
+}
+
+fn sun_glow(daylight: f32, shade: f32) -> Vec3 {
+    linear_rgb(lerp_rgb(DUSK_SUN, DAY_SUN, daylight))
+        * (SKY_SUN_GLOW * daylight * (1.0 - FOG_SHADE * shade))
+}
+
 #[derive(Component)]
 pub(crate) struct SunLight;
 
@@ -86,7 +117,7 @@ pub(crate) struct SkyBox;
 pub(super) fn setup_atmosphere(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut sky_materials: ResMut<Assets<SkyMaterial>>,
 ) {
     let cascade_shadow_config = CascadeShadowConfigBuilder {
         first_cascade_far_bound: 25.0,
@@ -111,11 +142,12 @@ pub(super) fn setup_atmosphere(
     commands.spawn((
         SkyBox,
         Mesh3d(meshes.add(Cuboid::new(2.0, 1.0, 1.0))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Srgba::hex("888888").unwrap().into(),
-            unlit: true,
-            cull_mode: None,
-            ..default()
+        MeshMaterial3d(sky_materials.add(SkyMaterial {
+            base: StandardMaterial {
+                cull_mode: None,
+                ..default()
+            },
+            extension: SkyExt::default(),
         })),
         Transform::from_scale(Vec3::splat(600.0)),
         NotShadowCaster,
@@ -146,7 +178,7 @@ fn dim(color: Color, gloom: f32) -> Color {
     if gloom <= 0.0 {
         return color;
     }
-    let rgb = color.to_linear().to_vec3();
+    let rgb = linear_rgb(color);
     let grey = rgb.dot(Vec3::splat(1.0 / 3.0));
     let shaded = rgb.lerp(Vec3::splat(grey), FOG_GREY * gloom) * (1.0 - FOG_SHADE * gloom);
     Color::linear_rgb(shaded.x, shaded.y, shaded.z).with_alpha(color.alpha())
@@ -156,8 +188,9 @@ pub(super) fn apply_time_of_day(
     tod: Res<TimeOfDay>,
     gloom: Res<SkyGloom>,
     mut sun: Query<(&mut Transform, &mut DirectionalLight), With<SunLight>>,
-    sky: Option<Single<&MeshMaterial3d<StandardMaterial>, With<SkyBox>>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    sky: Option<Single<&MeshMaterial3d<SkyMaterial>, With<SkyBox>>>,
+    mut sky_materials: ResMut<Assets<SkyMaterial>>,
+    mut sky_colors: ResMut<SkyColors>,
     mut fog: ResMut<TerrainFog>,
     mut applied: Local<Option<(f32, f32)>>,
 ) {
@@ -179,13 +212,22 @@ pub(super) fn apply_time_of_day(
             lerp(NIGHT_ILLUMINANCE, DAY_ILLUMINANCE, daylight) * (1.0 - SUN_SHADE * shade);
     }
 
-    if let Some(sky_mat) = sky.map(|sky| sky.0.id())
-        && let Some(mut mat) = materials.get_mut(sky_mat)
+    let horizon = dim(lerp_rgb(NIGHT_FOG, DAY_FOG, daylight), shade);
+    sky_colors.horizon = linear_rgb(horizon);
+    sky_colors.zenith = linear_rgb(dim(lerp_rgb(NIGHT_ZENITH, DAY_ZENITH, daylight), shade));
+
+    if let Some(handle) = sky.map(|sky| sky.0.id())
+        && let Some(mut mat) = sky_materials.get_mut(handle)
     {
-        mat.base_color = lerp_rgb(NIGHT_SKY, DAY_SKY, daylight);
+        mat.extension.atmosphere = SkyAtmosphere {
+            zenith: sky_colors.zenith,
+            horizon: sky_colors.horizon,
+            sun_direction: dir,
+            sun_glow: sun_glow(daylight, shade),
+        };
     }
 
-    fog.0.color = dim(lerp_rgb(NIGHT_FOG, DAY_FOG, daylight), shade).with_alpha(fog_alpha);
+    fog.0.color = horizon.with_alpha(fog_alpha);
     fog.0.directional_light_color =
         dim(Color::srgb(FOG_SUN[0], FOG_SUN[1], FOG_SUN[2]), shade).with_alpha(light_alpha);
 }
@@ -259,7 +301,8 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<TerrainFog>()
-            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<SkyColors>()
+            .init_resource::<Assets<SkyMaterial>>()
             .insert_resource(SkyGloom(gloom))
             .insert_resource(TimeOfDay {
                 hour: 12.0,
@@ -367,9 +410,85 @@ mod tests {
         );
     }
 
+    fn sky_at(hour: f32, gloom: f32) -> SkyColors {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<TerrainFog>()
+            .init_resource::<SkyColors>()
+            .init_resource::<Assets<SkyMaterial>>()
+            .insert_resource(SkyGloom(gloom))
+            .insert_resource(TimeOfDay {
+                hour,
+                day_length_secs: 240.0,
+                enabled: false,
+            })
+            .add_systems(Update, apply_time_of_day);
+        app.update();
+        *app.world().resource::<SkyColors>()
+    }
+
     #[test]
-    fn gloom_greys_the_distance_without_washing_it_out() {
-        let daylight = Color::srgb(0.35, 0.48, 0.66);
+    fn the_reflected_horizon_is_the_fogged_distance() {
+        let (mut app, _) = noon_sky(0.0);
+        app.update();
+        let fog = linear_rgb(app.world().resource::<TerrainFog>().0.color);
+        assert_eq!(
+            app.world().resource::<SkyColors>().horizon,
+            fog,
+            "the water mirrors the very colour the distance fades into"
+        );
+    }
+
+    #[test]
+    fn the_zenith_is_a_deeper_blue_than_the_horizon() {
+        let sky = sky_at(12.0, 0.0);
+        assert!(
+            sky.zenith.z > sky.horizon.z,
+            "overhead is deeper, got {:?} over {:?}",
+            sky.zenith,
+            sky.horizon
+        );
+        assert!(
+            sky.zenith.x < sky.horizon.x,
+            "and carries none of the horizon haze"
+        );
+    }
+
+    #[test]
+    fn a_storm_greys_the_sky_the_sea_mirrors() {
+        let clear = sky_at(12.0, 0.0);
+        let overcast = sky_at(12.0, 1.0);
+        assert!(
+            overcast.zenith.length() < clear.zenith.length(),
+            "cloud dims the sky as well as the distance"
+        );
+    }
+
+    #[test]
+    fn night_is_noon_nowhere_in_the_sky() {
+        let noon = sky_at(12.0, 0.0);
+        let midnight = sky_at(0.0, 0.0);
+        assert!(
+            midnight.zenith.length() * 10.0 < noon.zenith.length(),
+            "the sky goes dark, {:?} against {:?}",
+            midnight.zenith,
+            noon.zenith
+        );
+    }
+
+    #[test]
+    fn the_sky_glows_only_while_the_sun_is_up() {
+        let noon = sun_glow(daylight_factor(sun_direction(12.0)), 0.0).length();
+        let midnight = sun_glow(daylight_factor(sun_direction(0.0)), 0.0).length();
+        assert!(noon > 0.3, "the midday sky carries the sun, got {noon}");
+        assert!(
+            midnight * 50.0 < noon,
+            "and the night sky does not, got {midnight}"
+        );
+    }
+
+    #[test]
+    fn gloom_greys_the_distance_without_washing_it_out() {        let daylight = Color::srgb(0.35, 0.48, 0.66);
         let overcast = dim(daylight, 1.0);
         assert!(
             overcast.to_linear().to_vec3().length() < daylight.to_linear().to_vec3().length(),

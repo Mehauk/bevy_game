@@ -7,20 +7,18 @@ import bevy_pbr::render::view_transformations::depth_ndc_to_view_z;
 import bevy_pbr::prepass::utils::prepass_depth;
 import package::shaders::math::falloff::view_distance_fade;
 import package::shaders::math::normal::tilt_normal;
-import package::shaders::noise::fbm2d::scrolling_fbm_2d;
-import package::shaders::optics::fresnel::fresnel_schlick;
 import package::shaders::sdf::volume::volume_sample_world;
 import package::shaders::water::body::{body_sdf, body_volume};
 import package::shaders::water::caustics::{caustic_gain, caustic_pattern};
 import package::shaders::water::coast::{coast, CoastWave, coast_surf_foam, coast_wave};
 import package::shaders::water::detail::{detail, detail_foam, detail_slope};
-import package::shaders::water::dye::{depth_blend, depth_tint, dyed_base_color};
+import package::shaders::water::dye::{depth_blend, depth_tint, transmitted_tint};
 import package::shaders::water::fft::fft_surface;
 import package::shaders::water::flood::{flood_depth_at, flood_fade};
 import package::shaders::water::foam::{
-    apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, shore_edge_mask, shore_foam_lip,
+    apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, foam_web, shore_edge_mask, shore_foam_lip,
 };
-import package::shaders::water::optics::water_volume_in_scatter;
+import package::shaders::water::optics::{sky_reflection, water_volume_in_scatter};
 import package::shaders::water::refract::{refracted_probe, refracted_uv};
 import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
 import package::shaders::water::terrain::{terrain_height_at, terrain_spill_at};
@@ -120,17 +118,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     @if(WATER_BODY_FOAM) {
         body_distance = volume_sample_world(body_volume, body_sdf, ctx.p);
     }
-    pbr_input.material.thickness = select(0.1, min(ctx.depth, 0.25) * edge_fade, front);
+    pbr_input.material.thickness = select(0.05, min(ctx.depth * 0.25, 0.35) * edge_fade, front);
 
     ctx.blend = 0.0;
     ctx.tint = 0.0;
+    ctx.foam = 0.0;
     @if(WATER_DYE || WATER_CAUSTICS) {
         ctx.blend = depth_blend(ctx.depth);
     }
     @if(WATER_DYE) {
         if (front) {
             ctx.tint = depth_tint(ctx.blend);
-            let dyed = dyed_base_color(pbr_input.material.base_color.rgb, ctx.tint);
+            let dyed = transmitted_tint(ctx.blend, ctx.tint);
             pbr_input.material.base_color = vec4<f32>(mix(vec3<f32>(1.0), dyed, edge_fade), pbr_input.material.base_color.a);
         }
     }
@@ -156,10 +155,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         @if(WATER_BODY_FOAM) {
             ctx.edge = max(ctx.edge, body_contact_mask(body_distance));
         }
-        ctx.pattern = scrolling_fbm_2d(ctx.p.xz * 2.2, water.time);
+        ctx.pattern = foam_web(ctx.p.xz, water.time);
         @if(WATER_COAST) {
             if (open_coast) {
-                ctx.edge = max(ctx.edge, coast_surf_foam(coast_lap, ctx.pattern));
+                ctx.edge = max(ctx.edge, coast_surf_foam(coast_lap, ctx.p.xz, ctx.pattern));
             }
         }
         ctx.edge = ctx.edge * edge_fade;
@@ -186,16 +185,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         pbr_input.material.flags = pbr_input.material.flags & ~STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
     }
 
-    var surface_alpha: f32 = 0.95;
-    if (front) {
-        let depth_fade = clamp(ctx.depth / 2.5, 0.0, 1.0);
-        surface_alpha = mix(0.2, 0.95, depth_fade);
-        let ndv = max(dot(pbr_input.N, pbr_input.V), 0.0);
-        surface_alpha = mix(surface_alpha, 1.0, fresnel_schlick(0.02, ndv));
-    } else {
-        surface_alpha = max(0.12, tir);
+    @if(WATER_CAUSTICS) {
+        if (front) {
+            let caustic = caustic_gain(caustic_pattern(ctx.p.xz, water.time), ctx.blend);
+            pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb * (1.0 + caustic), pbr_input.material.base_color.a);
+        }
     }
-    pbr_input.material.base_color.a = surface_alpha * edge_fade;
 
     out.color = apply_pbr_lighting(pbr_input);
 
@@ -203,9 +198,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         out.color = vec4<f32>(mix(out.color.rgb, water.optics.ambient_illuminance, tir), out.color.a);
     }
 
-    @if(WATER_CAUSTICS) {
-        let caustic = caustic_gain(caustic_pattern(ctx.p.xz, water.time), ctx.blend);
-        out.color = vec4<f32>(out.color.rgb * (1.0 + caustic), out.color.a);
+    if (front) {
+        let sky = sky_reflection(pbr_input.V, pbr_input.N, water.optics);
+        out.color = vec4<f32>(out.color.rgb + view.exposure * sky * edge_fade * (1.0 - ctx.foam), out.color.a);
     }
 
     @if(WATER_OPTICS) {

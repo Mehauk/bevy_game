@@ -22,7 +22,6 @@ fn dye_color(tint: f32) -> vec3<f32> {
     return mix(dye.shallow, dye.deep, tint);
 }
 
-fn dyed_base_color(base: vec3<f32>, tint: f32) -> vec3<f32> {
-    let color = dye_color(tint);
-    return mix(base * color, color * 0.4, tint * 0.5);
+fn transmitted_tint(blend: f32, tint: f32) -> vec3<f32> {
+    return mix(vec3<f32>(1.0), dye_color(tint), blend);
 }

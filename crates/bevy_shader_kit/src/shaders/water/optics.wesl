@@ -1,9 +1,14 @@
 import package::shaders::optics::fresnel::fresnel_schlick;
 import package::shaders::optics::refraction::snell_refract;
 import package::shaders::optics::scattering::{beer_lambert_in_scatter, schlick_phase};
+import package::shaders::water::optics_types::WaterOptics;
 
 const WATER_IOR: f32 = 1.333;
 const WATER_F0: f32 = 0.02;
+const SKY_HORIZON_POWER: f32 = 0.45;
+const SKY_GLOW_POWER: f32 = 24.0;
+const SKY_GLOW_GAIN: f32 = 0.6;
+const SKY_DOWN_DAMP: f32 = 0.35;
 
 fn water_volume_in_scatter(
     view_dir: vec3<f32>,
@@ -29,4 +34,14 @@ fn water_volume_in_scatter(
         phase_value,
         fresnel,
     );
+}
+
+fn sky_reflection(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -> vec3<f32> {
+    let ray = reflect(-view_dir, normal);
+    let gradient = pow(clamp(ray.y, 0.0, 1.0), SKY_HORIZON_POWER);
+    let glow = pow(max(dot(ray, optics.sun_direction), 0.0), SKY_GLOW_POWER);
+    let sun = min(optics.sun_illuminance, vec3<f32>(1.0)) * (glow * SKY_GLOW_GAIN);
+    let sky = mix(optics.sky_horizon, optics.sky_zenith, gradient) + sun;
+    let damp = mix(SKY_DOWN_DAMP, 1.0, smoothstep(-0.4, 0.0, ray.y));
+    return sky * fresnel_schlick(WATER_F0, max(dot(normal, view_dir), 0.0)) * damp;
 }

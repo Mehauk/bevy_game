@@ -15,6 +15,7 @@ pub mod params;
 pub mod fft;
 pub mod field;
 pub mod post_process;
+pub mod sky;
 pub mod underwater;
 pub mod water;
 pub mod wet;
@@ -34,6 +35,7 @@ pub use debug::{
     region_color,
 };
 pub use post_process::{PostProcessEffect, PostProcessPlugin};
+pub use sky::{SkyAtmosphere, SkyExt, SkyMaterial};
 pub use underwater::UnderwaterPostProcess;
 pub use wet::{WetSandExt, WetSandMaterial, Wetness};
 pub use field::{

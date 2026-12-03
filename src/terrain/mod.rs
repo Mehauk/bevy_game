@@ -1,5 +1,5 @@
 use bevy::{pbr::MaterialPlugin, prelude::*};
-use bevy_shader_kit::WetSandMaterial;
+use bevy_shader_kit::{SkyMaterial, WetSandMaterial};
 
 use crate::{
     utils::SpawnGroundHeight,
@@ -18,7 +18,7 @@ mod grid;
 mod splines;
 
 pub(crate) use atmosphere::SkyBox;
-pub use atmosphere::{SkyGloom, TerrainFog};
+pub use atmosphere::{SkyColors, SkyGloom, TerrainFog};
 use atmosphere::{
     TimeOfDay, advance_time_of_day, apply_time_of_day, set_day_length, set_time_of_day,
     setup_atmosphere, sync_terrain_fog, toggle_atmospheric_fog, toggle_day_night_cycle,
@@ -61,8 +61,12 @@ impl Plugin for TerrainPlugin {
             .init_resource::<SkyGloom>()
             .init_resource::<TimeOfDay>()
             .init_resource::<Terrain>()
+            .init_resource::<SkyColors>()
             .init_resource::<TerrainViewer>()
-            .add_plugins(MaterialPlugin::<WetSandMaterial>::default());
+            .add_plugins((
+                MaterialPlugin::<WetSandMaterial>::default(),
+                MaterialPlugin::<SkyMaterial>::default(),
+            ));
         let spawn_ground = app
             .world()
             .resource::<Terrain>()

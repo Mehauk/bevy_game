@@ -126,10 +126,11 @@ pub struct WaterOptics {
     pub sun_direction: Vec3,
     pub sun_illuminance: Vec3,
     pub ambient_illuminance: Vec3,
+    pub sky_zenith: Vec3,
+    pub sky_horizon: Vec3,
     pub max_depth: f32,
     pub phase_g: f32,
     pub pad0: f32,
-    pub pad1: f32,
 }
 
 impl Default for WaterOptics {
@@ -140,10 +141,11 @@ impl Default for WaterOptics {
             sun_direction: Vec3::new(0.707, 0.0, 0.707),
             sun_illuminance: Vec3::splat(4.0),
             ambient_illuminance: Vec3::new(0.3, 0.38, 0.45),
+            sky_zenith: Vec3::new(0.04, 0.15, 0.6),
+            sky_horizon: Vec3::new(0.48, 0.6, 0.79),
             max_depth: 32.0,
             phase_g: 0.6,
             pad0: 0.0,
-            pad1: 0.0,
         }
     }
 }
@@ -215,16 +217,16 @@ impl Default for WaterDetail {
     fn default() -> Self {
         Self {
             drift: Vec2::new(0.05, 0.04),
-            detail_scale: 0.25,
+            detail_scale: 0.6,
             flow_scale: 0.25,
             flow_speed: 0.06,
             flow_strength: 0.15,
-            layer_ratio: 2.3,
+            layer_ratio: 2.7,
             gradient_step: 0.25,
             blend_a: 0.75,
             blend_b: 0.25,
-            normal_gain: 0.1,
-            foam_gain: 0.03,
+            normal_gain: 0.22,
+            foam_gain: 0.025,
             pad0: 0.0,
         }
     }
@@ -715,7 +717,7 @@ mod tests {
 
     #[test]
     fn optics_uniform_matches_the_shader_layout() {
-        assert_eq!(WaterOptics::min_size().get(), 96);
+        assert_eq!(WaterOptics::min_size().get(), 128);
         let source = include_str!("shaders/water/optics_types.wesl");
         for field in [
             "scattering",
@@ -723,6 +725,8 @@ mod tests {
             "sun_direction",
             "sun_illuminance",
             "ambient_illuminance",
+            "sky_zenith",
+            "sky_horizon",
             "max_depth",
             "phase_g",
         ] {
@@ -735,7 +739,7 @@ mod tests {
 
     #[test]
     fn params_uniform_embeds_the_shared_optics() {
-        assert_eq!(WaterParams::min_size().get(), 128);
+        assert_eq!(WaterParams::min_size().get(), 160);
         let source = include_str!("shaders/water/types.wesl");
         assert!(source.contains("optics: WaterOptics,"));
     }
@@ -1084,7 +1088,7 @@ mod tests {
     fn params_carry_the_refraction_strength() {
         let source = include_str!("shaders/water/types.wesl");
         assert!(source.contains("refraction: f32,"));
-        assert_eq!(WaterParams::min_size().get(), 128);
+        assert_eq!(WaterParams::min_size().get(), 160);
     }
 
     #[test]

@@ -21,6 +21,7 @@ mod post_process;
 mod river_flow;
 mod ripples;
 mod shader_kit;
+mod sky;
 mod state_pause;
 mod submersion;
 mod terrain_height;
@@ -70,6 +71,7 @@ impl Plugin for IntegrationPlugin {
         river_flow::register(app);
         ripples::register(app);
         shader_kit::register(app);
+        sky::register(app);
         state_pause::register(app);
         submersion::register(app);
         terrain_height::register(app);

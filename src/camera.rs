@@ -1,6 +1,8 @@
 use avian3d::prelude::*;
 use bevy::{
-    core_pipeline::prepass::DepthPrepass, pbr::ScreenSpaceTransmission, prelude::*,
+    core_pipeline::prepass::DepthPrepass,
+    pbr::{ScreenSpaceTransmission, ScreenSpaceTransmissionQuality},
+    prelude::*,
     transform::TransformSystems,
 };
 
@@ -176,7 +178,10 @@ fn setup_camera(mut commands: Commands) {
         Camera3d::default(),
         CameraRig::default(),
         Transform::default(),
-        ScreenSpaceTransmission::default(),
+        ScreenSpaceTransmission {
+            steps: 2,
+            quality: ScreenSpaceTransmissionQuality::High,
+        },
         DepthPrepass,
     ));
 }

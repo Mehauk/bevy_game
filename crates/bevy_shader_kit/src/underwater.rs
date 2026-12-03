@@ -71,7 +71,7 @@ mod tests {
 
     #[test]
     fn uniform_matches_the_shader_layout() {
-        assert_eq!(UnderwaterPostProcess::min_size().get(), 288);
+        assert_eq!(UnderwaterPostProcess::min_size().get(), 320);
     }
 
     #[test]

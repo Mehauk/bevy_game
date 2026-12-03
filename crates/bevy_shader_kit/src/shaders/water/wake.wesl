@@ -1,3 +1,4 @@
+import package::shaders::noise::cellular2d::cellular_seams_2d;
 import package::shaders::noise::fbm2d::scrolling_fbm_2d;
 
 struct WakeNode {
@@ -45,7 +46,10 @@ const WAKE_MARGIN: f32 = 8.0;
 const WAKE_ARM_BAND: f32 = 2.0;
 const WAKE_ARM_FOAM: f32 = 1.5;
 const WAKE_ARM_FOAM_GAIN: f32 = 1.1;
-const WAKE_FOAM_GAIN: f32 = 1.7;
+const WAKE_FOAM_GAIN: f32 = 1.1;
+const WAKE_WEB_SCALE: vec2<f32> = vec2<f32>(0.9, 1.7);
+const WAKE_WEB_SEAM: f32 = 0.5;
+const WAKE_WEB_DRIFT: f32 = 0.35;
 const WAKE_CHANNEL: f32 = 2.5;
 const WAKE_BOW_LIFT: f32 = 0.22;
 const WAKE_STERN_LIFT: f32 = 0.16;
@@ -173,12 +177,17 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
         let feather = wake_arm_band(WAKE_ARM_BAND, arm_wedge, arm, along, side, min(k * 3.0, WAKE_MAX_K));
         height = height + arm_glow * feather.x;
         slope = slope - track * (arm_glow * feather.y) + wake_perp(track) * (arm_glow * feather.z);
+        let web = cellular_seams_2d(
+            vec2<f32>(along, side) * WAKE_WEB_SCALE + vec2<f32>(time * WAKE_WEB_DRIFT, 0.0),
+            WAKE_WEB_SEAM,
+        );
+        let lace = 0.45 + 0.55 * web;
         let skirt = (abs(side) - arm_wedge) / WAKE_ARM_FOAM;
-        foam = foam + exp(-skirt * skirt) * arm_glow * WAKE_ARM_FOAM_GAIN * WAKE_FOAM_GAIN;
+        foam = foam + exp(-skirt * skirt) * arm_glow * WAKE_ARM_FOAM_GAIN * WAKE_FOAM_GAIN * lace;
 
         let band = beam * (0.3 + 0.03 * min(age, head.lifetime)) * head.width;
         let churn = scrolling_fbm_2d(vec2<f32>(along * 0.35, side * 0.9), time);
-        let core = exp(-(side / band) * (side / band)) * (0.55 + churn);
+        let core = exp(-(side / band) * (side / band)) * lace * (0.5 + churn);
         foam = foam + clamp(core * glow * edge * WAKE_FOAM_GAIN, 0.0, 1.0);
 
         let along_churn = scrolling_fbm_2d(vec2<f32>(along * 0.35 + 0.5, side * 0.9), time);

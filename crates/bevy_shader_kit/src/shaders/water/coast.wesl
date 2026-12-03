@@ -1,3 +1,4 @@
+import package::shaders::noise::value2d::value_noise_2d;
 import package::shaders::water::terrain::terrain_gradient_at;
 import package::shaders::water::terrain::terrain_height_at;
 import package::shaders::water::types::water;
@@ -8,6 +9,7 @@ const COAST_SHORE_ZONE: f32 = 6.0;
 const COAST_LAP_DEPTH: f32 = 0.35;
 const COAST_SHOAL_DEPTH: f32 = 4.0;
 const COAST_WOBBLE: vec2<f32> = vec2<f32>(0.31, 0.47);
+const COAST_SWASH_WARP: f32 = 2.0;
 
 struct WaterCoast {
     swash_amplitude: f32,
@@ -62,8 +64,10 @@ fn coast_swash(wave: CoastWave) -> f32 {
     return coast.swash_amplitude * wave.band * sin(wave.phase);
 }
 
-fn coast_surf_foam(wave: CoastWave, pattern: f32) -> f32 {
-    let crest = pow(max(sin(wave.phase), 0.0), 6.0);
-    let wash = pow(max(-sin(wave.phase), 0.0), 8.0) * 0.5;
+fn coast_surf_foam(wave: CoastWave, world_xz: vec2<f32>, pattern: f32) -> f32 {
+    let streak = value_noise_2d(world_xz * 0.35) + value_noise_2d(world_xz * 1.1) * 0.5;
+    let phase = wave.phase + (streak - 0.75) * COAST_SWASH_WARP;
+    let crest = pow(max(sin(phase), 0.0), 6.0);
+    let wash = pow(max(-sin(phase), 0.0), 8.0) * 0.5;
     return clamp((crest + wash) * wave.band * (0.35 + 0.65 * pattern) * coast.foam_bands, 0.0, 1.0);
 }

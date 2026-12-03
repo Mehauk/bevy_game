@@ -34,12 +34,18 @@ fn noise_gradient(p: vec2<f32>, step: f32) -> vec2<f32> {
     return vec2<f32>(dx, dz) / h;
 }
 
+const DETAIL_FINE_WEIGHT: f32 = 0.045;
+const DETAIL_FINE_TRAVEL: f32 = 2.6;
+
 fn detail_slope(p: vec2<f32>, time: f32) -> vec2<f32> {
     let scrolled = p * detail.detail_scale + detail_flow(p, time);
     let travel = detail.drift * time;
+    let ratio = max(detail.layer_ratio, 1.01);
+    let finer = ratio * ratio;
     let slow = noise_gradient(scrolled - travel * 2.0, detail.gradient_step) * detail.blend_a;
-    let fast = noise_gradient(scrolled * detail.layer_ratio + travel, detail.gradient_step / max(detail.layer_ratio, 1.0e-3)) * detail.blend_b * detail.layer_ratio;
-    return slow + fast;
+    let fast = noise_gradient(scrolled * ratio + travel, detail.gradient_step / ratio) * detail.blend_b * ratio;
+    let fine = noise_gradient(scrolled * finer - travel * DETAIL_FINE_TRAVEL, detail.gradient_step / finer) * DETAIL_FINE_WEIGHT * finer;
+    return slow + fast + fine;
 }
 
 fn detail_foam(slope: vec2<f32>) -> f32 {

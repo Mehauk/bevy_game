@@ -1,0 +1,6 @@
+- [ ] water is looking good from above but from bloew it looks wrong
+- [ ] atmosphere only changes when camera completely submerged. should be partial in air partial underwater.
+- [ ] water wake should be created by both the front and back of object
+- [ ] wake bend/angle should depend on speed. slow moving leaves wide arc wake in front and back
+- [ ] fast moving bends the wake inwards and behind
+- [ ] importantly when speed drops wakes are sent ahead at the initial speed and then slow and fade away slowly over time

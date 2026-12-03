@@ -1,7 +1,13 @@
-create the following helper texture/shaders. ensure a 3d feel. do not include color
-- [ ] gritty sand
-- [ ] coarse sand
-- [ ] fine sand
+create the following helper texture/shaders. ensure a 3d feel. do not include color.
+- [ ] sand
+  - [ ] gritty sand
+  - [ ] coarse sand
+  - [ ] fine sand
+- [ ] rocks
+  - [ ] smooth rocks
+  - [ ] small smooth rocks
+  - [ ] mixture of smooth rocks
+  - [ ] scalar control for density
 
 
 Then using those create sand for the following types of beaches:
@@ -11,6 +17,7 @@ Then using those create sand for the following types of beaches:
 - [ ] fine red sand beach
 - [ ] gritty obsidian beach
 
+Important: before creating your own, look for wesl or try and convert hlsl textures of already existing ones from online from places like polyhaven. You will have to break down shaders into their componentes.
 
 **Yes—this is a great material architecture.** Separating **grain structure** (colorless helpers) from **mineral palette** (beach presets) is textbook PBR layering: you author the physical surface once per grain size and reuse it across any beach type.
 

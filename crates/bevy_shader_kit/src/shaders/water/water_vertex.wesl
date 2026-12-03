@@ -99,9 +99,6 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     }
     let wake = wake_effects(swell_rest, water.time);
     disp = vec3<f32>(disp.x, disp.y + wake.x, disp.z);
-    @if(VERTEX_NORMALS && !SKINNED) {
-        wave_normal = tilt_normal(wave_normal, wake.yz);
-    }
     let horiz_damp = shore_horiz_damp(rest_depth);
     disp = vec3<f32>(disp.x * horiz_damp, disp.y, disp.z * horiz_damp);
     let displaced = swell_rest + disp.xz;

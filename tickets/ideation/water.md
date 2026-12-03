@@ -1,1 +1,4 @@
 - [ ] back wake start at narrower angle?
+- [ ] back wake should also create new dips/waves for each ship bobbing
+- [ ] have ai explain what each function in wake does.
+- [ ] wake size depends on speed and object size

@@ -141,11 +141,15 @@ fn wake_arm_band(width: f32, wedge: f32, arm: f32, along: f32, side: f32, k: f32
     }
     let edge = (abs(side) - wedge) / width;
     let bell = exp(-edge * edge);
-    let phase = (along - abs(side) / arm) * k;
+    let spread = max(arm * 1.4, 0.1);
+    let k2 = min(k * 2.5, 1.6);
+    let phase = (along - abs(side) / spread) * k2;
+    let c = cos(phase);
+    let s = sin(phase);
     return vec3<f32>(
-        bell * cos(phase),
-        bell * (2.0 * edge * arm / width * cos(phase) - k * sin(phase)),
-        sign * bell * (-2.0 * edge / width * cos(phase) + k / arm * sin(phase)),
+        bell * c,
+        -k2 * bell * s,
+        sign * bell * (-2.0 * edge / width * c + k2 / spread * s),
     );
 }
 
@@ -206,8 +210,10 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
     let reach = beam * 0.5 + arm * along + WAKE_MARGIN;
     let edge = 1.0 - smoothstep(0.65, 1.0, sqrt(min(best, reach * reach)) / reach);
     let fade = max(1.0 - age / head.lifetime, 0.0);
-    let sternward = smoothstep(0.0, beam, along);
-    let drive = clamp(pace / max(head.full_speed, 0.1), 0.0, 1.0);
+    let stern_at = head.length * 0.5;
+    let sternward = smoothstep(stern_at - beam * 0.35, stern_at + beam * 0.5, along);
+    let trail_along = max(along - stern_at, 0.0);
+    let drive = clamp(pace / max(head.full_speed, 0.1), 0.0, 2.2);
     let run = 1.0 + WAKE_RUN_BOOST * drive;
     let k = min(WAKE_GRAVITY / max(pace * pace, 0.25), WAKE_MAX_K);
     let glow = head.gain * drive * run * fade * sternward;
@@ -220,16 +226,16 @@ fn wake_head_effects(head: WakeHead, p: vec2<f32>, time: f32) -> vec4<f32> {
         );
         let lace = 0.45 + 0.55 * web;
         let churn = scrolling_fbm_2d(p * 0.45, time);
-        let channel = min(beam * 0.5 + arm * along, beam * WAKE_CHANNEL);
-        let roller = wake_roller(channel, along, side, max(k, WAKE_ROLLER_K_FLOOR));
+        let channel = min(beam * 0.5 + arm * trail_along, beam * WAKE_CHANNEL);
+        let roller = wake_roller(channel, trail_along, side, max(k, WAKE_ROLLER_K_FLOOR));
         height = height + swell * edge * WAKE_ROLLER_LIFT * roller.x;
         slope = slope
             - track * (swell * edge * WAKE_ROLLER_LIFT * roller.y)
             + wake_perp(track) * (swell * edge * WAKE_ROLLER_LIFT * roller.z);
 
-        let arm_wedge = beam * 0.5 + arm * along;
+        let arm_wedge = beam * 0.5 + arm * trail_along;
         let arm_glow = head.gain * drive * run * head.chop * WAKE_DIVER_LIFT * fade * sternward * edge;
-        let feather = wake_arm_band(WAKE_ARM_BAND, arm_wedge, arm, along, side, min(k * 3.0, WAKE_MAX_K));
+        let feather = wake_arm_band(WAKE_ARM_BAND, arm_wedge, arm, trail_along, side, min(k * 3.0, WAKE_MAX_K));
         height = height + arm_glow * feather.x;
         slope = slope - track * (arm_glow * feather.y) + wake_perp(track) * (arm_glow * feather.z);
         let skirt = (abs(side) - arm_wedge) / WAKE_ARM_FOAM;

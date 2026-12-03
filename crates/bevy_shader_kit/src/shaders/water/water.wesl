@@ -21,11 +21,12 @@ import package::shaders::water::foam::{
 import package::shaders::water::optics::{sky_reflection, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
 import package::shaders::water::refract::{refracted_probe, refracted_uv};
 import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
-import package::shaders::water::terrain::{terrain_height_at, terrain_spill_at};
+import package::shaders::water::terrain::{terrain_gradient_at, terrain_height_at, terrain_spill_at};
 import package::shaders::water::types::{WaterContext, water};
 import package::shaders::water::wake::wake_effects;
 
 const WATER_VIEW_FADE_RANGE: f32 = 60.0;
+const WATER_COAST_SLOPE_FLOOR: f32 = 0.08;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
@@ -57,11 +58,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     var geo_depth: f32 = water.optics.max_depth;
     var edge_fade: f32 = flood_fade(flood);
     var coast_lap = CoastWave(vec2<f32>(0.0), 0.0, 0.0);
+    var coast_feather: f32 = coast.feather_depth;
     @if(WATER_COAST) {
         geo_depth = max(ctx.p.y - terrain_height_at(ctx.p.xz), 0.0);
         if (open_coast) {
             edge_fade = 1.0;
             coast_lap = coast_wave(ctx.p.xz, water.time, geo_depth);
+            coast_feather = coast.feather_depth * max(length(terrain_gradient_at(ctx.p.xz)), WATER_COAST_SLOPE_FLOOR);
         }
     }
 
@@ -97,7 +100,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         @if(WATER_REFRACT) {
             var refraction_strength: f32 = water.refraction * edge_fade;
             @if(WATER_COAST) {
-                refraction_strength = refraction_strength * smoothstep(0.0, coast.feather_depth, geo_depth);
+                refraction_strength = refraction_strength * smoothstep(0.0, coast_feather, geo_depth);
             }
             let probe = refracted_probe(in.position, refracted_uv(ctx.slope, refraction_strength, surface_view_z));
             var behind_view_z = depth_ndc_to_view_z(prepass_depth(probe, 0u));
@@ -112,7 +115,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         }
     }
     @if(WATER_COAST) {
-        edge_fade = edge_fade * smoothstep(0.0, coast.feather_depth, min(ctx.depth, geo_depth));
+        edge_fade = edge_fade * smoothstep(0.0, coast_feather, min(ctx.depth, geo_depth));
     }
     var body_distance: f32 = 1.0e6;
     @if(WATER_BODY_FOAM) {
@@ -211,7 +214,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     @if(WATER_OPTICS) {
         if (front) {
             let in_scatter = water_volume_in_scatter(pbr_input.V, pbr_input.N, ctx.depth, water.optics.scattering, water.optics.absorption, water.optics.sun_direction, water.optics.sun_illuminance, water.optics.ambient_illuminance, water.optics.phase_g);
-            out.color = vec4<f32>(out.color.rgb + in_scatter, out.color.a);
+            out.color = vec4<f32>(out.color.rgb + in_scatter * edge_fade, out.color.a);
         }
     }
 

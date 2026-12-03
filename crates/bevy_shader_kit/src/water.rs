@@ -295,7 +295,7 @@ impl Default for WaterCoast {
             swash_speed: 1.6,
             swash_wavelength: 7.0,
             swash_reach: 0.2,
-            feather_depth: 0.14,
+            feather_depth: 0.6,
             foam_bands: 0.8,
             lap_scale: 0.18,
             pad0: 0.0,

@@ -78,7 +78,8 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     }
     var base_surface = water.water_height;
     if (!open_coast) {
-        base_surface = flood_surface_y(ground_rest, flood_rest);
+        let flood_surface = flood_surface_y(ground_rest, flood_rest);
+        base_surface = select(flood_surface, min(flood_surface, water.water_height), flood_rest <= 0.0);
     }
     let rest_depth = max(max(water.water_height - ground_rest, 0.0), flood_rest);
     var disp = vec3<f32>(0.0);

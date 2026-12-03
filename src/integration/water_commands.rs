@@ -74,7 +74,7 @@ pub(super) fn register(app: &mut App) {
     sea_state_toggle_command!(app, toggle_water_wetness, "Toggle wet sand", toggle_wetness);
     sea_state_toggle_command!(app, toggle_water_coast, "Toggle coastal waves", toggle_coast);
     command!(app, "Set the coastal swash height", set_coast_swash);
-    command!(app, "Set the shore feather depth", set_feather_depth);
+    command!(app, "Set the shore feather width", set_feather_depth);
 }
 
 fn set_water_level(

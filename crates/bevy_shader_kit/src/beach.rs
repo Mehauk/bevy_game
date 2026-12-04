@@ -43,7 +43,7 @@ impl BeachSand {
         parallax: 0.02,
         sun_direction: Vec4::new(0.0, 1.0, 0.0, 0.0),
         sparkle_size: 26.0,
-        ripple_strength: 0.5,
+        ripple_strength: 0.05,
     };
 }
 
@@ -105,7 +105,7 @@ impl BeachPreset {
             sand: BeachSand {
                 helper: SAND_FINE,
                 sparkle: 0.6,
-                ripple_strength: 0.45,
+                ripple_strength: 0.05,
                 palette_low: Vec4::new(0.62, 0.57, 0.48, 1.0),
                 palette_high: Vec4::new(0.80, 0.76, 0.66, 1.0),
                 ao_strength: 0.35,
@@ -164,7 +164,7 @@ impl BeachPreset {
             sand: BeachSand {
                 helper: SAND_FINE,
                 sparkle: 0.15,
-                ripple_strength: 0.45,
+                ripple_strength: 0.05,
                 palette_low: Vec4::new(0.16, 0.06, 0.04, 1.0),
                 palette_high: Vec4::new(0.30, 0.12, 0.08, 1.0),
                 ao_strength: 0.4,

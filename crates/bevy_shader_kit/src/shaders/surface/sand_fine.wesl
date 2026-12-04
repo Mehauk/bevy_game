@@ -1,6 +1,6 @@
 import package::shaders::noise::hash::hash21;
 import package::shaders::noise::value2d::value_noise_2d;
-import package::shaders::surface::detail::{SurfaceDetail, rot2, grain_fade, slope_from_heights};
+import package::shaders::surface::detail::{SurfaceDetail, rot2, grain_fade, blend_fade, slope_from_heights};
 
 const FINE_GRAIN: f32 = 26.0;
 
@@ -20,8 +20,8 @@ fn fine_grain(p: vec2<f32>) -> f32 {
     return mix(a, b, 0.5);
 }
 
-fn fine_height(p: vec2<f32>, ridges: f32) -> f32 {
-    return fine_ripples(p) * ridges + fine_grain(p) * 0.06;
+fn fine_height(p: vec2<f32>, ridges: f32, grain: f32) -> f32 {
+    return fine_ripples(p) * ridges + fine_grain(p) * 0.06 * grain;
 }
 
 fn shell_speck(p: vec2<f32>) -> f32 {
@@ -34,14 +34,15 @@ fn shell_speck(p: vec2<f32>) -> f32 {
 
 fn sand_fine(p: vec2<f32>, ridges: f32) -> SurfaceDetail {
     let delta = max(0.05, fwidth(p.x) + fwidth(p.y));
-    let h = fine_height(p, ridges);
-    let hx = fine_height(p + vec2<f32>(delta, 0.0), ridges);
-    let hz = fine_height(p + vec2<f32>(0.0, delta), ridges);
-    let fade = grain_fade(p, FINE_GRAIN);
+    let grain = grain_fade(p, FINE_GRAIN);
+    let ripple = grain_fade(p, 0.55);
+    let h = fine_height(p, ridges, grain);
+    let hx = fine_height(p + vec2<f32>(delta, 0.0), ridges, grain);
+    let hz = fine_height(p + vec2<f32>(0.0, delta), ridges, grain);
     var d: SurfaceDetail;
-    d.normal = slope_from_heights(h, hx, hz, delta, fade);
-    d.height = h;
-    d.ao = 1.0 - (1.0 - smoothstep(0.15, 0.75, h)) * 0.18;
-    d.tone = mix(value_noise_2d(p * 0.35), shell_speck(p) * fade, 0.5);
+    d.normal = slope_from_heights(h, hx, hz, delta) * ripple;
+    d.height = mix(0.5, h, blend_fade(p, 0.55));
+    d.ao = mix(1.0, 1.0 - (1.0 - smoothstep(0.15, 0.75, h)) * 0.18, ripple);
+    d.tone = mix(0.5, mix(value_noise_2d(p * 0.35), shell_speck(p), 0.5), grain);
     return d;
 }

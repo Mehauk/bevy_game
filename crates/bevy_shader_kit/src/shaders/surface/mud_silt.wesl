@@ -1,6 +1,8 @@
 import package::shaders::noise::hash::hash21;
 import package::shaders::noise::value2d::value_noise_2d;
-import package::shaders::surface::detail::{SurfaceDetail, rot2};
+import package::shaders::surface::detail::{SurfaceDetail, rot2, grain_fade, blend_fade};
+
+const PIT_FREQ: f32 = 3.0;
 
 fn mud_height(p: vec2<f32>) -> f32 {
     let flow = value_noise_2d(rot2(p, 0.4) * 0.8) * 0.6 + value_noise_2d(p * 2.2) * 0.25;
@@ -11,14 +13,15 @@ fn mud_height(p: vec2<f32>) -> f32 {
 }
 
 fn mud_silt(p: vec2<f32>) -> SurfaceDetail {
-    let delta = 0.08;
+    let delta = max(0.08, fwidth(p.x) + fwidth(p.y));
+    let fade = grain_fade(p, PIT_FREQ);
     let h = mud_height(p);
     let hx = mud_height(p + vec2<f32>(delta, 0.0));
     let hz = mud_height(p + vec2<f32>(0.0, delta));
     var d: SurfaceDetail;
-    d.normal = vec2<f32>(hx - h, hz - h) / delta * 0.6;
-    d.height = h;
-    d.ao = 1.0 - 0.4 * (1.0 - smoothstep(0.0, 0.3, h));
-    d.tone = value_noise_2d(p * 1.7);
+    d.normal = vec2<f32>(hx - h, hz - h) / delta * 0.6 * blend_fade(p, PIT_FREQ);
+    d.height = mix(0.5, h, blend_fade(p, PIT_FREQ));
+    d.ao = mix(1.0, 1.0 - 0.4 * (1.0 - smoothstep(0.0, 0.3, h)), fade);
+    d.tone = mix(0.5, value_noise_2d(p * 1.7), fade);
     return d;
 }

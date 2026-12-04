@@ -1,22 +1,23 @@
 import package::shaders::noise::hash::hash21;
 import package::shaders::noise::value2d::value_noise_2d;
 import package::shaders::noise::cellular2d::{Cellular, cellular_2d};
-import package::shaders::surface::detail::SurfaceDetail;
+import package::shaders::surface::detail::{SurfaceDetail, grain_fade, blend_fade};
 
 const SMALL_STONE: f32 = 2.2;
+const GRIT_FREQ: f32 = 9.5;
 
 fn small_present(c: Cellular, density: f32) -> f32 {
     return step(hash21(c.cell * 2.3), clamp(density, 0.0, 1.0));
 }
 
-fn small_height(p: vec2<f32>, density: f32) -> f32 {
+fn small_height(p: vec2<f32>, density: f32, grit: f32) -> f32 {
     let c = cellular_2d(p * SMALL_STONE);
     let present = small_present(c, density);
     let radius = 0.35 + hash21(c.cell + vec2<f32>(1.9, 8.3)) * 0.25;
     let dome = 1.0 - smoothstep(0.0, radius, c.f1);
-    let grit = value_noise_2d(rot_grit(p)) * 0.04;
+    let grit_term = value_noise_2d(rot_grit(p)) * 0.04;
     let ground = value_noise_2d(p * 3.0) * 0.05;
-    return present * (pow(dome, 1.5) * 0.5 + grit) + ground;
+    return present * (pow(dome, 1.5) * 0.5 + grit_term * grit) + ground;
 }
 
 fn rot_grit(p: vec2<f32>) -> vec2<f32> {
@@ -24,15 +25,17 @@ fn rot_grit(p: vec2<f32>) -> vec2<f32> {
 }
 
 fn rocks_small(p: vec2<f32>, density: f32) -> SurfaceDetail {
-    let delta = 0.04;
-    let h = small_height(p, density);
-    let hx = small_height(p + vec2<f32>(delta, 0.0), density);
-    let hz = small_height(p + vec2<f32>(0.0, delta), density);
+    let delta = max(0.04, fwidth(p.x) + fwidth(p.y));
+    let stone_fade = grain_fade(p, SMALL_STONE);
+    let grit_fade = grain_fade(p, GRIT_FREQ);
+    let h = small_height(p, density, grit_fade);
+    let hx = small_height(p + vec2<f32>(delta, 0.0), density, grit_fade);
+    let hz = small_height(p + vec2<f32>(0.0, delta), density, grit_fade);
     let c = cellular_2d(p * SMALL_STONE);
     var d: SurfaceDetail;
-    d.normal = vec2<f32>(hx - h, hz - h) / delta;
-    d.height = h;
-    d.ao = 1.0 - 0.45 * small_present(c, density) * smoothstep(0.3, 0.8, c.f1);
-    d.tone = c.cell_hash;
+    d.normal = vec2<f32>(hx - h, hz - h) / delta * blend_fade(p, SMALL_STONE);
+    d.height = mix(0.5, h, blend_fade(p, SMALL_STONE));
+    d.ao = mix(1.0, 1.0 - 0.45 * small_present(c, density) * smoothstep(0.3, 0.8, c.f1), stone_fade);
+    d.tone = mix(0.5, c.cell_hash, stone_fade);
     return d;
 }

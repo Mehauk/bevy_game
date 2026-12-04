@@ -16,8 +16,13 @@ fn grain_fade(p: vec2<f32>, scale: f32) -> f32 {
     return 1.0 - smoothstep(0.5, 1.5, footprint);
 }
 
-fn slope_from_heights(h: f32, hx: f32, hz: f32, delta: f32, fade: f32) -> vec2<f32> {
-    return vec2<f32>(hx - h, hz - h) / delta * mix(0.25, 1.0, fade);
+fn blend_fade(p: vec2<f32>, scale: f32) -> f32 {
+    let footprint = fwidth(p.x * scale) + fwidth(p.y * scale);
+    return 1.0 - smoothstep(0.2, 0.7, footprint);
+}
+
+fn slope_from_heights(h: f32, hx: f32, hz: f32, delta: f32) -> vec2<f32> {
+    return vec2<f32>(hx - h, hz - h) / delta;
 }
 
 fn detail_mix(a: SurfaceDetail, b: SurfaceDetail, t: f32) -> SurfaceDetail {

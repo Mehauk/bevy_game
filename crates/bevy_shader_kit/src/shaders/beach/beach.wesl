@@ -79,7 +79,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let wet = clamp(max(plane, damp), 0.0, 1.0);
     let film = smoothstep(d.height - 0.15, d.height + 0.05, wet);
 
-    var slope = d.normal * sand.grain_strength * mix(0.3, 1.0, fade);
+    var slope = d.normal * sand.grain_strength;
     slope = mix(slope, vec2<f32>(0.0), film);
     pbr_input.N = surface_normal(pbr_input.N, slope);
 

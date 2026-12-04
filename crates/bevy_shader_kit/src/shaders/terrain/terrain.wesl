@@ -165,9 +165,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         look.roughness = mix(look.roughness, 0.35, mud);
     }
 
-    let fade = grain_fade(sand_p, 20.0);
     let film = smoothstep(look.detail.height - 0.15, look.detail.height + 0.05, wet);
-    var detail_slope = look.detail.normal * mix(0.3, 1.0, fade);
+    var detail_slope = look.detail.normal;
     detail_slope = mix(detail_slope, vec2<f32>(0.0), film);
     pbr_input.N = surface_normal(pbr_input.N, detail_slope);
 

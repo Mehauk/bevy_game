@@ -2,7 +2,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use avian3d::prelude::*;
 use bevy::{
+    asset::RenderAssetUsages,
+    image::ImageSampler,
     prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
 use bevy_shader_kit::{WetSandExt, WetSandMaterial};
@@ -60,6 +63,31 @@ fn flat_distance(from: Vec3, point: Vec3) -> f32 {
     Vec2::new(delta.x, delta.z).length()
 }
 
+fn placeholder_image(
+    images: &mut Assets<Image>,
+    data: Vec<u8>,
+    format: TextureFormat,
+) -> Handle<Image> {
+    let mut image = Image::new(
+        Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        format,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::nearest();
+    images.add(image)
+}
+
+fn dry_terrain_placeholder(images: &mut Assets<Image>) -> Handle<Image> {
+    let bytes: Vec<u8> = [1.0e4f32, 1.0e4].iter().flat_map(|v| v.to_le_bytes()).collect();
+    placeholder_image(images, bytes, TextureFormat::Rg32Float)
+}
+
 fn viewer_distance(viewer: &TerrainViewer, point: Vec3) -> f32 {
     flat_distance(viewer.position, point)
 }
@@ -89,13 +117,16 @@ pub(super) fn spawn_terrain_chunks(
 ) {
     let material = materials.add(WetSandMaterial {
         base: StandardMaterial {
-            base_color: Color::srgb(0.28, 0.42, 0.20),
+            base_color: Color::srgb(1.0, 1.0, 1.0),
             perceptual_roughness: 0.92,
             reflectance: 0.15,
             ..default()
         },
         extension: WetSandExt {
             wetness_map: scalar_placeholder_image(&mut images, 0.0),
+            geology_map: placeholder_image(&mut images, vec![128, 0, 128, 128], TextureFormat::Rgba8Unorm),
+            terrain_map: dry_terrain_placeholder(&mut images),
+            sediment_map: placeholder_image(&mut images, vec![0, 0], TextureFormat::Rg8Unorm),
             ..default()
         },
     });
@@ -375,7 +406,7 @@ mod tests {
     }
 
     fn settle(app: &mut App) {
-        for _ in 0..200 {
+        for _ in 0..2000 {
             app.update();
             if count::<Mesh3d>(app.world()) == 25 && count::<ChunkMeshTask>(app.world()) == 0 {
                 break;

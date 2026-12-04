@@ -58,7 +58,7 @@ pub(super) fn tidal_flow(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terrain::TerrainConfig;
+    use crate::terrain::{Generator, TerrainConfig};
 
     fn current_at(sea_level: f32, rate: f32, at: Vec2) -> Vec3 {
         current_at_with(sea_level, rate, at, true)
@@ -72,6 +72,7 @@ mod tests {
     ) -> Vec3 {
         let terrain = Terrain::new(TerrainConfig {
             world: Vec2::splat(300.0),
+            generator: Generator::Crater,
             ..default()
         });
         let toggle = CurrentsToggle {

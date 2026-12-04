@@ -2,11 +2,18 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::Arc;
 
-use bevy::prelude::*;
+use bevy::{
+    asset::RenderAssetUsages,
+    image::ImageSampler,
+    prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    tasks::{AsyncComputeTaskPool, ParallelSliceMut, TaskPool},
+};
 use bevy_shader_kit::WorldGridSpec;
 
-use super::erosion;
+use super::erosion::{self, ErosionInputs, SWASH_MARGIN};
 use super::generator::TerrainConfig;
+use super::geology::GeologyConfig;
 use super::splines;
 
 fn sortable(level: f32) -> u32 {
@@ -60,12 +67,25 @@ fn compute_spill(ground: &[f32], resolution: UVec2) -> Vec<f32> {
     spill
 }
 
+fn quantize(value: f32) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+fn signed_quantize(value: f32) -> u8 {
+    quantize(value * 0.5 + 0.5)
+}
+
 #[derive(Clone, Debug)]
 pub struct HeightGrid {
     spec: WorldGridSpec,
     texel: Vec2,
     heights: Vec<f32>,
     spill: Vec<f32>,
+    hardness: Vec<f32>,
+    drainage: Vec<f32>,
+    flow: Vec<Vec2>,
+    sediment: Vec<f32>,
+    beach_base: Vec<f32>,
 }
 
 impl HeightGrid {
@@ -73,17 +93,53 @@ impl HeightGrid {
         let resolution = UVec2::splat(config.grid_resolution.max(2));
         let texel = config.world / resolution.as_vec2();
         let bounds_min = -config.world * 0.5;
-        let mut heights = vec![0.0f32; resolution.x as usize * resolution.y as usize];
-        for iz in 0..resolution.y {
-            for ix in 0..resolution.x {
-                let x = bounds_min.x + (ix as f32 + 0.5) * texel.x;
-                let z = bounds_min.y + (iz as f32 + 0.5) * texel.y;
-                heights[(iz * resolution.x + ix) as usize] =
-                    config.generator.sample(config.world, x, z);
+        let count = resolution.x as usize * resolution.y as usize;
+        let mut heights = vec![0.0f32; count];
+        let width = resolution.x as usize;
+        let pool = AsyncComputeTaskPool::get_or_init(TaskPool::default);
+        heights.par_chunk_map_mut(pool, width, |chunk_index, chunk| {
+            let start = chunk_index * width;
+            for (offset, height) in chunk.iter_mut().enumerate() {
+                let index = start + offset;
+                let x = bounds_min.x + ((index % width) as f32 + 0.5) * texel.x;
+                let z = bounds_min.y + ((index / width) as f32 + 0.5) * texel.y;
+                *height = config.generator.sample(config.world, x, z);
             }
-        }
+        });
         splines::apply(&config.splines, true, &mut heights, resolution, bounds_min, texel);
-        erosion::apply(&config.erosion, &mut heights, resolution, bounds_min, texel);
+        let pre_spill = compute_spill(&heights, resolution);
+        let geology = GeologyConfig {
+            seed: config.erosion.seed,
+            cell_size: config.erosion.voronoi_cell_size,
+            warp: config.erosion.voronoi_warp,
+            altitude_bias: config.erosion.altitude_hardness_bias,
+        };
+        let hardness = super::geology::hardness_map(
+            &geology,
+            resolution,
+            bounds_min,
+            texel,
+            &heights,
+        );
+        let beach_water_high = config.sea_level + SWASH_MARGIN;
+        let mut reservoir: Vec<bool> = pre_spill
+            .iter()
+            .map(|level| *level <= beach_water_high)
+            .collect();
+        splines::stamp_reservoirs(&config.splines, &mut reservoir, resolution, bounds_min, texel);
+        let inputs = ErosionInputs {
+            hardness: &hardness,
+            reservoir: &reservoir,
+            beach_water_high,
+        };
+        let field = erosion::apply(
+            &config.erosion,
+            &inputs,
+            &mut heights,
+            resolution,
+            bounds_min,
+            texel,
+        );
         splines::apply(&config.splines, false, &mut heights, resolution, bounds_min, texel);
         let spill = compute_spill(&heights, resolution);
         let size = resolution.as_vec2() * texel;
@@ -92,6 +148,11 @@ impl HeightGrid {
             texel,
             heights,
             spill,
+            hardness,
+            drainage: field.drainage,
+            flow: field.flow,
+            sediment: field.sediment,
+            beach_base: field.beach_base,
         })
     }
 
@@ -103,10 +164,16 @@ impl HeightGrid {
         heights: Vec<f32>,
     ) -> Self {
         let spill = compute_spill(&heights, resolution);
+        let count = heights.len();
         let size = resolution.as_vec2() * texel;
         Self {
             spec: WorldGridSpec::new(resolution, bounds_min, size),
             texel,
+            hardness: vec![0.5; count],
+            drainage: vec![0.0; count],
+            flow: vec![Vec2::ZERO; count],
+            sediment: vec![0.0; count],
+            beach_base: vec![0.0; count],
             heights,
             spill,
         }
@@ -136,12 +203,84 @@ impl HeightGrid {
         &self.spill
     }
 
+    pub fn hardness(&self) -> &[f32] {
+        &self.hardness
+    }
+
+    pub fn drainage(&self) -> &[f32] {
+        &self.drainage
+    }
+
+    pub fn flow(&self) -> &[Vec2] {
+        &self.flow
+    }
+
+    pub fn sediment(&self) -> &[f32] {
+        &self.sediment
+    }
+
+    pub fn beach_base(&self) -> &[f32] {
+        &self.beach_base
+    }
+
     pub fn sample(&self, x: f32, z: f32) -> f32 {
         self.spec.sample_bilinear(&self.heights, x, z)
     }
 
     pub fn sample_spill(&self, x: f32, z: f32) -> f32 {
         self.spec.sample_min(&self.spill, x, z)
+    }
+
+    pub fn geology_image(&self) -> Image {
+        let data: Vec<u8> = self
+            .hardness()
+            .iter()
+            .zip(self.drainage().iter())
+            .zip(self.flow().iter())
+            .flat_map(|((hardness, drainage), flow)| {
+                [
+                    quantize(*hardness),
+                    quantize(*drainage),
+                    signed_quantize(flow.x),
+                    signed_quantize(flow.y),
+                ]
+            })
+            .collect();
+        let mut image = Image::new(
+            Extent3d {
+                width: self.spec.resolution.x,
+                height: self.spec.resolution.y,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            data,
+            TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        );
+        image.sampler = ImageSampler::nearest();
+        image
+    }
+
+    pub fn sediment_image(&self) -> Image {
+        let data: Vec<u8> = self
+            .sediment()
+            .iter()
+            .zip(self.beach_base().iter())
+            .flat_map(|(sediment, beach)| [quantize(*sediment), quantize(*beach)])
+            .collect();
+        let mut image = Image::new(
+            Extent3d {
+                width: self.spec.resolution.x,
+                height: self.spec.resolution.y,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            data,
+            TextureFormat::Rg8Unorm,
+            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        );
+        image.sampler = ImageSampler::nearest();
+        image
     }
 }
 
@@ -291,5 +430,93 @@ mod tests {
         for index in 0..grid.heights().len() {
             assert!(grid.spill()[index] >= grid.heights()[index]);
         }
+    }
+
+    fn eroded_grid() -> Arc<HeightGrid> {
+        HeightGrid::build(&TerrainConfig {
+            world: Vec2::splat(256.0),
+            grid_resolution: 64,
+            generator: Generator::Noise {
+                seed: 5,
+                octaves: 4,
+                scale: 0.02,
+            },
+            erosion: crate::terrain::erosion::ErosionConfig {
+                enabled: true,
+                seed: 2,
+                hydraulic_drops: 200,
+                ..default()
+            },
+            ..default()
+        })
+    }
+
+    #[test]
+    fn the_geology_fields_cover_the_grid() {
+        let grid = eroded_grid();
+        let count = grid.heights().len();
+        assert_eq!(grid.hardness().len(), count);
+        assert_eq!(grid.drainage().len(), count);
+        assert_eq!(grid.flow().len(), count);
+        assert_eq!(grid.sediment().len(), count);
+        assert_eq!(grid.beach_base().len(), count);
+        assert!(
+            grid.hardness().iter().all(|value| (0.0..=1.0).contains(value)),
+            "hardness stays in [0, 1]"
+        );
+        assert!(
+            grid.drainage().iter().all(|value| (0.0..=1.0).contains(value)),
+            "drainage stays in [0, 1]"
+        );
+        assert!(grid.hardness().iter().any(|value| *value > 0.0));
+        assert!(grid.drainage().iter().any(|value| *value > 0.0));
+    }
+
+    #[test]
+    #[ignore = "wall-clock benchmark; run alone with cargo test -- --ignored"]
+    fn the_default_grid_builds_within_its_frame_budget() {
+        let _ = HeightGrid::build(&TerrainConfig {
+            grid_resolution: 8,
+            ..default()
+        });
+        let start = std::time::Instant::now();
+        let grid = HeightGrid::build(&TerrainConfig::default());
+        let plain = start.elapsed();
+        let start = std::time::Instant::now();
+        let eroded = HeightGrid::build(&TerrainConfig {
+            erosion: crate::terrain::erosion::ErosionConfig {
+                enabled: true,
+                ..default()
+            },
+            ..default()
+        });
+        let eroded_time = start.elapsed();
+        println!(
+            "built a {}x{} grid plain in {plain:?}, eroded in {eroded_time:?}",
+            grid.resolution().x,
+            eroded.resolution().y
+        );
+        assert!(
+            plain < std::time::Duration::from_millis(100),
+            "a terrain rebuild must stay inside its frame budget, took {plain:?}"
+        );
+    }
+
+    #[test]
+    fn the_geology_image_is_one_texel_per_cell() {
+        let grid = eroded_grid();
+        let image = grid.geology_image();
+        let extent = image.texture_descriptor.size;
+        assert_eq!(extent.width, grid.resolution().x);
+        assert_eq!(extent.height, grid.resolution().y);
+        assert_eq!(
+            image.data.as_deref().unwrap().len(),
+            extent.width as usize * extent.height as usize * 4
+        );
+        let sediment = grid.sediment_image();
+        assert_eq!(
+            sediment.data.as_deref().unwrap().len(),
+            extent.width as usize * extent.height as usize * 2
+        );
     }
 }

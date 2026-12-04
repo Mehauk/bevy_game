@@ -1,13 +1,39 @@
-use bevy::prelude::*;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+use bevy::{
+    prelude::*,
+    tasks::{AsyncComputeTaskPool, ParallelSlice, ParallelSliceMut, TaskPool},
+};
 use bevy_shader_kit::WorldGridSpec;
+
+use crate::utils::math::lerp;
+
+pub(super) const SWASH_MARGIN: f32 = 0.6;
+const RESERVOIR_INFLUENCE: f32 = 120.0;
+const SOFT_DIP_GRADE: f32 = 0.035;
+const BEACH_GRADE: f32 = 0.09;
+const COAST_REACH: f32 = 150.0;
+const SWASH_REACH: f32 = 2.0;
+const THERMAL_PASSES: u32 = 8;
+const MIN_CHANNEL_CELLS: f32 = 24.0;
+const MAX_INCISION: f32 = 0.5;
+const FILL_EPSILON: f32 = 1.0e-6;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ErosionConfig {
     pub enabled: bool,
     pub seed: u32,
-    pub thermal_iterations: u32,
+    pub voronoi_cell_size: f32,
+    pub voronoi_warp: f32,
+    pub altitude_hardness_bias: f32,
+    pub soft_talus_deg: f32,
+    pub hard_talus_deg: f32,
+    pub soft_diffusion_iters: u32,
+    pub reservoir_dip_strength: f32,
+    pub stream_power: f32,
     pub hydraulic_drops: u32,
-    pub talus_angle: f32,
+    pub beach_planation: f32,
 }
 
 impl Default for ErosionConfig {
@@ -15,9 +41,40 @@ impl Default for ErosionConfig {
         Self {
             enabled: false,
             seed: 0,
-            thermal_iterations: 4,
-            hydraulic_drops: 2000,
-            talus_angle: 0.6,
+            voronoi_cell_size: 90.0,
+            voronoi_warp: 0.35,
+            altitude_hardness_bias: 0.65,
+            soft_talus_deg: 6.0,
+            hard_talus_deg: 62.0,
+            soft_diffusion_iters: 3,
+            reservoir_dip_strength: 0.5,
+            stream_power: 0.6,
+            hydraulic_drops: 4000,
+            beach_planation: 0.6,
+        }
+    }
+}
+
+pub(super) struct ErosionInputs<'a> {
+    pub hardness: &'a [f32],
+    pub reservoir: &'a [bool],
+    pub beach_water_high: f32,
+}
+
+pub(super) struct ErosionField {
+    pub drainage: Vec<f32>,
+    pub flow: Vec<Vec2>,
+    pub sediment: Vec<f32>,
+    pub beach_base: Vec<f32>,
+}
+
+impl ErosionField {
+    fn zeros(count: usize) -> Self {
+        Self {
+            drainage: vec![0.0; count],
+            flow: vec![Vec2::ZERO; count],
+            sediment: vec![0.0; count],
+            beach_base: vec![0.0; count],
         }
     }
 }
@@ -31,68 +88,357 @@ const DROP_DEPOSIT: f32 = 0.3;
 const DROP_MAX_STEPS: u32 = 128;
 const DROP_MIN_WATER: f32 = 0.01;
 
+const NEIGHBOURS: [(i32, i32); 8] = [
+    (1, 0),
+    (-1, 0),
+    (0, 1),
+    (0, -1),
+    (1, 1),
+    (1, -1),
+    (-1, 1),
+    (-1, -1),
+];
+
+fn sortable(level: f32) -> u32 {
+    let bits = level.to_bits();
+    if bits & 0x8000_0000 != 0 {
+        !bits
+    } else {
+        bits ^ 0x8000_0000
+    }
+}
+
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    if edge1 <= edge0 {
+        return (x >= edge1) as u8 as f32;
+    }
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 pub(super) fn apply(
     config: &ErosionConfig,
+    inputs: &ErosionInputs,
+    heights: &mut [f32],
+    resolution: UVec2,
+    bounds_min: Vec2,
+    texel: Vec2,
+) -> ErosionField {
+    if !config.enabled {
+        return ErosionField::zeros(heights.len());
+    }
+    let reservoir = reservoir_fields(inputs.reservoir, heights, resolution, bounds_min, texel);
+    let (filled, order) = priority_flood(heights, resolution);
+    let (accumulation, mut flow) = drain(&filled, &order, resolution, bounds_min, texel);
+    for (flow, toward_water) in flow.iter_mut().zip(&reservoir.dir) {
+        if *flow == Vec2::ZERO {
+            *flow = *toward_water;
+        }
+    }
+    incise(config, inputs.hardness, &filled, &order, &accumulation, heights, resolution, bounds_min, texel);
+    thermal(config, inputs.hardness, heights, resolution, texel);
+    let mut sediment = vec![0.0f32; heights.len()];
+    let spec = WorldGridSpec::new(resolution, bounds_min, resolution.as_vec2() * texel);
+    hydraulic(config, inputs.hardness, heights, &mut sediment, &spec, texel);
+    soften(config, inputs.hardness, heights, resolution);
+    dip_toward_reservoir(config, inputs.hardness, &reservoir, heights, resolution, bounds_min, texel);
+    let mut beach_base = vec![0.0f32; heights.len()];
+    coastal_planation(
+        config,
+        inputs,
+        &reservoir,
+        heights,
+        &mut beach_base,
+        resolution,
+        bounds_min,
+        texel,
+    );
+    let drainage = normalize_drainage(&accumulation);
+    let sediment = finish_sediment(sediment, inputs.hardness, &reservoir, heights, resolution, bounds_min, texel);
+    ErosionField {
+        drainage,
+        flow,
+        sediment,
+        beach_base,
+    }
+}
+
+struct Reservoir {
+    dist: Vec<f32>,
+    height: Vec<f32>,
+    dir: Vec<Vec2>,
+}
+
+fn reservoir_fields(
+    seeds: &[bool],
+    heights: &[f32],
+    resolution: UVec2,
+    bounds_min: Vec2,
+    texel: Vec2,
+) -> Reservoir {
+    let count = heights.len();
+    let mut dist = vec![f32::INFINITY; count];
+    let mut height = vec![0.0f32; count];
+    let mut source = vec![usize::MAX; count];
+    let mut heap: BinaryHeap<Reverse<(u32, u32)>> = BinaryHeap::new();
+    for index in 0..count {
+        if seeds.get(index).copied().unwrap_or(false) {
+            dist[index] = 0.0;
+            height[index] = heights[index];
+            source[index] = index;
+            heap.push(Reverse((0, index as u32)));
+        }
+    }
+    while let Some(Reverse((_, popped))) = heap.pop() {
+        let here = popped as usize;
+        let ix = here % resolution.x as usize;
+        let iz = here / resolution.x as usize;
+        for (dx, dz) in NEIGHBOURS {
+            let nx = ix as i32 + dx;
+            let nz = iz as i32 + dz;
+            if nx < 0 || nz < 0 || nx >= resolution.x as i32 || nz >= resolution.y as i32 {
+                continue;
+            }
+            let neighbor = (nz as u32 * resolution.x + nx as u32) as usize;
+            let diagonal = dx != 0 && dz != 0;
+            let span = if diagonal {
+                (texel.x * texel.x + texel.y * texel.y).sqrt()
+            } else if dx != 0 {
+                texel.x
+            } else {
+                texel.y
+            };
+            let candidate = dist[here] + span;
+            if candidate < dist[neighbor] {
+                dist[neighbor] = candidate;
+                height[neighbor] = height[here];
+                source[neighbor] = source[here];
+                heap.push(Reverse((sortable(candidate), neighbor as u32)));
+            }
+        }
+    }
+    let mut dir = vec![Vec2::ZERO; count];
+    for index in 0..count {
+        let origin = source[index];
+        if origin == usize::MAX || origin == index || !dist[index].is_finite() {
+            continue;
+        }
+        let here = bounds_min + (Vec2::new(
+            (index % resolution.x as usize) as f32,
+            (index / resolution.x as usize) as f32,
+        ) + Vec2::splat(0.5))
+            * texel;
+        let there = bounds_min + (Vec2::new(
+            (origin % resolution.x as usize) as f32,
+            (origin / resolution.x as usize) as f32,
+        ) + Vec2::splat(0.5))
+            * texel;
+        let delta = there - here;
+        if delta.length_squared() > 0.0 {
+            dir[index] = delta.normalize();
+        }
+    }
+    Reservoir { dist, height, dir }
+}
+
+fn priority_flood(heights: &[f32], resolution: UVec2) -> (Vec<f32>, Vec<u32>) {
+    let count = heights.len();
+    let mut filled = vec![f32::INFINITY; count];
+    let mut visited = vec![false; count];
+    let mut heap: BinaryHeap<Reverse<(u32, u32)>> = BinaryHeap::new();
+    let mut seed = |index: usize, heap: &mut BinaryHeap<Reverse<(u32, u32)>>| {
+        if !visited[index] {
+            visited[index] = true;
+            filled[index] = heights[index];
+            heap.push(Reverse((sortable(filled[index]), index as u32)));
+        }
+    };
+    for iz in 0..resolution.y {
+        seed((iz * resolution.x) as usize, &mut heap);
+        seed((iz * resolution.x + resolution.x - 1) as usize, &mut heap);
+    }
+    for ix in 0..resolution.x {
+        seed(ix as usize, &mut heap);
+        seed(((resolution.y - 1) * resolution.x + ix) as usize, &mut heap);
+    }
+    let mut order = Vec::with_capacity(count);
+    while let Some(Reverse((_, popped))) = heap.pop() {
+        let here = popped as usize;
+        order.push(popped);
+        let ix = here % resolution.x as usize;
+        let iz = here / resolution.x as usize;
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let nx = ix as i32 + dx;
+            let nz = iz as i32 + dz;
+            if nx < 0 || nz < 0 || nx >= resolution.x as i32 || nz >= resolution.y as i32 {
+                continue;
+            }
+            let neighbor = (nz as u32 * resolution.x + nx as u32) as usize;
+            if visited[neighbor] {
+                continue;
+            }
+            visited[neighbor] = true;
+            filled[neighbor] = heights[neighbor].max(filled[here] + FILL_EPSILON);
+            heap.push(Reverse((sortable(filled[neighbor]), neighbor as u32)));
+        }
+    }
+    (filled, order)
+}
+
+fn drain(
+    filled: &[f32],
+    order: &[u32],
+    resolution: UVec2,
+    bounds_min: Vec2,
+    texel: Vec2,
+) -> (Vec<f32>, Vec<Vec2>) {
+    let count = filled.len();
+    let mut accumulation = vec![1.0f32; count];
+    let mut flow = vec![Vec2::ZERO; count];
+    for index in order.iter().rev() {
+        let here = *index as usize;
+        let ix = here % resolution.x as usize;
+        let iz = here / resolution.x as usize;
+        let mut best = usize::MAX;
+        let mut best_level = filled[here];
+        for (dx, dz) in NEIGHBOURS {
+            let nx = ix as i32 + dx;
+            let nz = iz as i32 + dz;
+            if nx < 0 || nz < 0 || nx >= resolution.x as i32 || nz >= resolution.y as i32 {
+                continue;
+            }
+            let neighbor = (nz as u32 * resolution.x + nx as u32) as usize;
+            if filled[neighbor] < best_level {
+                best_level = filled[neighbor];
+                best = neighbor;
+            }
+        }
+        if best == usize::MAX {
+            continue;
+        }
+        accumulation[best] += accumulation[here];
+        let here_pos = bounds_min
+            + (Vec2::new(ix as f32, iz as f32) + Vec2::splat(0.5)) * texel;
+        let there_pos = bounds_min
+            + (Vec2::new(
+                (best % resolution.x as usize) as f32,
+                (best / resolution.x as usize) as f32,
+            ) + Vec2::splat(0.5))
+                * texel;
+        let delta = there_pos - here_pos;
+        if delta.length_squared() > 0.0 {
+            flow[here] = delta.normalize();
+        }
+    }
+    (accumulation, flow)
+}
+
+fn incise(
+    config: &ErosionConfig,
+    hardness: &[f32],
+    filled: &[f32],
+    order: &[u32],
+    accumulation: &[f32],
     heights: &mut [f32],
     resolution: UVec2,
     bounds_min: Vec2,
     texel: Vec2,
 ) {
-    if !config.enabled {
+    if config.stream_power <= 0.0 {
         return;
     }
-    thermal(config, heights, resolution, texel);
-    let spec = WorldGridSpec::new(resolution, bounds_min, resolution.as_vec2() * texel);
-    hydraulic(config, heights, &spec, texel);
+    for index in order.iter().rev() {
+        let here = *index as usize;
+        if accumulation[here] < MIN_CHANNEL_CELLS {
+            continue;
+        }
+        let ix = here % resolution.x as usize;
+        let iz = here / resolution.x as usize;
+        let mut best = usize::MAX;
+        let mut best_level = filled[here];
+        for (dx, dz) in NEIGHBOURS {
+            let nx = ix as i32 + dx;
+            let nz = iz as i32 + dz;
+            if nx < 0 || nz < 0 || nx >= resolution.x as i32 || nz >= resolution.y as i32 {
+                continue;
+            }
+            let neighbor = (nz as u32 * resolution.x + nx as u32) as usize;
+            if filled[neighbor] < best_level {
+                best_level = filled[neighbor];
+                best = neighbor;
+            }
+        }
+        if best == usize::MAX {
+            continue;
+        }
+        let here_pos = bounds_min + (Vec2::new(ix as f32, iz as f32) + Vec2::splat(0.5)) * texel;
+        let there_pos = bounds_min
+            + (Vec2::new(
+                (best % resolution.x as usize) as f32,
+                (best / resolution.x as usize) as f32,
+            ) + Vec2::splat(0.5))
+                * texel;
+        let span = here_pos.distance(there_pos).max(1.0e-3);
+        let slope = ((filled[here] - filled[best]) / span).max(0.0);
+        let area = accumulation[here] / 1000.0;
+        let resistance = 0.2 + 0.8 * hardness[here];
+        let cut = (config.stream_power * area.sqrt() * slope * resistance).min(MAX_INCISION);
+        heights[here] -= cut;
+    }
 }
 
 fn thermal(
     config: &ErosionConfig,
+    hardness: &[f32],
     heights: &mut [f32],
     resolution: UVec2,
     texel: Vec2,
 ) {
-    let talus = config.talus_angle.tan();
+    let tan_soft = config.soft_talus_deg.to_radians().tan();
+    let tan_hard = config.hard_talus_deg.to_radians().tan();
+    let diagonal = (texel.x * texel.x + texel.y * texel.y).sqrt();
     let mut delta = vec![0.0f32; heights.len()];
-    for _ in 0..config.thermal_iterations {
+    for _ in 0..THERMAL_PASSES {
         delta.iter_mut().for_each(|value| *value = 0.0);
         for iz in 0..resolution.y {
             for ix in 0..resolution.x {
                 let here = (iz * resolution.x + ix) as usize;
                 let height = heights[here];
-                let mut best = f32::INFINITY;
-                let mut chosen = [usize::MAX; 4];
-                let mut spans = [0.0f32; 4];
-                let mut hits = 0usize;
-                for (shift_x, shift_z) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
-                    let nx = ix as i32 + shift_x;
-                    let nz = iz as i32 + shift_z;
+                let talus = lerp(tan_soft, tan_hard, hardness[here] * hardness[here]);
+                let mut lower: [(usize, f32); 8] = [(usize::MAX, 0.0); 8];
+                let mut count = 0;
+                for (dx, dz) in NEIGHBOURS {
+                    let nx = ix as i32 + dx;
+                    let nz = iz as i32 + dz;
                     if nx < 0 || nz < 0 || nx >= resolution.x as i32 || nz >= resolution.y as i32 {
                         continue;
                     }
-                    let target = (nz as u32 * resolution.x + nx as u32) as usize;
-                    let value = heights[target];
-                    if value >= height {
+                    let neighbor = (nz as u32 * resolution.x + nx as u32) as usize;
+                    if heights[neighbor] >= height {
                         continue;
                     }
-                    if value < best {
-                        best = value;
-                        hits = 0;
+                    let span = if dx != 0 && dz != 0 {
+                        diagonal
+                    } else if dx != 0 {
+                        texel.x
+                    } else {
+                        texel.y
+                    };
+                    let room = talus * span;
+                    let excess = height - heights[neighbor] - room;
+                    if excess <= 0.0 {
+                        continue;
                     }
-                    if value == best {
-                        chosen[hits] = target;
-                        spans[hits] = if shift_z == 0 { texel.x } else { texel.y };
-                        hits += 1;
-                    }
+                    lower[count] = (neighbor, excess);
+                    count += 1;
                 }
-                for k in 0..hits {
-                    let room = talus * spans[k];
-                    if height - best <= room {
-                        continue;
-                    }
-                    let share = (height - best - room) * 0.5 / hits as f32;
+                if count == 0 {
+                    continue;
+                }
+                for &(neighbor, excess) in lower.iter().take(count) {
+                    let share = excess * 0.5 / count as f32;
                     delta[here] -= share;
-                    delta[chosen[k]] += share;
+                    delta[neighbor] += share;
                 }
             }
         }
@@ -116,7 +462,9 @@ fn next_f32(state: &mut u64) -> f32 {
 
 fn hydraulic(
     config: &ErosionConfig,
+    hardness: &[f32],
     heights: &mut [f32],
+    sediment: &mut [f32],
     spec: &WorldGridSpec,
     texel: Vec2,
 ) {
@@ -134,7 +482,7 @@ fn hydraulic(
             );
         let mut velocity = Vec2::ZERO;
         let mut water = 1.0f32;
-        let mut sediment = 0.0f32;
+        let mut carried = 0.0f32;
         for _ in 0..DROP_MAX_STEPS {
             if water < DROP_MIN_WATER {
                 break;
@@ -165,21 +513,182 @@ fn hydraulic(
             let ahead = sample(heights, next.x, next.y);
             let descent = (-gradient.dot(velocity)).max(0.0);
             let capacity = descent * water * DROP_CAPACITY_GAIN + DROP_MIN_CAPACITY;
-            if sediment > capacity {
-                let deposit = (sediment - capacity) * DROP_DEPOSIT;
-                sediment -= deposit;
+            let softness = 1.0 - 0.85 * sample(hardness, pos.x, pos.y);
+            if carried > capacity {
+                let deposit = (carried - capacity) * DROP_DEPOSIT;
+                carried -= deposit;
                 spec.splat_bilinear(heights, pos.x, pos.y, deposit);
+                spec.splat_bilinear(sediment, pos.x, pos.y, deposit);
             } else {
-                let erode = ((capacity - sediment) * DROP_DISSOLVE)
+                let erode = ((capacity - carried) * DROP_DISSOLVE * softness)
                     .min((height - ahead).max(0.0) * 0.5)
                     .min(0.5);
-                sediment += erode;
+                carried += erode;
                 spec.splat_bilinear(heights, pos.x, pos.y, -erode);
             }
             pos = next;
             water *= DROP_EVAPORATION;
         }
     }
+}
+
+fn soften(config: &ErosionConfig, hardness: &[f32], heights: &mut [f32], resolution: UVec2) {
+    if config.soft_diffusion_iters == 0 {
+        return;
+    }
+    let pool = AsyncComputeTaskPool::get_or_init(TaskPool::default);
+    let width = resolution.x as usize;
+    for _ in 0..config.soft_diffusion_iters {
+        let source: &[f32] = heights;
+        let smoothed: Vec<f32> = source
+            .par_chunk_map(pool, width, |chunk_index, chunk| {
+                let start = chunk_index * width;
+                chunk
+                    .iter()
+                    .enumerate()
+                    .map(|(offset, _)| {
+                        let here = start + offset;
+                        let ix = (here % width) as i32;
+                        let iz = (here / width) as i32;
+                        let mut sum = 0.0f32;
+                        let mut count = 0.0f32;
+                        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                            let nx = ix + dx;
+                            let nz = iz + dz;
+                            if nx < 0
+                                || nz < 0
+                                || nx >= resolution.x as i32
+                                || nz >= resolution.y as i32
+                            {
+                                continue;
+                            }
+                            sum += source[nz as usize * width + nx as usize];
+                            count += 1.0;
+                        }
+                        sum / count.max(1.0)
+                    })
+                    .collect::<Vec<f32>>()
+            })
+            .concat();
+        heights.as_mut().par_chunk_map_mut(pool, width, |chunk_index, chunk| {
+            let start = chunk_index * width;
+            for (offset, height) in chunk.iter_mut().enumerate() {
+                let index = start + offset;
+                let softness = (1.0 - hardness[index]).max(0.0).powf(1.5);
+                *height = lerp(*height, smoothed[index], softness * 0.5);
+            }
+        });
+    }
+}
+
+fn dip_toward_reservoir(
+    config: &ErosionConfig,
+    hardness: &[f32],
+    reservoir: &Reservoir,
+    heights: &mut [f32],
+    resolution: UVec2,
+    bounds_min: Vec2,
+    texel: Vec2,
+) {
+    if config.reservoir_dip_strength <= 0.0 {
+        return;
+    }
+    for iz in 0..resolution.y {
+        for ix in 0..resolution.x {
+            let here = (iz * resolution.x + ix) as usize;
+            let dist = reservoir.dist[here];
+            if !dist.is_finite() || dist > RESERVOIR_INFLUENCE || dist <= 0.0 {
+                continue;
+            }
+            let target = reservoir.height[here] + SOFT_DIP_GRADE * dist;
+            if heights[here] <= target {
+                continue;
+            }
+            let softness = (1.0 - hardness[here]).max(0.0).powf(1.5);
+            let falloff = 1.0 - smoothstep(0.0, RESERVOIR_INFLUENCE, dist);
+            let weight = softness * falloff * config.reservoir_dip_strength;
+            heights[here] = lerp(heights[here], target, weight);
+        }
+    }
+    let _ = (bounds_min, texel);
+}
+
+fn coastal_planation(
+    config: &ErosionConfig,
+    inputs: &ErosionInputs,
+    reservoir: &Reservoir,
+    heights: &mut [f32],
+    beach_base: &mut [f32],
+    resolution: UVec2,
+    bounds_min: Vec2,
+    texel: Vec2,
+) {
+    if config.beach_planation <= 0.0 {
+        return;
+    }
+    for iz in 0..resolution.y {
+        for ix in 0..resolution.x {
+            let here = (iz * resolution.x + ix) as usize;
+            let dist = reservoir.dist[here];
+            if !dist.is_finite() || dist > COAST_REACH {
+                continue;
+            }
+            if heights[here] > inputs.beach_water_high + SWASH_REACH {
+                continue;
+            }
+            let target = reservoir.height[here] + BEACH_GRADE * dist;
+            let hardness_taper = 1.0 - smoothstep(0.75, 1.0, inputs.hardness[here]);
+            let reach_falloff = 1.0 - smoothstep(COAST_REACH * 0.4, COAST_REACH, dist);
+            let weight = config.beach_planation * hardness_taper * reach_falloff;
+            if heights[here] > target {
+                heights[here] = lerp(heights[here], target, weight * 0.5);
+            }
+            beach_base[here] = weight;
+        }
+    }
+    let _ = (bounds_min, texel);
+}
+
+fn normalize_drainage(accumulation: &[f32]) -> Vec<f32> {
+    let peak = accumulation.iter().copied().fold(1.0f32, f32::max);
+    let scale = (1.0 + peak).ln().max(1.0e-3);
+    accumulation
+        .iter()
+        .map(|value| ((1.0 + value).ln() / scale).clamp(0.0, 1.0))
+        .collect()
+}
+
+fn finish_sediment(
+    mut sediment: Vec<f32>,
+    hardness: &[f32],
+    reservoir: &Reservoir,
+    heights: &[f32],
+    resolution: UVec2,
+    bounds_min: Vec2,
+    texel: Vec2,
+) -> Vec<f32> {
+    let peak = sediment
+        .iter()
+        .copied()
+        .fold(0.0f32, |acc: f32, value: f32| acc.max(value));
+    let gain = if peak > 0.0 { 1.0 / peak } else { 0.0 };
+    for iz in 0..resolution.y {
+        for ix in 0..resolution.x {
+            let here = (iz * resolution.x + ix) as usize;
+            let dist = reservoir.dist[here];
+            let near_water = if dist.is_finite() {
+                1.0 - smoothstep(0.0, RESERVOIR_INFLUENCE, dist)
+            } else {
+                0.0
+            };
+            let lowland = 1.0 - smoothstep(0.0, 3.0, heights[here] - reservoir.height[here].max(0.0));
+            let softness = (1.0 - hardness[here]).max(0.0);
+            sediment[here] =
+                (sediment[here] * gain + softness * near_water * lowland * 0.5).clamp(0.0, 1.0);
+        }
+    }
+    let _ = (bounds_min, texel);
+    sediment
 }
 
 #[cfg(test)]
@@ -216,107 +725,320 @@ mod tests {
     }
 
     #[test]
-    fn thermal_erosion_relaxes_steep_slopes_and_conserves_material() {
+    fn soft_ground_relaxes_to_shallow_angles() {
         let resolution = 32u32;
-        let texel = Vec2::splat(1.0);
         let config = ErosionConfig {
             enabled: true,
-            thermal_iterations: 8,
-            hydraulic_drops: 0,
-            talus_angle: 0.2,
+            soft_talus_deg: 6.0,
+            hard_talus_deg: 62.0,
             ..default()
         };
+        let hardness = vec![0.0f32; (resolution * resolution) as usize];
+        let mut heights = spike_grid(resolution);
+        for _ in 0..8 {
+            thermal(&config, &hardness, &mut heights, UVec2::splat(resolution), Vec2::splat(1.0));
+        }
+        let before = max_slope(&spike_grid(resolution), resolution, 1.0);
+        let after = max_slope(&heights, resolution, 1.0);
+        assert!(after < before, "soft ground must slump");
+        assert!(
+            after <= (6.0f32).to_radians().tan() + 0.15,
+            "soft ground must settle near the soft talus, got slope {after}"
+        );
+        assert!(heights.iter().all(|height| height.is_finite()));
+    }
+
+    #[test]
+    fn hard_ground_keeps_steep_cliffs() {
+        let resolution = 32u32;
+        let config = ErosionConfig {
+            enabled: true,
+            soft_talus_deg: 6.0,
+            hard_talus_deg: 62.0,
+            ..default()
+        };
+        let hardness = vec![1.0f32; (resolution * resolution) as usize];
+        let mut heights = spike_grid(resolution);
+        thermal(&config, &hardness, &mut heights, UVec2::splat(resolution), Vec2::splat(1.0));
+        let after = max_slope(&heights, resolution, 1.0);
+        assert!(
+            after > (30.0f32).to_radians().tan(),
+            "hard rock must shed at steep angles, got slope {after}"
+        );
+    }
+
+    #[test]
+    fn thermal_conserves_material() {
+        let resolution = 32u32;
+        let config = ErosionConfig {
+            enabled: true,
+            ..default()
+        };
+        let hardness = vec![0.3f32; (resolution * resolution) as usize];
         let before = spike_grid(resolution);
         let mut after = before.clone();
-        thermal(&config, &mut after, UVec2::splat(resolution), texel);
-        assert!(
-            max_slope(&after, resolution, 1.0) < max_slope(&before, resolution, 1.0),
-            "thermal erosion must relax the spike"
-        );
-        assert!(after.iter().all(|height| height.is_finite()));
+        thermal(&config, &hardness, &mut after, UVec2::splat(resolution), Vec2::splat(1.0));
         let sum_before: f32 = before.iter().sum();
         let sum_after: f32 = after.iter().sum();
-        assert!((sum_before - sum_after).abs() < 1.0e-3, "thermal erosion only moves material");
+        assert!((sum_before - sum_after).abs() < 1.0e-3);
     }
 
     #[test]
-    fn thermal_erosion_wears_a_cone_evenly_in_every_direction() {
-        let resolution = 33u32;
-        let centre = (resolution / 2) as i32;
-        let mut cone = vec![0.0f32; (resolution * resolution) as usize];
+    fn priority_flood_drains_every_cell_to_the_sea() {
+        let resolution = 16u32;
+        let centre = (resolution / 2) as usize;
+        let mut heights = vec![0.0f32; (resolution * resolution) as usize];
         for iz in 0..resolution {
             for ix in 0..resolution {
-                let dz = iz as f32 - centre as f32;
-                let dx = ix as f32 - centre as f32;
-                let index = iz as usize * resolution as usize + ix as usize;
-                cone[index] = (6.0 - (dx * dx + dz * dz).sqrt() * 0.5).max(0.0);
+                let index = (iz * resolution + ix) as usize;
+                let dx = (ix as usize).abs_diff(centre) as f32;
+                let dz = (iz as usize).abs_diff(centre) as f32;
+                heights[index] = dx.max(dz);
             }
         }
-        let config = ErosionConfig {
-            enabled: true,
-            thermal_iterations: 16,
-            hydraulic_drops: 0,
-            talus_angle: 0.2,
-            ..default()
-        };
-        thermal(&config, &mut cone, UVec2::splat(resolution), Vec2::splat(1.0));
-
-        let at = |ix: i32, iz: i32| {
-            cone[(centre + iz) as usize * resolution as usize + (centre + ix) as usize]
-        };
-        for step in 1..8 {
-            let diagonals = [
-                at(step, step),
-                at(-step, step),
-                at(step, -step),
-                at(-step, -step),
-            ];
-            let high = diagonals.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            let low = diagonals.iter().copied().fold(f32::INFINITY, f32::min);
-            assert!(
-                high - low < 0.02,
-                "the sweep must not favour one diagonal at {step}: {diagonals:?}"
-            );
+        for ix in 0..=centre {
+            heights[centre * resolution as usize + ix] = ix as f32 * 0.1;
         }
+        let (filled, order) = priority_flood(&heights, UVec2::splat(resolution));
+        assert_eq!(order.len(), heights.len(), "every cell must be processed");
+        assert!(filled.iter().all(|value| value.is_finite()));
+        let (accumulation, flow) = drain(
+            &filled,
+            &order,
+            UVec2::splat(resolution),
+            Vec2::splat(-8.0),
+            Vec2::splat(1.0),
+        );
+        assert!(accumulation.iter().all(|value| *value >= 1.0));
+        assert!(flow.iter().all(|vector| vector.length() <= 1.0 + 1.0e-5));
+        let outlet = accumulation
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap())
+            .map(|(index, _)| index)
+            .unwrap();
+        assert!(
+            accumulation[outlet] > 100.0,
+            "one outlet must gather the plateau's rain"
+        );
     }
 
     #[test]
-    fn hydraulic_erosion_is_deterministic_and_stays_finite() {
-        let resolution = 64u32;
+    fn stream_power_carves_channels_into_hard_rock() {
+        let resolution = 32u32;
+        let config = ErosionConfig {
+            enabled: true,
+            stream_power: 2.0,
+            ..default()
+        };
+        let hardness = vec![1.0f32; (resolution * resolution) as usize];
+        let mut heights = vec![0.0f32; (resolution * resolution) as usize];
+        for iz in 0..resolution {
+            for ix in 0..resolution {
+                heights[(iz * resolution + ix) as usize] = (resolution - ix) as f32 * 0.5;
+            }
+        }
+        let (filled, order) = priority_flood(&heights, UVec2::splat(resolution));
+        let (accumulation, _) = drain(
+            &filled,
+            &order,
+            UVec2::splat(resolution),
+            Vec2::splat(-16.0),
+            Vec2::splat(1.0),
+        );
+        let before = heights.clone();
+        incise(
+            &config,
+            &hardness,
+            &filled,
+            &order,
+            &accumulation,
+            &mut heights,
+            UVec2::splat(resolution),
+            Vec2::splat(-16.0),
+            Vec2::splat(1.0),
+        );
+        let carved = heights
+            .iter()
+            .zip(&before)
+            .filter(|(after, was)| **after < **was - 1.0e-3)
+            .count();
+        assert!(carved > 0, "concentrated flow must cut the bed down");
+        assert!(heights.iter().all(|height| height.is_finite()));
+    }
+
+    #[test]
+    fn soft_ground_dips_toward_the_reservoir() {
+        let resolution = 32u32;
+        let config = ErosionConfig {
+            enabled: true,
+            reservoir_dip_strength: 1.0,
+            ..default()
+        };
+        let hardness = vec![0.0f32; (resolution * resolution) as usize];
+        let mut heights = vec![3.0f32; (resolution * resolution) as usize];
+        let mut seeds = vec![false; (resolution * resolution) as usize];
+        for ix in 0..resolution {
+            seeds[ix as usize] = true;
+            heights[ix as usize] = 0.0;
+        }
+        let reservoir = reservoir_fields(
+            &seeds,
+            &heights,
+            UVec2::splat(resolution),
+            Vec2::splat(-16.0),
+            Vec2::splat(1.0),
+        );
+        dip_toward_reservoir(
+            &config,
+            &hardness,
+            &reservoir,
+            &mut heights,
+            UVec2::splat(resolution),
+            Vec2::splat(-16.0),
+            Vec2::splat(1.0),
+        );
+        let row = |iz: usize| heights[iz * resolution as usize + resolution as usize / 2];
+        assert!(row(1) < row(8), "soft ground must slope toward the water");
+        assert!(row(8) < row(15), "the slope must keep falling away from the water");
+        assert!(heights.iter().all(|height| height.is_finite()));
+    }
+
+    #[test]
+    fn coastal_planation_flattens_soft_shores_only() {
+        let resolution = 32u32;
+        let config = ErosionConfig {
+            enabled: true,
+            beach_planation: 1.0,
+            ..default()
+        };
+        let mut hardness = vec![0.2f32; (resolution * resolution) as usize];
+        let mut heights = vec![0.0f32; (resolution * resolution) as usize];
+        for iz in 0..resolution {
+            for ix in 0..resolution {
+                let index = (iz * resolution + ix) as usize;
+                heights[index] = ix as f32 * 0.4;
+            }
+        }
+        let mut seeds = vec![false; (resolution * resolution) as usize];
+        for iz in 0..resolution {
+            seeds[(iz * resolution) as usize] = true;
+        }
+        let inputs = ErosionInputs {
+            hardness: &hardness,
+            reservoir: &seeds,
+            beach_water_high: 1.0,
+        };
+        let reservoir = reservoir_fields(
+            &seeds,
+            &heights,
+            UVec2::splat(resolution),
+            Vec2::splat(-16.0),
+            Vec2::splat(1.0),
+        );
+        let mut beach_base = vec![0.0f32; (resolution * resolution) as usize];
+        coastal_planation(
+            &config,
+            &inputs,
+            &reservoir,
+            &mut heights,
+            &mut beach_base,
+            UVec2::splat(resolution),
+            Vec2::splat(-16.0),
+            Vec2::splat(1.0),
+        );
+        let shore = heights[8 * resolution as usize + 4];
+        assert!(shore < 1.6, "the surf bench must relax seaward");
+        assert!(beach_base[8 * resolution as usize + 4] > 0.0);
+        hardness[8 * resolution as usize + 20] = 0.95;
+        let before = heights[8 * resolution as usize + 20];
+        let hardened = ErosionInputs {
+            hardness: &hardness,
+            reservoir: &seeds,
+            beach_water_high: 1.0,
+        };
+        coastal_planation(
+            &config,
+            &hardened,
+            &reservoir,
+            &mut heights,
+            &mut beach_base,
+            UVec2::splat(resolution),
+            Vec2::splat(-16.0),
+            Vec2::splat(1.0),
+        );
+        assert!(
+            heights[8 * resolution as usize + 20] >= before - 1.0e-3,
+            "hard headlands keep their profile"
+        );
+    }
+
+    #[test]
+    fn the_pipeline_is_deterministic_and_finite() {
+        let resolution = 48u32;
         let texel = Vec2::splat(1.0);
         let bounds_min = -Vec2::splat(resolution as f32) * 0.5;
         let config = ErosionConfig {
             enabled: true,
             seed: 9,
-            thermal_iterations: 0,
-            hydraulic_drops: 300,
-            talus_angle: 0.6,
+            hydraulic_drops: 200,
+            ..default()
+        };
+        let hardness = vec![0.5f32; (resolution * resolution) as usize];
+        let seeds = vec![false; (resolution * resolution) as usize];
+        let inputs = ErosionInputs {
+            hardness: &hardness,
+            reservoir: &seeds,
+            beach_water_high: 0.5,
         };
         let mut first = spike_grid(resolution);
         let mut second = spike_grid(resolution);
-        let spec = WorldGridSpec::new(
+        let field_a = apply(
+            &config,
+            &inputs,
+            &mut first,
             UVec2::splat(resolution),
             bounds_min,
-            UVec2::splat(resolution).as_vec2() * texel,
-        );
-        hydraulic(&config, &mut first, &spec, texel);
-        hydraulic(&config, &mut second, &spec, texel);
-        assert_eq!(first, second, "the same seed must carve the same gullies");
-        assert!(first.iter().all(|height| height.is_finite()));
-        assert!(
-            first.iter().all(|height| *height > -50.0 && *height < 50.0),
-            "erosion must not excavate canyons"
-        );
-        let mut other_seed = spike_grid(resolution);
-        hydraulic(
-            &ErosionConfig {
-                seed: 10,
-                ..config
-            },
-            &mut other_seed,
-            &spec,
             texel,
         );
-        assert_ne!(first, other_seed, "a different seed must carve differently");
+        let field_b = apply(
+            &config,
+            &inputs,
+            &mut second,
+            UVec2::splat(resolution),
+            bounds_min,
+            texel,
+        );
+        assert_eq!(first, second, "the same seed must carve the same gullies");
+        assert_eq!(field_a.drainage, field_b.drainage);
+        assert!(first.iter().all(|height| height.is_finite()));
+        assert!(field_a.drainage.iter().all(|value| (0.0..=1.0).contains(value)));
+        assert!(field_a.sediment.iter().all(|value| (0.0..=1.0).contains(value)));
+        assert!(field_a.flow.iter().all(|vector| vector.length() <= 1.0 + 1.0e-5));
+    }
+
+    #[test]
+    fn a_disabled_pipeline_changes_nothing() {
+        let resolution = 16u32;
+        let config = ErosionConfig::default();
+        let hardness = vec![0.5f32; (resolution * resolution) as usize];
+        let seeds = vec![false; (resolution * resolution) as usize];
+        let inputs = ErosionInputs {
+            hardness: &hardness,
+            reservoir: &seeds,
+            beach_water_high: 0.5,
+        };
+        let mut heights = spike_grid(resolution);
+        let before = heights.clone();
+        let field = apply(
+            &config,
+            &inputs,
+            &mut heights,
+            UVec2::splat(resolution),
+            Vec2::splat(-8.0),
+            Vec2::splat(1.0),
+        );
+        assert_eq!(heights, before);
+        assert!(field.drainage.iter().all(|value| *value == 0.0));
     }
 }

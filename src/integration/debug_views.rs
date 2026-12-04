@@ -16,6 +16,8 @@ use crate::utils::registry::debug_views::{DebugViewLevel, DebugViewRegistry};
 
 const CHUNKS_LAYER: &str = "terrain>chunks";
 const LOD_LAYER: &str = "terrain>lod";
+const HARDNESS_LAYER: &str = "terrain>hardness";
+const DRAINAGE_LAYER: &str = "terrain>drainage";
 const CURTAIN_HEIGHT: f32 = 5.0;
 const CURTAIN_STEPS: u32 = 16;
 const GRID_CURTAIN_COLOR: [f32; 3] = [0.9, 0.95, 1.0];
@@ -57,8 +59,34 @@ struct DebugCurtains {
 }
 
 pub(super) fn register(app: &mut App) {
-    app.init_resource::<DebugCurtains>()
-        .add_systems(Update, (sync_surface_debug, sync_debug_curtains).chain());
+    app.init_resource::<DebugCurtains>().add_systems(
+        Update,
+        (sync_surface_debug, sync_geology_debug, sync_debug_curtains).chain(),
+    );
+}
+
+fn sync_geology_debug(
+    registry: Res<DebugViewRegistry>,
+    surface: Option<Res<TerrainSurfaceMaterial>>,
+    mut materials: ResMut<Assets<WetSandMaterial>>,
+    mut applied: Local<Option<Vec2>>,
+) {
+    let desired = Vec2::new(
+        registry.level(HARDNESS_LAYER).index() as f32,
+        registry.level(DRAINAGE_LAYER).index() as f32,
+    );
+    if applied.as_ref() == Some(&desired) {
+        return;
+    }
+    let Some(surface) = surface else {
+        return;
+    };
+    let Some(mut material) = materials.get_mut(&surface.material) else {
+        return;
+    };
+    material.extension.surface.tuning.y = desired.x;
+    material.extension.surface.tuning.z = desired.y;
+    *applied = Some(desired);
 }
 
 fn sync_surface_debug(
@@ -497,6 +525,59 @@ mod tests {
             state.mesh, first_mesh,
             "the curtain mesh is rebuilt over the regenerated ground"
         );
+    }
+
+    fn geology_debug_app() -> (App, Handle<WetSandMaterial>) {
+        let mut registry = DebugViewRegistry::default();
+        registry.register(HARDNESS_LAYER.into(), "hardness");
+        registry.register(DRAINAGE_LAYER.into(), "drainage");
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(registry)
+            .init_resource::<Assets<WetSandMaterial>>();
+        let material = app
+            .world_mut()
+            .resource_mut::<Assets<WetSandMaterial>>()
+            .add(WetSandMaterial::default());
+        app.insert_resource(TerrainSurfaceMaterial {
+            material: material.clone(),
+        });
+        app.add_systems(Update, sync_geology_debug);
+        (app, material)
+    }
+
+    fn tuning(app: &App, material: &Handle<WetSandMaterial>) -> Vec4 {
+        app.world()
+            .resource::<Assets<WetSandMaterial>>()
+            .get(material)
+            .expect("the terrain material exists")
+            .extension
+            .surface
+            .tuning
+    }
+
+    #[test]
+    fn the_geology_debug_views_reach_the_terrain_material() {
+        let (mut app, material) = geology_debug_app();
+        app.update();
+        assert_eq!(tuning(&app, &material).y, 0.0);
+        assert_eq!(tuning(&app, &material).z, 0.0);
+
+        app.world_mut()
+            .resource_mut::<DebugViewRegistry>()
+            .set(HARDNESS_LAYER, DebugViewLevel::Translucent);
+        app.update();
+        let shown = tuning(&app, &material);
+        assert_eq!(shown.y, 2.0, "translucent hardness shows the full tint");
+        assert_eq!(shown.z, 0.0);
+
+        app.world_mut()
+            .resource_mut::<DebugViewRegistry>()
+            .set(DRAINAGE_LAYER, DebugViewLevel::Embedded);
+        app.update();
+        let shown = tuning(&app, &material);
+        assert_eq!(shown.y, 0.0, "only one debug layer is active at a time");
+        assert_eq!(shown.z, 1.0);
     }
 
     #[test]

@@ -39,6 +39,33 @@ pub(super) fn apply(
     }
 }
 
+pub(super) fn stamp_reservoirs(
+    features: &[TerrainSplineFeature],
+    mask: &mut [bool],
+    resolution: UVec2,
+    bounds_min: Vec2,
+    texel: Vec2,
+) {
+    for feature in features {
+        if feature.flow_speed <= 0.0 {
+            continue;
+        }
+        let Ok(spline) = SampledSpline::from_spec(&feature.spec) else {
+            continue;
+        };
+        let index = SplineSpatialIndex::new(&spline);
+        for cell in index.corridor_cells(bounds_min, texel, resolution, feature.profile.max_reach())
+        {
+            let center = bounds_min + (cell.as_vec2() + Vec2::splat(0.5)) * texel;
+            let hit = index.closest_point_xz(center);
+            let profile = feature.profile.sample_at_u(hit.u);
+            if hit.distance_xz <= profile.half_width + profile.bank_width {
+                mask[(cell.y * resolution.x + cell.x) as usize] = true;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,6 +151,45 @@ mod tests {
         assert!(
             heights.iter().any(|height| *height < -2.0),
             "the early pass carves the bed"
+        );
+    }
+
+    #[test]
+    fn a_flowing_feature_marks_its_corridor_as_reservoir() {
+        let resolution = 64u32;
+        let texel = Vec2::splat(1.0);
+        let bounds_min = Vec2::splat(-32.0);
+        let mut mask = vec![false; (resolution * resolution) as usize];
+        stamp_reservoirs(
+            &[river()],
+            &mut mask,
+            UVec2::splat(resolution),
+            bounds_min,
+            texel,
+        );
+        assert!(
+            mask[(32 * resolution + 32) as usize],
+            "the river bed must count as open water"
+        );
+        assert!(
+            !mask[(60 * resolution + 32) as usize],
+            "dry ground far from the river stays out of the reservoir"
+        );
+        let still = TerrainSplineFeature {
+            flow_speed: 0.0,
+            ..river()
+        };
+        let mut quiet = vec![false; (resolution * resolution) as usize];
+        stamp_reservoirs(
+            &[still],
+            &mut quiet,
+            UVec2::splat(resolution),
+            bounds_min,
+            texel,
+        );
+        assert!(
+            quiet.iter().all(|cell| !*cell),
+            "a standing spline is not a reservoir"
         );
     }
 }

@@ -32,10 +32,10 @@ pub(crate) fn set_beach(
 ) {
     let Some(name) = args.get_str(0) else {
         let names: Vec<&str> = BeachPreset::ALL.iter().map(|preset| preset.name).collect();
-        output.set(format!("Usage: beach <{}|off>", names.join("|")));
+        output.set(format!("Usage: beach <{}|auto|off>", names.join("|")));
         return;
     };
-    if name == "off" {
+    if name == "off" || name == "auto" {
         surface.material = None;
         for (entity, _, beach) in &chunks {
             if beach.is_some() {
@@ -44,7 +44,11 @@ pub(crate) fn set_beach(
                     .insert(MeshMaterial3d(terrain_surface.material.clone()));
             }
         }
-        output.set("beach: terrain default");
+        output.set(if name == "auto" {
+            "beach: auto (hardness-driven)"
+        } else {
+            "beach: terrain default"
+        });
         return;
     }
     let Some(preset) = BeachPreset::find(name) else {
@@ -101,21 +105,25 @@ pub(crate) fn set_beach_ridges(
 pub(crate) fn sync_beach_sun(
     lights: Query<(&GlobalTransform, &DirectionalLight), With<SunLight>>,
     surface: Res<BeachSurface>,
+    terrain_surface: Res<TerrainSurfaceMaterial>,
     mut materials: ResMut<Assets<BeachMaterial>>,
+    mut terrain_materials: ResMut<Assets<WetSandMaterial>>,
 ) {
-    let Some(handle) = surface.material.as_ref() else {
-        return;
-    };
     let Some(light) = lights.iter().next() else {
-        return;
-    };
-    let Some(mut material) = materials.get_mut(handle) else {
         return;
     };
     let toward = -light.0.forward();
     let next = Vec4::new(toward.x, toward.y, toward.z, light.1.illuminance);
-    if material.extension.sand.sun_direction != next {
+    if let Some(handle) = surface.material.as_ref()
+        && let Some(mut material) = materials.get_mut(handle)
+        && material.extension.sand.sun_direction != next
+    {
         material.extension.sand.sun_direction = next;
+    }
+    if let Some(mut material) = terrain_materials.get_mut(&terrain_surface.material)
+        && material.extension.surface.sun_direction != next
+    {
+        material.extension.surface.sun_direction = next;
     }
 }
 

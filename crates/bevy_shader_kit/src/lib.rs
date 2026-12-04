@@ -27,7 +27,7 @@ pub mod math;
 pub use bake::{GpuBakeSdfRequest, GpuSdfBakePlugin, SdfBakeQueue, uninit_sdf_image};
 pub use beach::{BeachExt, BeachMaterial, BeachPreset, BeachSand, SAND_COARSE, SAND_FINE, SAND_GRITTY};
 pub use grid::WorldGridSpec;
-pub use math::{lerp, smoothstep};
+pub use math::{height_blend_factor, lerp, smoothstep};
 pub use fft::{
     CHOP_FADE, CHOP_LOOP_PERIOD, CHOP_TILE_SIZE, FftBandConfig, FftBakeReceiver, FftBakedBand,
     FftSwellField, FftWaterTextures, FFT_FRAMES, FFT_RESOLUTION, SWELL_FADE, SWELL_LOOP_PERIOD,
@@ -41,7 +41,7 @@ pub use debug::{
 pub use post_process::{PostProcessEffect, PostProcessPlugin};
 pub use sky::{SkyAtmosphere, SkyExt, SkyMaterial};
 pub use underwater::UnderwaterPostProcess;
-pub use wet::{WetSandExt, WetSandMaterial, Wetness};
+pub use wet::{TerrainSurfaceParams, WetSandExt, WetSandMaterial, Wetness};
 pub use field::{
     DistanceFieldViewExt, DistanceFieldViewMaterial, DistanceFieldViewUniform, SdfVolume,
 };

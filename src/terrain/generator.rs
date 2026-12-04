@@ -147,6 +147,7 @@ pub struct TerrainConfig {
     pub collider_radius: f32,
     pub generator: Generator,
     pub grid_resolution: u32,
+    pub sea_level: f32,
     pub erosion: ErosionConfig,
     pub splines: Arc<Vec<TerrainSplineFeature>>,
 }
@@ -165,6 +166,7 @@ impl Default for TerrainConfig {
                 scale: 0.01,
             },
             grid_resolution: 512,
+            sea_level: 0.0,
             erosion: ErosionConfig::default(),
             splines: Arc::new(Vec::new()),
         }
@@ -208,6 +210,10 @@ impl Terrain {
 
     pub fn set_erosion_enabled(&mut self, enabled: bool) {
         self.config.erosion.enabled = enabled;
+    }
+
+    pub fn set_erosion_seed(&mut self, seed: u32) {
+        self.config.erosion.seed = seed;
     }
 
     pub fn spline_features(&self) -> &[TerrainSplineFeature] {
@@ -296,6 +302,20 @@ pub(super) fn toggle_erosion(mut terrain: ResMut<Terrain>, mut output: ResMut<Co
     terrain.set_erosion_enabled(enabled);
     terrain.regenerate();
     output.set(format!("Erosion: {}", if enabled { "on" } else { "off" }));
+}
+
+pub(super) fn set_erosion_seed(
+    args: Res<CommandArgs>,
+    mut terrain: ResMut<Terrain>,
+    mut output: ResMut<CommandOutput>,
+) {
+    let Some(seed) = args.args.first().and_then(|raw| raw.parse::<u32>().ok()) else {
+        output.set("Usage: set_erosion_seed <seed>");
+        return;
+    };
+    terrain.set_erosion_seed(seed);
+    terrain.regenerate();
+    output.set(format!("Erosion seed: {seed}"));
 }
 
 fn noise_param<T: FromStr>(
@@ -854,7 +874,15 @@ mod tests {
 
     fn coarse_collider_terrain() -> Terrain {
         Terrain::new(TerrainConfig {
+            generator: Generator::Crater,
             collider_subdivisions: 10,
+            ..default()
+        })
+    }
+
+    fn crater_terrain() -> Terrain {
+        Terrain::new(TerrainConfig {
+            generator: Generator::Crater,
             ..default()
         })
     }
@@ -885,7 +913,7 @@ mod tests {
 
     #[test]
     fn the_plain_is_flat_and_the_rim_sinks() {
-        let terrain = Terrain::default();
+        let terrain = crater_terrain();
         let edge = terrain.config().world.y * 0.5;
         assert_eq!(terrain.sample_ground_height(0.0, 0.0), 0.0);
         assert_eq!(terrain.sample_ground_height(0.0, edge), -CRATER_DEPTH);
@@ -1029,7 +1057,7 @@ mod tests {
     #[test]
     fn the_generator_command_rejects_unknown_kinds() {
         let mut world = World::new();
-        world.insert_resource(Terrain::default());
+        world.insert_resource(crater_terrain());
         world.insert_resource(CommandArgs {
             args: vec!["volcano".into()],
         });
@@ -1084,6 +1112,40 @@ mod tests {
     }
 
     #[test]
+    fn the_erosion_seed_command_reseeds_and_regenerates() {
+        let mut world = World::new();
+        world.insert_resource(Terrain::default());
+        world.insert_resource(CommandArgs {
+            args: vec!["13".into()],
+        });
+        world.insert_resource(CommandOutput::default());
+        let id = world.register_system(set_erosion_seed);
+        world.run_system(id).unwrap();
+
+        let terrain = world.resource::<Terrain>();
+        assert_eq!(terrain.config().erosion.seed, 13);
+        assert_eq!(terrain.revision(), 1);
+    }
+
+    #[test]
+    fn the_erosion_seed_command_needs_a_number() {
+        let mut world = World::new();
+        world.insert_resource(Terrain::default());
+        world.insert_resource(CommandArgs {
+            args: vec!["twelve".into()],
+        });
+        world.insert_resource(CommandOutput::default());
+        let id = world.register_system(set_erosion_seed);
+        world.run_system(id).unwrap();
+
+        assert_eq!(
+            world.resource::<Terrain>().revision(),
+            0,
+            "a rejected seed must not regenerate"
+        );
+    }
+
+    #[test]
     fn the_erosion_command_flips_and_regenerates() {
         let mut world = World::new();
         world.insert_resource(Terrain::default());
@@ -1129,7 +1191,7 @@ mod tests {
     #[test]
     fn the_regenerate_command_says_when_crater_ignores_the_seed() {
         let mut world = World::new();
-        world.insert_resource(Terrain::default());
+        world.insert_resource(crater_terrain());
         world.insert_resource(CommandArgs {
             args: vec!["42".into()],
         });
@@ -1205,9 +1267,8 @@ mod tests {
             erosion: ErosionConfig {
                 enabled: true,
                 seed: 2,
-                thermal_iterations: 2,
                 hydraulic_drops: 400,
-                talus_angle: 0.5,
+                ..default()
             },
             ..default()
         });
@@ -1327,7 +1388,7 @@ mod tests {
 
     #[test]
     fn a_stitched_fine_edge_meets_the_coarse_neighbour_exactly() {
-        let terrain = Terrain::default();
+        let terrain = crater_terrain();
         for (fine_lod, coarse_lod) in [(0u8, 1u8), (1, 2), (2, 3)] {
             let fine = build_chunk_mesh(
                 &terrain,
@@ -1410,7 +1471,7 @@ mod tests {
 
     #[test]
     fn neighbouring_chunks_share_their_seam() {
-        let terrain = Terrain::default();
+        let terrain = crater_terrain();
         let left = build_chunk_mesh(&terrain, IVec2::new(0, 0), 0, StitchFlags::NONE);
         let right = build_chunk_mesh(&terrain, IVec2::new(1, 0), 0, StitchFlags::NONE);
         let lines = terrain.config().mesh_subdivisions as usize + 1;

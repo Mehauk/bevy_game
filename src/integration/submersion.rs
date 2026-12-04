@@ -31,14 +31,17 @@ fn sync_submersion(
 mod tests {
     use super::*;
     use crate::character::{CAPSULE_TOTAL_HEIGHT, FEET_OFFSET};
-    use crate::terrain::Terrain;
+    use crate::terrain::{Generator, Terrain, TerrainConfig};
     use bevy::time::TimeUpdateStrategy;
     use world_water::{FloodField, SeaState};
 
     fn measure_at(center_y: f32, sea_level: f32) -> SubmersionState {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .init_resource::<Terrain>()
+            .insert_resource(Terrain::new(TerrainConfig {
+                generator: Generator::Crater,
+                ..default()
+            }))
             .init_resource::<FloodField>()
             .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(
                 20,

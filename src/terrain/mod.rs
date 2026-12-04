@@ -15,6 +15,7 @@ mod beach;
 mod chunks;
 mod erosion;
 mod generator;
+mod geology;
 mod grid;
 mod splines;
 
@@ -33,7 +34,7 @@ use chunks::{
     update_chunk_lods,
 };
 pub use chunks::{TerrainChunk, TerrainSurfaceMaterial, TerrainViewer};
-use generator::{regenerate_terrain, set_terrain_generator, toggle_erosion};
+use generator::{regenerate_terrain, set_erosion_seed, set_terrain_generator, toggle_erosion};
 pub use generator::Terrain;
 #[cfg(test)]
 pub use generator::{Generator, TerrainConfig};
@@ -100,6 +101,7 @@ impl Plugin for TerrainPlugin {
             toggle_fog_light_influence
         );
         command!(app, "Toggle terrain erosion", toggle_erosion);
+        command!(app, "Set the erosion and geology seed", set_erosion_seed);
         command!(app, "Set the time of day", set_time_of_day);
         command!(app, "Toggle the day/night cycle", toggle_day_night_cycle);
         command!(app, "Set the length of a day", set_day_length);
@@ -126,6 +128,16 @@ impl Plugin for TerrainPlugin {
             app,
             "splines",
             "Spline feature centerlines and corridor edges drawn in the world"
+        );
+        debug_view!(
+            app,
+            "hardness",
+            "Geological hardness painted on the terrain: soft ground warm, hard rock bright"
+        );
+        debug_view!(
+            app,
+            "drainage",
+            "Drainage accumulation and flow channels painted on the terrain surface"
         );
     }
 }

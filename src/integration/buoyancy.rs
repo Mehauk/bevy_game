@@ -138,7 +138,7 @@ fn sample_water(
 mod tests {
     use super::*;
     use crate::buoyancy::settle_hulls;
-    use crate::terrain::Terrain;
+    use crate::terrain::{Generator, Terrain, TerrainConfig};
     use bevy::time::TimeUpdateStrategy;
     use world_water::FloodField;
 
@@ -350,7 +350,10 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(TimeUpdateStrategy::ManualDuration(TICK))
-            .init_resource::<Terrain>()
+            .insert_resource(Terrain::new(TerrainConfig {
+                generator: Generator::Crater,
+                ..default()
+            }))
             .init_resource::<FloodField>()
             .init_resource::<CurrentsToggle>()
             .init_resource::<RiverIndex>()

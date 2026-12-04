@@ -2,7 +2,7 @@ import bevy_pbr::render::forward_io::{VertexOutput, FragmentOutput};
 import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 import bevy_pbr::render::pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing};
 import package::shaders::debug::surface_debug::surface_debug_overlay;
-import package::shaders::math::field2d::{WorldField, field2d_min_g, field2d_sample_r, field2d_sample_rg, field2d_sample_rgba};
+import package::shaders::math::field2d::{WorldField, field2d_load_rgba, field2d_min_g, field2d_sample_r, field2d_sample_rg, field2d_sample_rgba};
 import package::shaders::noise::hash::hash21;
 import package::shaders::surface::detail::{detail_fill, grain_fade, surface_normal};
 import package::shaders::surface::grass_turf::grass_turf;
@@ -59,17 +59,25 @@ var sediment_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(110)
 var<uniform> sediment_field: WorldField;
 
-fn hardness_debug(color: vec4<f32>, hardness: f32, level: f32) -> vec4<f32> {
-    if (level < 0.5) {
+@group(constants::MATERIAL_BIND_GROUP) @binding(111)
+var analysis_map: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(112)
+var<uniform> analysis_field: WorldField;
+
+fn analysis_debug(color: vec4<f32>, analysis: vec4<f32>, mode: f32) -> vec4<f32> {
+    if (mode < 0.5) {
         return color;
     }
-    if (level < 1.5) {
-        let border = smoothstep(0.05, 0.6, fwidth(hardness) * 60.0);
-        return vec4<f32>(mix(color.rgb, vec3<f32>(1.0, 0.85, 0.2), border), color.a);
+    var channel = analysis.r;
+    if (mode > 3.5) {
+        channel = analysis.a;
+    } else if (mode > 2.5) {
+        channel = analysis.b;
+    } else if (mode > 1.5) {
+        channel = analysis.g;
     }
-    let soft = vec3<f32>(0.9, 0.65, 0.3);
-    let hard = vec3<f32>(0.85, 0.1, 0.05);
-    return vec4<f32>(mix(color.rgb, mix(soft, hard, hardness), 0.75), color.a);
+    return vec4<f32>(mix(color.rgb, vec3<f32>(channel), 0.9), color.a);
 }
 
 fn drainage_debug(color: vec4<f32>, drainage: f32, level: f32) -> vec4<f32> {
@@ -105,6 +113,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let beach_base = deposit.g;
     let hardness = clamp(geology.r * (1.0 - 0.6 * sediment), 0.0, 1.0);
     let spill = field2d_min_g(terrain_map, terrain_field, world);
+    let analysis = field2d_load_rgba(analysis_map, analysis_field, world);
 
     let slope = clamp(1.0 - pbr_input.N.y, 0.0, 1.0);
     let connected = 1.0 - smoothstep(surface.beach.y, surface.beach.y + 0.5, spill);
@@ -184,7 +193,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     pbr_input.diffuse_occlusion = vec3<f32>(mix(1.0, look.detail.ao, 0.6));
 
     out.color = apply_pbr_lighting(pbr_input);
-    out.color = hardness_debug(out.color, hardness, surface.tuning.y);
+    out.color = analysis_debug(out.color, analysis, surface.tuning.y);
     out.color = drainage_debug(out.color, drainage, surface.tuning.z);
     if (surface.sand_params.w > 0.0 && surface.sun_direction.w > 0.0) {
         let cell = floor(sand_p * surface.sand_params.z);

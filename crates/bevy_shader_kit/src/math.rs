@@ -12,6 +12,30 @@ pub fn height_blend_factor(height_a: f32, height_b: f32, mask: f32, contrast: f3
     smoothstep(-0.25, 0.25, d)
 }
 
+pub fn f16_bits(value: f32) -> u16 {
+    let bits = value.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exponent = ((bits >> 23) & 0xff) as i32 - 127 + 15;
+    let fraction = bits & 0x007f_ffff;
+    if exponent >= 0x1f {
+        return sign | if fraction != 0 { 0x7e00 } else { 0x7c00 };
+    }
+    if exponent > 0 {
+        let rounded = fraction + 0x0fff + ((fraction >> 13) & 1);
+        if rounded & 0x0080_0000 != 0 {
+            return sign | (((exponent + 1) as u16) << 10);
+        }
+        return sign | ((exponent as u16) << 10) | ((rounded >> 13) as u16);
+    }
+    if exponent < -10 {
+        return sign;
+    }
+    let mantissa = fraction | 0x0080_0000;
+    let shift = (14 - exponent) as u32;
+    let rounded = (mantissa >> shift) + ((mantissa >> (shift - 1)) & 1);
+    sign | (rounded as u16)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -39,5 +63,17 @@ mod tests {
         let flat = height_blend_factor(0.0, 0.0, 0.5, 2.0);
         let raised = height_blend_factor(0.0, 0.4, 0.5, 2.0);
         assert!(raised > flat, "the taller surface claims more of the pixel");
+    }
+
+    #[test]
+    fn f16_encodes_known_values() {
+        assert_eq!(f16_bits(0.0), 0x0000);
+        assert_eq!(f16_bits(1.0), 0x3c00);
+        assert_eq!(f16_bits(-1.0), 0xbc00);
+        assert_eq!(f16_bits(0.5), 0x3800);
+        assert_eq!(f16_bits(-2.0), 0xc000);
+        assert_eq!(f16_bits(65504.0), 0x7bff);
+        assert_eq!(f16_bits(1.0e-8), 0x0000);
+        assert_eq!(f16_bits(f32::INFINITY), 0x7c00);
     }
 }

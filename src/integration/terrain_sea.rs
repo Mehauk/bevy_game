@@ -71,6 +71,7 @@ fn sync_terrain_fields(
     ));
     let geology_handle = images.add(grid.geology_image());
     let sediment_handle = images.add(grid.sediment_image());
+    let analysis_handle = images.add(grid.analysis_image());
 
     if let Some(surface) = surface
         && let Some(mut material) = water_materials.get_mut(&surface.material)
@@ -90,6 +91,8 @@ fn sync_terrain_fields(
     material.extension.geology_map = geology_handle;
     material.extension.sediment_field = field;
     material.extension.sediment_map = sediment_handle;
+    material.extension.analysis_field = field;
+    material.extension.analysis_map = analysis_handle;
 }
 
 fn sync_high_water_mark(
@@ -181,6 +184,7 @@ mod tests {
         );
         assert_ne!(first.sediment_map, WetSandExt::default().sediment_map);
         assert_ne!(first.terrain_map, WetSandExt::default().terrain_map);
+        assert_ne!(first.analysis_map, WetSandExt::default().analysis_map);
 
         app.update();
         let same = surface(&app);

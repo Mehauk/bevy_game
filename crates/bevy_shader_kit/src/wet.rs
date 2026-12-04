@@ -92,6 +92,10 @@ pub struct WetSandExt {
     pub sediment_map: Handle<Image>,
     #[uniform(110)]
     pub sediment_field: WorldField,
+    #[texture(111, sample_type = "float", filterable = false)]
+    pub analysis_map: Handle<Image>,
+    #[uniform(112)]
+    pub analysis_field: WorldField,
 }
 
 impl MaterialExtension for WetSandExt {

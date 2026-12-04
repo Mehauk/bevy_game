@@ -129,17 +129,21 @@ impl Plugin for TerrainPlugin {
         debug_view!(
             app,
             "splines",
-            "Spline feature centerlines and corridor edges drawn in the world"
+            "Spline feature centerlines and corridor edges drawn in the world",
+            &["off", "on"]
         );
         debug_view!(
             app,
-            "hardness",
-            "Geological hardness painted on the terrain: soft ground warm, hard rock bright"
+            "analysis",
+            "Per-texel terrain analysis: r curvature, g slope, b hardness, a height",
+            &["off", "curvature", "slope", "hardness", "height"],
+            &[("r", 1), ("g", 2), ("b", 3), ("a", 4)]
         );
         debug_view!(
             app,
             "drainage",
-            "Drainage accumulation and flow channels painted on the terrain surface"
+            "Drainage accumulation and flow channels painted on the terrain surface",
+            &["off", "channels", "heatmap"]
         );
     }
 }

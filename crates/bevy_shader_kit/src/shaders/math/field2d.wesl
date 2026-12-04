@@ -59,6 +59,14 @@ fn field2d_sample_rg(tex: texture_2d<f32>, field: WorldField, world_xz: vec2<f32
     return field2d_sample_rgba(tex, field, world_xz).rg;
 }
 
+fn field2d_load_rgba(tex: texture_2d<f32>, field: WorldField, world_xz: vec2<f32>) -> vec4<f32> {
+    let size = vec2<f32>(textureDimensions(tex));
+    let last = vec2<i32>(i32(size.x) - 1, i32(size.y) - 1);
+    let uv = (world_xz - field.bounds_min) * field.inv_size;
+    let cell = clamp(vec2<i32>(floor(uv * size)), vec2<i32>(0, 0), last);
+    return textureLoad(tex, cell, 0);
+}
+
 fn field2d_min_g(tex: texture_2d<f32>, field: WorldField, world_xz: vec2<f32>) -> f32 {
     let size = vec2<f32>(textureDimensions(tex));
     let last = vec2<i32>(i32(size.x) - 1, i32(size.y) - 1);

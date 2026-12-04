@@ -9,7 +9,7 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
     tasks::{AsyncComputeTaskPool, ParallelSliceMut, TaskPool},
 };
-use bevy_shader_kit::WorldGridSpec;
+use bevy_shader_kit::{f16_bits, WorldGridSpec};
 
 use super::erosion::{self, ErosionInputs, SWASH_MARGIN};
 use super::generator::TerrainConfig;
@@ -75,6 +75,86 @@ fn signed_quantize(value: f32) -> u8 {
     quantize(value * 0.5 + 0.5)
 }
 
+fn compute_analysis(
+    heights: &[f32],
+    hardness: &[f32],
+    resolution: UVec2,
+    texel: Vec2,
+) -> Vec<[f32; 4]> {
+    let w = resolution.x as usize;
+    let h = resolution.y as usize;
+    let count = heights.len();
+    let mut analysis = vec![[0.0f32; 4]; count];
+    if count == 0 || w == 0 || h == 0 {
+        return analysis;
+    }
+
+    let mut min_h = f32::INFINITY;
+    let mut max_h = f32::NEG_INFINITY;
+    for value in heights {
+        if value.is_finite() {
+            min_h = min_h.min(*value);
+            max_h = max_h.max(*value);
+        }
+    }
+    if !min_h.is_finite() || !max_h.is_finite() {
+        min_h = 0.0;
+        max_h = 0.0;
+    }
+    let height_span = (max_h - min_h).max(1e-3);
+
+    let inv_2tx = 1.0 / (2.0 * texel.x);
+    let inv_2tz = 1.0 / (2.0 * texel.y);
+    let inv_tx2 = 1.0 / (texel.x * texel.x);
+    let inv_tz2 = 1.0 / (texel.y * texel.y);
+    let inv_cross = 1.0 / (4.0 * texel.x * texel.y);
+
+    let mut curvature = vec![0.0f32; count];
+    let mut slope = vec![0.0f32; count];
+    let mut max_curv = 0.0f32;
+    for iz in 0..h {
+        for ix in 0..w {
+            let i = iz * w + ix;
+            let cx = if w >= 3 { ix.clamp(1, w - 2) } else { ix };
+            let cz = if h >= 3 { iz.clamp(1, h - 2) } else { iz };
+            let xm = cx.saturating_sub(1);
+            let xp = (cx + 1).min(w - 1);
+            let zm = cz.saturating_sub(1);
+            let zp = (cz + 1).min(h - 1);
+            let hc = heights[cz * w + cx];
+            let hx_p = heights[cz * w + xp];
+            let hx_m = heights[cz * w + xm];
+            let hz_p = heights[zp * w + cx];
+            let hz_m = heights[zm * w + cx];
+            let gx = (hx_p - hx_m) * inv_2tx;
+            let gz = (hz_p - hz_m) * inv_2tz;
+            let hxx = (hx_p - 2.0 * hc + hx_m) * inv_tx2;
+            let hzz = (hz_p - 2.0 * hc + hz_m) * inv_tz2;
+            let hxz = (heights[zp * w + xp] - heights[zp * w + xm]
+                - heights[zm * w + xp]
+                + heights[zm * w + xm])
+                * inv_cross;
+            slope[i] = (gx * gx + gz * gz).sqrt();
+            let curv = (hxx * hxx + 2.0 * hxz * hxz + hzz * hzz).sqrt();
+            curvature[i] = curv;
+            if curv > max_curv {
+                max_curv = curv;
+            }
+        }
+    }
+
+    let inv_curv = if max_curv > 0.0 { 1.0 / max_curv } else { 0.0 };
+    let inv_half_pi = 2.0 / std::f32::consts::PI;
+    for i in 0..count {
+        let r = (curvature[i] * inv_curv).clamp(0.0, 1.0);
+        let g = (slope[i].atan() * inv_half_pi).clamp(0.0, 1.0);
+        let b = hardness.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+        let a = ((heights[i] - min_h) / height_span).clamp(0.0, 1.0);
+        analysis[i] = [r, g, b, a];
+    }
+    analysis
+}
+
 #[derive(Clone, Debug)]
 pub struct HeightGrid {
     spec: WorldGridSpec,
@@ -86,6 +166,7 @@ pub struct HeightGrid {
     flow: Vec<Vec2>,
     sediment: Vec<f32>,
     beach_base: Vec<f32>,
+    analysis: Vec<[f32; 4]>,
 }
 
 impl HeightGrid {
@@ -142,6 +223,7 @@ impl HeightGrid {
         );
         splines::apply(&config.splines, false, &mut heights, resolution, bounds_min, texel);
         let spill = compute_spill(&heights, resolution);
+        let analysis = compute_analysis(&heights, &hardness, resolution, texel);
         let size = resolution.as_vec2() * texel;
         Arc::new(Self {
             spec: WorldGridSpec::new(resolution, bounds_min, size),
@@ -153,6 +235,7 @@ impl HeightGrid {
             flow: field.flow,
             sediment: field.sediment,
             beach_base: field.beach_base,
+            analysis,
         })
     }
 
@@ -165,17 +248,20 @@ impl HeightGrid {
     ) -> Self {
         let spill = compute_spill(&heights, resolution);
         let count = heights.len();
+        let hardness = vec![0.5; count];
+        let analysis = compute_analysis(&heights, &hardness, resolution, texel);
         let size = resolution.as_vec2() * texel;
         Self {
             spec: WorldGridSpec::new(resolution, bounds_min, size),
             texel,
-            hardness: vec![0.5; count],
+            hardness,
             drainage: vec![0.0; count],
             flow: vec![Vec2::ZERO; count],
             sediment: vec![0.0; count],
             beach_base: vec![0.0; count],
             heights,
             spill,
+            analysis,
         }
     }
 
@@ -277,6 +363,28 @@ impl HeightGrid {
             TextureDimension::D2,
             data,
             TextureFormat::Rg8Unorm,
+            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        );
+        image.sampler = ImageSampler::nearest();
+        image
+    }
+
+    pub fn analysis_image(&self) -> Image {
+        let mut data = Vec::with_capacity(self.analysis.len() * 8);
+        for texel in &self.analysis {
+            for value in texel {
+                data.extend_from_slice(&f16_bits(*value).to_le_bytes());
+            }
+        }
+        let mut image = Image::new(
+            Extent3d {
+                width: self.spec.resolution.x,
+                height: self.spec.resolution.y,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            data,
+            TextureFormat::Rgba16Float,
             RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
         );
         image.sampler = ImageSampler::nearest();
@@ -525,6 +633,97 @@ mod tests {
         assert_eq!(
             sediment.data.as_deref().unwrap().len(),
             extent.width as usize * extent.height as usize * 2
+        );
+    }
+
+    fn flat_grid(resolution: u32) -> HeightGrid {
+        let texel = Vec2::splat(2.0);
+        let bounds_min = -Vec2::splat(resolution as f32);
+        let heights = vec![3.0f32; (resolution * resolution) as usize];
+        HeightGrid::new(UVec2::splat(resolution), bounds_min, texel, heights)
+    }
+
+    fn bump_grid(resolution: u32) -> HeightGrid {
+        let texel = Vec2::splat(1.0);
+        let bounds_min = Vec2::ZERO;
+        let centre = (resolution as f32 - 1.0) * 0.5;
+        let heights = (0..resolution)
+            .flat_map(|iz| {
+                (0..resolution).map(move |ix| {
+                    let dx = ix as f32 - centre;
+                    let dz = iz as f32 - centre;
+                    (-(dx * dx + dz * dz) * 0.05).exp() * 20.0
+                })
+            })
+            .collect();
+        HeightGrid::new(UVec2::splat(resolution), bounds_min, texel, heights)
+    }
+
+    #[test]
+    fn a_flat_grid_has_no_slope_or_curvature() {
+        let grid = flat_grid(8);
+        for texel in &grid.analysis {
+            assert_eq!(texel[0], 0.0, "flat ground has no curvature");
+            assert_eq!(texel[1], 0.0, "flat ground has no slope");
+            assert_eq!(texel[2], 0.5, "the hardness channel is the grid's own value");
+            assert_eq!(texel[3], 0.0, "a flat grid has no height relief");
+        }
+    }
+
+    #[test]
+    fn a_linear_ramp_is_slope_without_curvature() {
+        let grid = asymmetric_grid(8);
+        let ramp_slope = grid.analysis[0][1];
+        assert!(ramp_slope > 0.0, "a ramp must read as sloped");
+        for texel in &grid.analysis {
+            assert_eq!(texel[0], 0.0, "a straight ramp has no second derivative");
+            assert!(
+                (texel[1] - ramp_slope).abs() < 1.0e-4,
+                "the slope magnitude is constant across a ramp"
+            );
+        }
+        assert_eq!(grid.analysis[0][3], 0.0, "the lowest texel maps to zero height");
+        assert_eq!(
+            grid.analysis.last().unwrap()[3],
+            1.0,
+            "the highest texel maps to full height"
+        );
+    }
+
+    #[test]
+    fn a_bump_curves_the_surface_and_peaks_the_height() {
+        let resolution = 16usize;
+        let grid = bump_grid(resolution as u32);
+        let centre = (resolution / 2) * resolution + (resolution / 2);
+        assert!(
+            grid.analysis.iter().all(|t| (0.0..=1.0).contains(&t[0])),
+            "curvature stays in [0, 1]"
+        );
+        assert!(
+            grid.analysis.iter().any(|t| t[0] > 0.99),
+            "the sharpest texel reads as full curvature"
+        );
+        assert!(
+            grid.analysis[centre][0] > grid.analysis[0][0],
+            "the bump curves more than the flat corner"
+        );
+        let tallest = grid.analysis.iter().fold(0.0f32, |acc, t| acc.max(t[3]));
+        assert!(
+            (grid.analysis[centre][3] - tallest).abs() < 1.0e-5,
+            "the height channel peaks at the bump"
+        );
+    }
+
+    #[test]
+    fn the_analysis_image_is_one_rgba16_texel_per_cell() {
+        let grid = eroded_grid();
+        let image = grid.analysis_image();
+        let extent = image.texture_descriptor.size;
+        assert_eq!(extent.width, grid.resolution().x);
+        assert_eq!(extent.height, grid.resolution().y);
+        assert_eq!(
+            image.data.as_deref().unwrap().len(),
+            extent.width as usize * extent.height as usize * 8
         );
     }
 }

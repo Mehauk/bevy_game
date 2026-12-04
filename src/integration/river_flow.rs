@@ -4,7 +4,7 @@ use world_water::FloodField;
 
 use crate::terrain::Terrain;
 use crate::utils::math::smoothstep;
-use crate::utils::registry::debug_views::{DebugViewLevel, DebugViewRegistry};
+use crate::utils::registry::debug_views::{DebugViewRegistry, OFF};
 
 const POUR_GAIN: f32 = 0.6;
 const POUR_SPACING_CELLS: f32 = 2.0;
@@ -94,7 +94,7 @@ fn draw_river_debug(
     index: Res<RiverIndex>,
     mut gizmos: Gizmos,
 ) {
-    if registry.level(SPLINES_LAYER) == DebugViewLevel::Off {
+    if registry.mode_index(SPLINES_LAYER) == OFF {
         return;
     }
     let center_color = Color::srgb(0.1, 0.6, 1.0);

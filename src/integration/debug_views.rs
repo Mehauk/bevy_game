@@ -12,11 +12,11 @@ use bevy_shader_kit::{
 };
 
 use crate::terrain::{Terrain, TerrainChunk, TerrainSurfaceMaterial, TerrainViewer};
-use crate::utils::registry::debug_views::{DebugViewLevel, DebugViewRegistry};
+use crate::utils::registry::debug_views::{DebugViewRegistry, OFF, TRANSLUCENT};
 
 const CHUNKS_LAYER: &str = "terrain>chunks";
 const LOD_LAYER: &str = "terrain>lod";
-const HARDNESS_LAYER: &str = "terrain>hardness";
+const ANALYSIS_LAYER: &str = "terrain>analysis";
 const DRAINAGE_LAYER: &str = "terrain>drainage";
 const CURTAIN_HEIGHT: f32 = 5.0;
 const CURTAIN_STEPS: u32 = 16;
@@ -72,8 +72,8 @@ fn sync_geology_debug(
     mut applied: Local<Option<Vec2>>,
 ) {
     let desired = Vec2::new(
-        registry.level(HARDNESS_LAYER).index() as f32,
-        registry.level(DRAINAGE_LAYER).index() as f32,
+        registry.mode_index(ANALYSIS_LAYER) as f32,
+        registry.mode_index(DRAINAGE_LAYER) as f32,
     );
     if applied.as_ref() == Some(&desired) {
         return;
@@ -145,17 +145,18 @@ fn surface_debug_for(
     viewer: &TerrainViewer,
     chunks: impl Iterator<Item = (IVec2, Option<u8>)>,
 ) -> SurfaceDebug {
-    let (level, use_values) = match (registry.level(LOD_LAYER), registry.level(CHUNKS_LAYER)) {
-        (DebugViewLevel::Off, DebugViewLevel::Off) => return SurfaceDebug::default(),
-        (DebugViewLevel::Off, level) => (level, false),
-        (level, _) => (level, true),
-    };
+    let lod = registry.mode_index(LOD_LAYER);
+    let chunks_mode = registry.mode_index(CHUNKS_LAYER);
+    if lod == OFF && chunks_mode == OFF {
+        return SurfaceDebug::default();
+    }
+    let (mode, use_values) = if lod == OFF { (chunks_mode, false) } else { (lod, true) };
     let window = debug_window(terrain, viewer);
     let mut debug = SurfaceDebug {
         origin: terrain.chunk_origin(window.min),
         cell: terrain.chunk_extent(),
         count: window.size.as_vec2(),
-        mode: level.index(),
+        mode: mode as u32,
         use_values: use_values as u32,
         ..default()
     };
@@ -244,10 +245,14 @@ fn desired_curtain_segments(
     terrain: &Terrain,
     chunks: &Query<&TerrainChunk>,
 ) -> Vec<CurtainSegment> {
-    match (registry.level(LOD_LAYER), registry.level(CHUNKS_LAYER)) {
-        (DebugViewLevel::Translucent, _) => lod_segments(terrain, &built_lods(chunks.iter())),
-        (DebugViewLevel::Off, DebugViewLevel::Translucent) => chunk_grid_segments(terrain),
-        _ => Vec::new(),
+    let lod = registry.mode_index(LOD_LAYER);
+    let chunks_mode = registry.mode_index(CHUNKS_LAYER);
+    if lod == TRANSLUCENT {
+        lod_segments(terrain, &built_lods(chunks.iter()))
+    } else if lod == OFF && chunks_mode == TRANSLUCENT {
+        chunk_grid_segments(terrain)
+    } else {
+        Vec::new()
     }
 }
 
@@ -367,7 +372,7 @@ mod tests {
     fn lod_registry() -> DebugViewRegistry {
         let mut registry = DebugViewRegistry::default();
         registry.register(LOD_LAYER.into(), "lod");
-        registry.set(LOD_LAYER, DebugViewLevel::Translucent);
+        registry.set(LOD_LAYER, "translucent").unwrap();
         registry
     }
 
@@ -502,7 +507,7 @@ mod tests {
     fn curtains_redrape_when_the_terrain_regenerates() {
         let mut registry = DebugViewRegistry::default();
         registry.register("terrain>chunks".into(), "chunk grid");
-        registry.set("terrain>chunks", DebugViewLevel::Translucent);
+        registry.set("terrain>chunks", "translucent").unwrap();
 
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
@@ -529,8 +534,17 @@ mod tests {
 
     fn geology_debug_app() -> (App, Handle<WetSandMaterial>) {
         let mut registry = DebugViewRegistry::default();
-        registry.register(HARDNESS_LAYER.into(), "hardness");
-        registry.register(DRAINAGE_LAYER.into(), "drainage");
+        registry.register_with_modes_and_aliases(
+            ANALYSIS_LAYER.into(),
+            "analysis",
+            &["off", "curvature", "slope", "hardness", "height"],
+            &[("r", 1), ("g", 2), ("b", 3), ("a", 4)],
+        );
+        registry.register_with_modes(
+            DRAINAGE_LAYER.into(),
+            "drainage",
+            &["off", "channels", "heatmap"],
+        );
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(registry)
@@ -565,15 +579,17 @@ mod tests {
 
         app.world_mut()
             .resource_mut::<DebugViewRegistry>()
-            .set(HARDNESS_LAYER, DebugViewLevel::Translucent);
+            .set(ANALYSIS_LAYER, "hardness")
+            .unwrap();
         app.update();
         let shown = tuning(&app, &material);
-        assert_eq!(shown.y, 2.0, "translucent hardness shows the full tint");
+        assert_eq!(shown.y, 3.0, "the analysis channel index reaches the material");
         assert_eq!(shown.z, 0.0);
 
         app.world_mut()
             .resource_mut::<DebugViewRegistry>()
-            .set(DRAINAGE_LAYER, DebugViewLevel::Embedded);
+            .set(DRAINAGE_LAYER, "channels")
+            .unwrap();
         app.update();
         let shown = tuning(&app, &material);
         assert_eq!(shown.y, 0.0, "only one debug layer is active at a time");

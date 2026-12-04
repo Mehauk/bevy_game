@@ -9,7 +9,7 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
 };
 
-use crate::math::smoothstep;
+use crate::math::{f16_bits, smoothstep};
 
 pub const FFT_FRAMES: u32 = 64;
 pub const FFT_RESOLUTION: u32 = 128;
@@ -226,30 +226,6 @@ fn fft2(re: &mut [f32], im: &mut [f32], n: usize, inverse: bool, tw_re: &[f32], 
             im[row * n + col] = scratch_im[row];
         }
     }
-}
-
-fn f16_bits(value: f32) -> u16 {
-    let bits = value.to_bits();
-    let sign = ((bits >> 16) & 0x8000) as u16;
-    let exponent = ((bits >> 23) & 0xff) as i32 - 127 + 15;
-    let fraction = bits & 0x007f_ffff;
-    if exponent >= 0x1f {
-        return sign | if fraction != 0 { 0x7e00 } else { 0x7c00 };
-    }
-    if exponent > 0 {
-        let rounded = fraction + 0x0fff + ((fraction >> 13) & 1);
-        if rounded & 0x0080_0000 != 0 {
-            return sign | (((exponent + 1) as u16) << 10);
-        }
-        return sign | ((exponent as u16) << 10) | ((rounded >> 13) as u16);
-    }
-    if exponent < -10 {
-        return sign;
-    }
-    let mantissa = fraction | 0x0080_0000;
-    let shift = (14 - exponent) as u32;
-    let rounded = (mantissa >> shift) + ((mantissa >> (shift - 1)) & 1);
-    sign | (rounded as u16)
 }
 
 fn push_f16(bytes: &mut Vec<u8>, value: f32) {
@@ -672,6 +648,7 @@ pub fn fft_derivatives_image(band: &FftBakedBand) -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::f16_bits;
 
     fn tiny_config() -> FftBandConfig {
         FftBandConfig {
@@ -702,18 +679,6 @@ mod tests {
         } else {
             sign * (1.0 + fraction / 1024.0) * 2.0f32.powi(exponent - 15)
         }
-    }
-
-    #[test]
-    fn f16_encodes_known_values() {
-        assert_eq!(f16_bits(0.0), 0x0000);
-        assert_eq!(f16_bits(1.0), 0x3c00);
-        assert_eq!(f16_bits(-1.0), 0xbc00);
-        assert_eq!(f16_bits(0.5), 0x3800);
-        assert_eq!(f16_bits(-2.0), 0xc000);
-        assert_eq!(f16_bits(65504.0), 0x7bff);
-        assert_eq!(f16_bits(1.0e-8), 0x0000);
-        assert_eq!(f16_bits(f32::INFINITY), 0x7c00);
     }
 
     #[test]

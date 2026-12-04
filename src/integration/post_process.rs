@@ -27,11 +27,17 @@ impl Default for UnderwaterToggle {
     }
 }
 
-fn near_reach(projection: Option<&Projection>) -> f32 {
+fn lens_pitch(camera: &GlobalTransform) -> f32 {
+    camera.forward().y.clamp(-1.0, 1.0).asin()
+}
+
+fn near_reach(projection: Option<&Projection>, pitch: f32) -> f32 {
     projection
         .and_then(|projection| match projection {
             Projection::Perspective(perspective) => {
-                Some(perspective.near * (perspective.fov * 0.5).tan() * STRADDLE_MARGIN)
+                let half_fov = perspective.fov * 0.5;
+                let drop = perspective.near * (pitch.abs().sin() + pitch.cos() * half_fov.tan());
+                Some(drop * STRADDLE_MARGIN)
             }
             _ => None,
         })
@@ -125,20 +131,20 @@ fn sync_underwater_post_process(
     settings.swells = sea_state.effective_swells();
     settings.optics = sea_state.optics;
     let lens = camera.translation();
-    let fft_wave = sea_state.fft_wave_height_at(lens.x, lens.z, now);
-    settings.fft_swell_height = fft_wave.unwrap_or(0.0);
-    settings.fft_on = f32::from(fft_wave.is_some());
-    settings.fft_swell_slope = sea_state
-        .fft_wave_slope_at(lens.x, lens.z, now)
-        .unwrap_or(Vec2::ZERO);
-
     let lens_surface = lens_surface_height(&probe, camera, now);
-    settings.water_height = lens_surface
-        .map(|surface| {
-            surface - sea_state.swell_displacement_at(&*probe.terrain, lens.x, lens.z, now)
-        })
-        .unwrap_or(sea_state.sea_level);
-    let reach = near_reach(Some(projection));
+    let bed = &*probe.terrain;
+    let displacement = sea_state.swell_displacement_at(bed, lens.x, lens.z, now);
+    let slope_step = 0.5;
+    let east = sea_state.swell_displacement_at(bed, lens.x + slope_step, lens.z, now);
+    let north = sea_state.swell_displacement_at(bed, lens.x, lens.z + slope_step, now);
+    settings.water_height = sea_state.sea_level;
+    settings.fft_swell_height = displacement;
+    settings.fft_on = f32::from(lens_surface.is_some());
+    settings.fft_swell_slope = Vec2::new(
+        (east - displacement) / slope_step,
+        (north - displacement) / slope_step,
+    );
+    let reach = near_reach(Some(projection), lens_pitch(camera));
     let lens_in_water =
         lens_surface.is_some_and(|surface| lens_submerged(lens.y, surface, reach, *was_submerged));
     *was_submerged = lens_in_water;
@@ -171,7 +177,7 @@ fn submersion_debug_info(
 ) -> Option<String> {
     let (camera, projection) = cameras.iter().next()?;
     let water_height = lens_surface_height(&probe, camera, probe.now())?;
-    let band = near_reach(Some(projection));
+    let band = near_reach(Some(projection), lens_pitch(camera));
     let delta = camera.translation().y - water_height;
     Some(format!(
         "{} ({delta:+.2}m)",
@@ -214,7 +220,7 @@ mod tests {
             aspect_ratio: 1.6,
             ..default()
         });
-        let reach = near_reach(Some(&perspective));
+        let reach = near_reach(Some(&perspective), 0.0);
         assert!(
             reach > 0.05 && reach < 0.5,
             "the effect wakes as the near plane touches the water, got {reach}"
@@ -223,7 +229,24 @@ mod tests {
             reach > UnderwaterPostProcess::default().meniscus_band(),
             "the straddle band must be wider than the meniscus itself"
         );
-        assert_eq!(near_reach(None), DEFAULT_NEAR_REACH);
+        assert_eq!(near_reach(None, 0.0), DEFAULT_NEAR_REACH);
         assert_eq!(submersion_state(0.5, 0.0, reach), "above");
+    }
+
+    #[test]
+    fn pitching_the_lens_down_widens_the_straddle_band() {
+        let perspective = Projection::Perspective(PerspectiveProjection {
+            fov: std::f32::consts::FRAC_PI_4,
+            near: 0.1,
+            far: 1000.0,
+            aspect_ratio: 1.6,
+            ..default()
+        });
+        let level = near_reach(Some(&perspective), 0.0);
+        let down = near_reach(Some(&perspective), -0.6);
+        assert!(
+            down > level,
+            "a downward lens dips its near plane lower, so it wakes sooner"
+        );
     }
 }

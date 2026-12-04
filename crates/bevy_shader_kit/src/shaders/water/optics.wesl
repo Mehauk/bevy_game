@@ -62,7 +62,7 @@ fn underwater_reflection(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOp
         phase_value,
         0.0,
     );
-    let depth_shade = smoothstep(-0.6, 0.2, ray.y);
+    let depth_shade = 0.5 + 0.5 * smoothstep(-1.0, 0.2, ray.y);
     let glint = pow(max(dot(ray, optics.sun_direction), 0.0), SKY_GLOW_POWER);
     let sun = min(optics.sun_illuminance, vec3<f32>(1.0)) * (glint * SKY_GLOW_GAIN);
     return scatter * depth_shade + sun * depth_shade;

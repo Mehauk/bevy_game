@@ -27,10 +27,13 @@ struct UnderwaterSettings {
 const DISTORTION_FADE: f32 = 0.35;
 const DISTORTION_WAVE_SCALE: f32 = 1.5;
 const MENISCUS_GAIN: f32 = 0.35;
+const SLOPE_CLAMP: f32 = 4.0;
 
 fn surface_height(p: vec2<f32>, time: f32) -> f32 {
     let legacy = swell_height(settings.swells, p, time);
-    let fft = settings.fft_swell_height + dot(settings.fft_swell_slope, p - view.world_position.xz);
+    let span = p - view.world_position.xz;
+    let reach = min(1.0, SLOPE_CLAMP / max(length(span), 1.0e-4));
+    let fft = settings.fft_swell_height + dot(settings.fft_swell_slope, span * reach);
     return settings.water_height + mix(legacy, fft, settings.fft_on);
 }
 

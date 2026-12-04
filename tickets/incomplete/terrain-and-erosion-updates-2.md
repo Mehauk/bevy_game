@@ -1,1 +1,3 @@
-- [ ] during the erosion step
+- [ ] during the erosion step create a height barrier at the max extent of the water (level+coast+some_padding) by raising the ground?
+- [ ] Debug views changes.
+  - [ ] each debug view can select its stypes of views. For hardness map the two current view typoes dont make senese, instaed it just overlays each "pixel" on to the floor with 4 modes r, g, b, and a. r is rate of change for slope ("double derivative") map, g is gradient/slope map, b is hardness map, a is heightmap

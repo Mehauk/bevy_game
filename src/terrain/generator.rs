@@ -416,6 +416,10 @@ impl StitchFlags {
     const SOUTH: u8 = 2;
     const EAST: u8 = 4;
     const WEST: u8 = 8;
+    const FINER_NORTH: u8 = 16;
+    const FINER_SOUTH: u8 = 32;
+    const FINER_EAST: u8 = 64;
+    const FINER_WEST: u8 = 128;
 
     pub fn with_north(self) -> Self {
         Self(self.0 | Self::NORTH)
@@ -447,6 +451,45 @@ impl StitchFlags {
 
     pub fn has_west(self) -> bool {
         self.0 & Self::WEST != 0
+    }
+
+    pub fn with_finer_north(self) -> Self {
+        Self(self.0 | Self::FINER_NORTH)
+    }
+
+    pub fn with_finer_south(self) -> Self {
+        Self(self.0 | Self::FINER_SOUTH)
+    }
+
+    pub fn with_finer_east(self) -> Self {
+        Self(self.0 | Self::FINER_EAST)
+    }
+
+    pub fn with_finer_west(self) -> Self {
+        Self(self.0 | Self::FINER_WEST)
+    }
+
+    pub fn has_finer_north(self) -> bool {
+        self.0 & Self::FINER_NORTH != 0
+    }
+
+    pub fn has_finer_south(self) -> bool {
+        self.0 & Self::FINER_SOUTH != 0
+    }
+
+    pub fn has_finer_east(self) -> bool {
+        self.0 & Self::FINER_EAST != 0
+    }
+
+    pub fn has_finer_west(self) -> bool {
+        self.0 & Self::FINER_WEST != 0
+    }
+
+    pub fn without_finer(self) -> Self {
+        Self(
+            self.0
+                & !(Self::FINER_NORTH | Self::FINER_SOUTH | Self::FINER_EAST | Self::FINER_WEST),
+        )
     }
 }
 
@@ -775,7 +818,7 @@ static INDEX_TEMPLATES: OnceLock<Mutex<HashMap<(usize, StitchFlags), Arc<[u32]>>
 
 fn index_template(lines: usize, flags: StitchFlags) -> Arc<[u32]> {
     let cache = INDEX_TEMPLATES.get_or_init(Default::default);
-    let key = (lines, flags);
+    let key = (lines, flags.without_finer());
     {
         let templates = cache
             .lock()
@@ -784,7 +827,7 @@ fn index_template(lines: usize, flags: StitchFlags) -> Arc<[u32]> {
             return template.clone();
         }
     }
-    let template: Arc<[u32]> = chunk_indices(lines, flags).into();
+    let template: Arc<[u32]> = chunk_indices(key.0, key.1).into();
     cache
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -797,6 +840,8 @@ pub fn build_chunk_mesh(terrain: &Terrain, coord: IVec2, lod: u8, flags: StitchF
     let side = grid.lines + 2;
     let slice = chunk_height_slice(terrain, &grid, 1);
     let at = |ix: usize, iz: usize| slice[iz * side + ix];
+    let last = grid.lines - 1;
+    let half = grid.cell * 0.5;
 
     let mut positions = Vec::with_capacity(grid.lines * grid.lines);
     let mut normals = Vec::with_capacity(grid.lines * grid.lines);
@@ -804,14 +849,27 @@ pub fn build_chunk_mesh(terrain: &Terrain, coord: IVec2, lod: u8, flags: StitchF
         for ix in 0..grid.lines {
             let local = grid.local(ix, iz);
             positions.push([local.x, at(ix + 1, iz + 1), local.y]);
-            let slope_x = at(ix + 2, iz + 1) - at(ix, iz + 1);
-            let slope_z = at(ix + 1, iz + 2) - at(ix + 1, iz);
-            let normal = Vec3::new(
-                -slope_x / (2.0 * grid.cell.x),
-                1.0,
-                -slope_z / (2.0 * grid.cell.y),
-            )
-            .normalize();
+            let faces_finer = (flags.has_finer_north() && iz == last)
+                || (flags.has_finer_south() && iz == 0)
+                || (flags.has_finer_east() && ix == last)
+                || (flags.has_finer_west() && ix == 0);
+            let normal = if faces_finer {
+                let world = grid.center + local;
+                let slope_x = terrain.sample_ground_height(world.x + half.x, world.y)
+                    - terrain.sample_ground_height(world.x - half.x, world.y);
+                let slope_z = terrain.sample_ground_height(world.x, world.y + half.y)
+                    - terrain.sample_ground_height(world.x, world.y - half.y);
+                Vec3::new(-slope_x / (2.0 * half.x), 1.0, -slope_z / (2.0 * half.y)).normalize()
+            } else {
+                let slope_x = at(ix + 2, iz + 1) - at(ix, iz + 1);
+                let slope_z = at(ix + 1, iz + 2) - at(ix + 1, iz);
+                Vec3::new(
+                    -slope_x / (2.0 * grid.cell.x),
+                    1.0,
+                    -slope_z / (2.0 * grid.cell.y),
+                )
+                .normalize()
+            };
             normals.push(normal.to_array());
         }
     }
@@ -1229,6 +1287,24 @@ mod tests {
         }
     }
 
+    fn border_finer_flag(flags: StitchFlags, border: Border) -> StitchFlags {
+        match border {
+            Border::North => flags.with_finer_north(),
+            Border::South => flags.with_finer_south(),
+            Border::East => flags.with_finer_east(),
+            Border::West => flags.with_finer_west(),
+        }
+    }
+
+    fn opposite(border: Border) -> Border {
+        match border {
+            Border::North => Border::South,
+            Border::South => Border::North,
+            Border::East => Border::West,
+            Border::West => Border::East,
+        }
+    }
+
     fn border_offset(border: Border) -> IVec2 {
         match border {
             Border::North => IVec2::new(0, 1),
@@ -1293,12 +1369,14 @@ mod tests {
                     &terrain,
                     IVec2::new(25, 25) + border_offset(border),
                     coarse_lod,
-                    StitchFlags::NONE,
+                    border_finer_flag(StitchFlags::NONE, opposite(border)),
                 );
                 let fine_lines = terrain.lod_subdivisions(fine_lod) as usize + 1;
                 let coarse_lines = terrain.lod_subdivisions(coarse_lod) as usize + 1;
                 let fine_positions = mesh_positions(&fine);
                 let coarse_positions = mesh_positions(&coarse);
+                let fine_normals = mesh_normals(&fine);
+                let coarse_normals = mesh_normals(&coarse);
                 for line in 0..coarse_lines {
                     let fine_y =
                         fine_positions[edge_vertex(fine_lines, border, false, line * 2)][1];
@@ -1308,6 +1386,15 @@ mod tests {
                         fine_y, coarse_y,
                         "lod {fine_lod} stitched to lod {coarse_lod} on the {border:?} border must share the coarse chord"
                     );
+                    let fine_normal = fine_normals[edge_vertex(fine_lines, border, false, line * 2)];
+                    let coarse_normal =
+                        coarse_normals[edge_vertex(coarse_lines, border, true, line)];
+                    for axis in 0..3 {
+                        assert!(
+                            (fine_normal[axis] - coarse_normal[axis]).abs() < 1e-4,
+                            "lod {fine_lod} stitched to lod {coarse_lod} on the {border:?} border must share the shading, axis {axis}: {fine_normal:?} vs {coarse_normal:?}"
+                        );
+                    }
                 }
             }
         }

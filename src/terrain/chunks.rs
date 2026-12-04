@@ -245,6 +245,11 @@ fn stitch_flags(desired: &HashMap<IVec2, u8>, coord: IVec2, lod: u8) -> StitchFl
             .get(&(coord + offset))
             .is_some_and(|neighbor| *neighbor > lod)
     };
+    let finer = |offset: IVec2| {
+        desired
+            .get(&(coord + offset))
+            .is_some_and(|neighbor| *neighbor < lod)
+    };
     let mut flags = StitchFlags::NONE;
     if coarser(IVec2::new(0, 1)) {
         flags = flags.with_north();
@@ -257,6 +262,18 @@ fn stitch_flags(desired: &HashMap<IVec2, u8>, coord: IVec2, lod: u8) -> StitchFl
     }
     if coarser(IVec2::new(-1, 0)) {
         flags = flags.with_west();
+    }
+    if finer(IVec2::new(0, 1)) {
+        flags = flags.with_finer_north();
+    }
+    if finer(IVec2::new(0, -1)) {
+        flags = flags.with_finer_south();
+    }
+    if finer(IVec2::new(1, 0)) {
+        flags = flags.with_finer_east();
+    }
+    if finer(IVec2::new(-1, 0)) {
+        flags = flags.with_finer_west();
     }
     flags
 }

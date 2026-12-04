@@ -1,5 +1,5 @@
 import package::shaders::noise::value2d::value_noise_2d;
-import package::shaders::surface::detail::SurfaceDetail;
+import package::shaders::surface::detail::{SurfaceDetail, grain_fade, slope_from_heights};
 
 const STRIATION_SPACING: f32 = 9.0;
 const STRATA_FREQUENCY: f32 = 1.6;
@@ -23,7 +23,7 @@ fn rock_score(p: vec2<f32>, base: SurfaceDetail, hardness: f32, drainage: f32, f
     let h = striation_height(p, dir);
     let hx = striation_height(p + vec2<f32>(delta, 0.0), dir);
     let hz = striation_height(p + vec2<f32>(0.0, delta), dir);
-    let slope = vec2<f32>(hx - h, hz - h) / delta;
+    let slope = slope_from_heights(h, hx, hz, delta, grain_fade(p, 1.5));
     d.normal = d.normal + slope * channel * 0.5;
     d.height = mix(d.height, d.height - h * 0.3, channel);
     d.ao = mix(d.ao, d.ao * (1.0 - 0.45 * (1.0 - h)), channel);
@@ -47,7 +47,8 @@ fn cliff_strata(p: vec2<f32>, world_y: f32, base: SurfaceDetail, hardness: f32, 
     let h = strata_height(p, world_y);
     let hx = strata_height(p + vec2<f32>(delta, 0.0), world_y);
     let hz = strata_height(p + vec2<f32>(0.0, delta), world_y);
-    d.normal = d.normal + vec2<f32>(hx - h, hz - h) / delta * band * 0.6;
+    let slope = slope_from_heights(h, hx, hz, delta, grain_fade(p, 0.5));
+    d.normal = d.normal + slope * band * 0.6;
     d.height = mix(d.height, d.height + h * 0.2, band);
     d.ao = mix(d.ao, 1.0 - 0.5 * (1.0 - h), band);
     d.tone = mix(d.tone, h, band * 0.5);

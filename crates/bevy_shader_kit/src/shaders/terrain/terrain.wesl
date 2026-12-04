@@ -19,6 +19,8 @@ struct TerrainSurfaceParams {
     rock_high: vec4<f32>,
     sand_low: vec4<f32>,
     sand_high: vec4<f32>,
+    sand_coarse: vec4<f32>,
+    sand_gritty: vec4<f32>,
     mud_tint: vec4<f32>,
     sun_direction: vec4<f32>,
     beach: vec4<f32>,
@@ -96,18 +98,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let world_y = pbr_input.world_position.y;
 
     let geology = field2d_sample_rgba(geology_map, geology_field, world);
-    let hardness = geology.r;
     let drainage = geology.g;
     let flow = geology.ba * 2.0 - 1.0;
     let deposit = field2d_sample_rg(sediment_map, sediment_field, world);
     let sediment = deposit.r;
     let beach_base = deposit.g;
+    let hardness = clamp(geology.r * (1.0 - 0.6 * sediment), 0.0, 1.0);
     let spill = field2d_min_g(terrain_map, terrain_field, world);
 
     let slope = clamp(1.0 - pbr_input.N.y, 0.0, 1.0);
     let connected = 1.0 - smoothstep(surface.beach.y, surface.beach.y + 0.5, spill);
     let shore = (1.0 - smoothstep(
-        surface.beach.y - surface.beach.z,
+        surface.beach.y,
         surface.beach.y + surface.beach.z,
         world_y,
     )) * connected;
@@ -143,12 +145,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
 
     let sand_p = world * max(surface.sand_params.x, 0.01);
     let sand = multi_stop_sand(sand_p, hardness, surface.sand_params.y);
-    let sand_tint = mix(surface.sand_low.rgb, surface.sand_high.rgb, sand.tone);
+    let fine_tint = mix(surface.sand_low.rgb, surface.sand_high.rgb, sand.detail.tone);
+    let sand_tint = mix(
+        mix(fine_tint, surface.sand_coarse.rgb, sand.to_coarse),
+        surface.sand_gritty.rgb,
+        sand.to_gritty,
+    );
     let sand_mask = clamp(beach + sediment * 0.25, 0.0, 1.0);
     var look = blend_surfaces(
         land,
-        surface_sample(sand, sand_tint, 0.85, 0.12),
-        height_blend_factor(land.detail.height, sand.height, sand_mask, 2.0),
+        surface_sample(sand.detail, sand_tint, 0.85, 0.12),
+        height_blend_factor(land.detail.height, sand.detail.height, sand_mask, 2.0),
     );
 
     let mud = clamp(surface.tuning.x * (wet + subtidal) * (1.0 - hardness), 0.0, 1.0);

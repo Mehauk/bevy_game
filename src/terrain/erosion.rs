@@ -39,7 +39,7 @@ pub struct ErosionConfig {
 impl Default for ErosionConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             seed: 0,
             voronoi_cell_size: 90.0,
             voronoi_warp: 0.35,
@@ -1020,7 +1020,10 @@ mod tests {
     #[test]
     fn a_disabled_pipeline_changes_nothing() {
         let resolution = 16u32;
-        let config = ErosionConfig::default();
+        let config = ErosionConfig {
+            enabled: false,
+            ..default()
+        };
         let hardness = vec![0.5f32; (resolution * resolution) as usize];
         let seeds = vec![false; (resolution * resolution) as usize];
         let inputs = ErosionInputs {

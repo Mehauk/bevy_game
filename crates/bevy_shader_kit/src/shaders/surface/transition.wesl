@@ -34,7 +34,13 @@ fn blend_surfaces(a: SurfaceSample, b: SurfaceSample, t: f32) -> SurfaceSample {
     return s;
 }
 
-fn multi_stop_sand(p: vec2<f32>, hardness: f32, ridges: f32) -> SurfaceDetail {
+struct SandBlend {
+    detail: SurfaceDetail,
+    to_coarse: f32,
+    to_gritty: f32,
+}
+
+fn multi_stop_sand(p: vec2<f32>, hardness: f32, ridges: f32) -> SandBlend {
     let fine = sand_fine(p, ridges);
     let coarse = sand_coarse(p, ridges);
     let gritty = sand_gritty(p);
@@ -45,5 +51,9 @@ fn multi_stop_sand(p: vec2<f32>, hardness: f32, ridges: f32) -> SurfaceDetail {
     var d = detail_mix(fine, coarse, height_blend_factor(fine.height, coarse.height, to_coarse, 2.0));
     d = detail_mix(d, gritty, height_blend_factor(d.height, gritty.height, to_gritty, 2.0));
     d = detail_mix(d, cobbles, height_blend_factor(d.height, cobbles.height, to_cobble, 2.0));
-    return d;
+    var blend: SandBlend;
+    blend.detail = d;
+    blend.to_coarse = to_coarse;
+    blend.to_gritty = to_gritty;
+    return blend;
 }

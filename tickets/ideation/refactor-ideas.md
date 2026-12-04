@@ -1,1 +1,2 @@
 - should bouyancy be part of water sub crate?
+- wake disapears intantly, I noticed this when i stopped and the trail behind me immediately evened out and disappeared

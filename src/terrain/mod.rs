@@ -37,6 +37,8 @@ pub use chunks::{TerrainChunk, TerrainSurfaceMaterial, TerrainViewer};
 use generator::{regenerate_terrain, set_erosion_seed, set_terrain_generator, toggle_erosion};
 pub use generator::Terrain;
 #[cfg(test)]
+pub use erosion::ErosionConfig;
+#[cfg(test)]
 pub use generator::{Generator, TerrainConfig};
 #[cfg(test)]
 pub use splines::TerrainSplineFeature;

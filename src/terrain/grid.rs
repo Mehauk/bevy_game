@@ -334,6 +334,10 @@ mod tests {
                 octaves: 4,
                 scale: 0.02,
             },
+            erosion: crate::terrain::erosion::ErosionConfig {
+                enabled: false,
+                ..default()
+            },
             ..default()
         };
         let grid = HeightGrid::build(&config);
@@ -480,25 +484,29 @@ mod tests {
             ..default()
         });
         let start = std::time::Instant::now();
-        let grid = HeightGrid::build(&TerrainConfig::default());
-        let plain = start.elapsed();
-        let start = std::time::Instant::now();
-        let eroded = HeightGrid::build(&TerrainConfig {
+        let plain = HeightGrid::build(&TerrainConfig {
             erosion: crate::terrain::erosion::ErosionConfig {
-                enabled: true,
+                enabled: false,
                 ..default()
             },
             ..default()
         });
+        let plain_time = start.elapsed();
+        let start = std::time::Instant::now();
+        let eroded = HeightGrid::build(&TerrainConfig::default());
         let eroded_time = start.elapsed();
         println!(
-            "built a {}x{} grid plain in {plain:?}, eroded in {eroded_time:?}",
-            grid.resolution().x,
+            "built a {}x{} grid plain in {plain_time:?}, eroded in {eroded_time:?}",
+            plain.resolution().x,
             eroded.resolution().y
         );
         assert!(
-            plain < std::time::Duration::from_millis(100),
-            "a terrain rebuild must stay inside its frame budget, took {plain:?}"
+            plain_time < std::time::Duration::from_millis(100),
+            "a terrain rebuild must stay inside its frame budget, took {plain_time:?}"
+        );
+        assert!(
+            eroded_time < std::time::Duration::from_millis(400),
+            "the default eroded rebuild must stay inside its rebuild budget, took {eroded_time:?}"
         );
     }
 

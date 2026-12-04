@@ -876,6 +876,10 @@ mod tests {
         Terrain::new(TerrainConfig {
             generator: Generator::Crater,
             collider_subdivisions: 10,
+            erosion: crate::terrain::erosion::ErosionConfig {
+                enabled: false,
+                ..default()
+            },
             ..default()
         })
     }
@@ -1150,11 +1154,12 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(Terrain::default());
         world.insert_resource(CommandOutput::default());
+        let before = world.resource::<Terrain>().config().erosion.enabled;
         let id = world.register_system(toggle_erosion);
         world.run_system(id).unwrap();
 
         let terrain = world.resource::<Terrain>();
-        assert!(terrain.config().erosion.enabled);
+        assert_ne!(terrain.config().erosion.enabled, before);
         assert_eq!(terrain.revision(), 1);
     }
 

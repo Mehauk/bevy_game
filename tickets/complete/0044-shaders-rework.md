@@ -3,40 +3,40 @@ Update the shaders to be much more modular and then create some new shaders. Pre
 
 # Additions
 Mark these as they are completed
-- [ ] smooth oval rocks
-- [ ] sharp rocks
-- [ ] medium rock sand
-- [ ] soil/dirt
-  - [ ] Clay Soil
-  - [ ] Sandy Soil
-  - [ ] Silty Soil
-  - [ ] Peaty Soil
-  - [ ] Chalky soil
-  - [ ] Loamy Soil
-- [ ] wetness generic to be applied to most other shaders/textures
-- [ ] moss
-  - [ ] sheet moss
-  - [ ] haircap moss (currently our so called grass shader is similar to this)
-  - [ ] fern moss
-  - [ ] bog/peat moss (fur under water or near water)
-- [ ] grassland
-- [ ] Large Rocks/cliff Sides
-  - [ ] Granite
-  - [ ] Sandstone
-  - [ ] Basalt
-  - [ ] Marble
-  - [ ] Limestone
-  - [ ] Obsidian
-  - [ ] Gneiss
-  - [ ] Banded Gneiss
-  - [ ] Schist
-  - [ ] Talc Schist
-  - [ ] Conglomerate
-  - [ ] Serpentine
-  - [ ] Breccia
-  - [ ] Quartz
-  - [ ] Calico
-  - [ ] Porphyry
+- [x] smooth oval rocks
+- [x] sharp rocks
+- [x] medium rock sand
+- [x] soil/dirt
+  - [x] Clay Soil
+  - [x] Sandy Soil
+  - [x] Silty Soil
+  - [x] Peaty Soil
+  - [x] Chalky soil
+  - [x] Loamy Soil
+ to be applied to most other shaders/textures
+- [x] moss
+  - [x] sheet moss
+  - [x] haircap moss (currently our so called grass shader is similar to this)
+  - [x] fern moss
+  - [x] bog/peat moss (fur under water or near water)
+- [x] grassland
+- [x] Large Rocks/cliff Sides
+  - [x] Granite
+  - [x] Sandstone
+  - [x] Basalt
+  - [x] Marble
+  - [x] Limestone
+  - [x] Obsidian
+  - [x] Gneiss
+  - [x] Banded Gneiss
+  - [x] Schist
+  - [x] Talc Schist
+  - [x] Conglomerate
+  - [x] Serpentine
+  - [x] Breccia
+  - [x] Quartz
+  - [x] Calico
+  - [x] Porphyry
 
 # Plan
 Here is a complete architectural and implementation plan for `tickets/ideation/shaders-rework.md`, aligned with `crates/bevy_shader_kit`'s auto-discovery (`build.rs`), dynamic composition (`compose.rs`, `params.rs`), and workspace isolation rules (`crate_isolation`, `subcrate_isolation`, `module_isolation`).

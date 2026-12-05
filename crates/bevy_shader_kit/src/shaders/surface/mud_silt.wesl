@@ -23,5 +23,9 @@ fn mud_silt(p: vec2<f32>) -> SurfaceDetail {
     d.height = mix(0.5, h, blend_fade(p, PIT_FREQ));
     d.ao = mix(1.0, 1.0 - 0.4 * (1.0 - smoothstep(0.0, 0.3, h)), fade);
     d.tone = mix(0.5, value_noise_2d(p * 1.7), fade);
+    d.mask = mix(0.0, 1.0 - smoothstep(0.0, 0.3, h), fade);
+    d.roughness = 0.42;
+    d.sparkle = 0.0;
+    d.porosity = 0.85;
     return d;
 }

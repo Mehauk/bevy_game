@@ -17,3 +17,6 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_shader",
     "bevy_log",
 ] }
+
+[dev-dependencies]
+wesl = "0.6.0"

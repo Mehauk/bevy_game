@@ -37,5 +37,9 @@ fn rocks_small(p: vec2<f32>, density: f32) -> SurfaceDetail {
     d.height = mix(0.5, h, blend_fade(p, SMALL_STONE));
     d.ao = mix(1.0, 1.0 - 0.45 * small_present(c, density) * smoothstep(0.3, 0.8, c.f1), stone_fade);
     d.tone = mix(0.5, c.cell_hash, stone_fade);
+    d.mask = mix(0.0, small_present(c, density), stone_fade);
+    d.roughness = 0.72;
+    d.sparkle = 0.04;
+    d.porosity = 0.45;
     return d;
 }

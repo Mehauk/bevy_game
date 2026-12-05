@@ -29,5 +29,9 @@ fn sand_gritty(p: vec2<f32>) -> SurfaceDetail {
     d.height = mix(0.5, h, blend_fade(p, GRITTY_FACET));
     d.ao = mix(1.0, 0.5 + 0.5 * mix(1.0, smoothstep(0.0, 0.3, edge), crease_fade), fade);
     d.tone = mix(0.5, mix(c.cell_hash, hash21(c.cell + vec2<f32>(3.7, 9.1)), 0.5), fade);
+    d.mask = mix(0.0, 1.0 - smoothstep(0.0, 0.3, edge), fade);
+    d.roughness = 0.8;
+    d.sparkle = 0.45;
+    d.porosity = 0.5;
     return d;
 }

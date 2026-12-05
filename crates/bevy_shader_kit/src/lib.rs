@@ -18,6 +18,7 @@ pub mod fft;
 pub mod field;
 pub mod post_process;
 pub mod sky;
+pub mod surface;
 pub mod underwater;
 pub mod water;
 pub mod wet;
@@ -41,7 +42,14 @@ pub use debug::{
 pub use post_process::{PostProcessEffect, PostProcessPlugin};
 pub use sky::{SkyAtmosphere, SkyExt, SkyMaterial};
 pub use underwater::UnderwaterPostProcess;
-pub use wet::{TerrainSurfaceParams, WetSandExt, WetSandMaterial, Wetness};
+pub use surface::{
+    SurfaceExt, SurfaceKind, SurfaceLayer, SurfaceLook, SurfaceMaterial, SurfaceMaterialKey,
+    SurfacePalette, SurfacePreset, TerrainPalettes, apply_surface_specialization,
+};
+pub use wet::{
+    TerrainSurfaceKey, TerrainSurfaceParams, WetSandExt, WetSandMaterial, Wetness,
+    apply_terrain_specialization,
+};
 pub use field::{
     DistanceFieldViewExt, DistanceFieldViewMaterial, DistanceFieldViewUniform, SdfVolume,
 };
@@ -51,8 +59,9 @@ pub use catalog::{
 };
 pub use compose::{
     BlueprintSegment, ComposedShader, DynamicShader, DynamicShaderRegistry, HookMode, ShaderBlueprint,
-    ShaderHook, ShaderHookPoint, ShaderModification, compose_wesl, rebuild_dynamic_shaders, rebuild_registry,
-    sync_dynamic_params, water_blueprint,
+    ShaderHook, ShaderHookPoint, ShaderModification, ShaderSlot, SURFACE_LAYER_HOOK, compose_wesl,
+    rebuild_dynamic_shaders, rebuild_registry, source_blueprint, surface_blueprint, sync_dynamic_params,
+    terrain_blueprint, water_blueprint,
 };
 pub use params::{
     MAX_PARAM_SLOTS, DynamicParamBuffer, DynamicParamSchema, ParamError, ParamType, ParamValue,
@@ -78,6 +87,7 @@ impl Plugin for ShaderKitPlugin {
         app.add_plugins(GpuSdfBakePlugin)
             .add_plugins(MaterialPlugin::<WaterMaterial>::default())
             .add_plugins(MaterialPlugin::<BeachMaterial>::default())
+            .add_plugins(MaterialPlugin::<SurfaceMaterial>::default())
             .add_plugins(PostProcessPlugin::<UnderwaterPostProcess>::default())
             .init_resource::<DynamicShaderRegistry>()
             .init_resource::<ShaderKitConfig>()

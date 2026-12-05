@@ -1,0 +1,26 @@
+import package::shaders::surface::cliff::families::{cliff_base, cliff_crystals, cliff_patches};
+import package::shaders::noise::fbm2d::fbm_2d;
+import package::shaders::surface::detail::{SurfaceDetail, aa_delta, grain_fade};
+import package::shaders::math::triplanar::cliff_coords;
+
+fn calico_height(p: vec2<f32>, fine: f32) -> f32 {
+    let patches = cliff_crystals(p, 3.4, 1.6, 0.2);
+    let grain = fbm_2d(p * 16.0, 3);
+    return patches * 0.35 + grain * 0.15 * fine + 0.35;
+}
+
+fn cliff_calico(pos: vec3<f32>, normal: vec3<f32>) -> SurfaceDetail {
+    let p = cliff_coords(pos, normal);
+    let delta = aa_delta(p, 0.05);
+    let fine = grain_fade(p, 16.0);
+    let h = calico_height(p, fine);
+    let hx = calico_height(p + vec2<f32>(delta, 0.0), fine);
+    let hz = calico_height(p + vec2<f32>(0.0, delta), fine);
+    var d = cliff_base(h, hx, hz, delta);
+    d.tone = mix(0.5, cliff_patches(p, 1.2), 0.8);
+    d.mask = cliff_patches(p, 1.2);
+    d.roughness = 0.74;
+    d.sparkle = 0.2 * fine;
+    d.porosity = 0.3;
+    return d;
+}

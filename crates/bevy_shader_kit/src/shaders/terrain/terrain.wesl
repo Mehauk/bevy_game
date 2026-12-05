@@ -6,27 +6,23 @@ import package::shaders::math::field2d::{WorldField, field2d_load_rgba, field2d_
 import package::shaders::noise::hash::hash21;
 import package::shaders::surface::detail::{detail_fill, grain_fade, surface_normal};
 import package::shaders::surface::grass_turf::grass_turf;
+import package::shaders::surface::moss::moss_sheet::moss_sheet;
 import package::shaders::surface::mud_silt::mud_silt;
+import package::shaders::surface::palette::{TerrainPalettes, apply_palette, blend_surfaces, height_blend_factor};
 import package::shaders::surface::rock_score::{cliff_strata, rock_score};
-import package::shaders::surface::rocks_mixed::rocks_mixed;
-import package::shaders::surface::transition::{SurfaceSample, blend_surfaces, height_blend_factor, multi_stop_sand, surface_sample};
+import package::shaders::surface::rocks::rocks_mixed::rocks_mixed;
+import package::shaders::surface::soil::soil_loamy::soil_loamy;
+import package::shaders::surface::transition::multi_stop_sand;
+import package::shaders::wet::wetness::{WetSurface, apply_wetness, wetness_amount};
 import package::shaders::wet::wetness_types::Wetness;
 
 struct TerrainSurfaceParams {
-    grass_low: vec4<f32>,
-    grass_high: vec4<f32>,
-    rock_low: vec4<f32>,
-    rock_high: vec4<f32>,
-    sand_low: vec4<f32>,
-    sand_high: vec4<f32>,
-    sand_coarse: vec4<f32>,
-    sand_gritty: vec4<f32>,
-    mud_tint: vec4<f32>,
     sun_direction: vec4<f32>,
     beach: vec4<f32>,
     land: vec4<f32>,
     sand_params: vec4<f32>,
     tuning: vec4<f32>,
+    strata: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
@@ -64,6 +60,9 @@ var analysis_map: texture_2d<f32>;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(112)
 var<uniform> analysis_field: WorldField;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(113)
+var<uniform> palettes: TerrainPalettes;
 
 fn analysis_debug(color: vec4<f32>, analysis: vec4<f32>, mode: f32) -> vec4<f32> {
     if (mode < 0.5) {
@@ -130,12 +129,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     )) * connected;
 
     let damp = wetness.map_gain * field2d_sample_r(wetness_map, wetness_field, world);
-    let plane = 1.0 - smoothstep(
-        wetness.height - wetness.feather,
-        wetness.height + wetness.feather,
-        world_y,
-    );
-    let wet = clamp(max(plane, damp), 0.0, 1.0);
+    let wet = wetness_amount(pbr_input.world_position.xyz, wetness, damp);
     let riparian = clamp(damp * (1.0 - shore), 0.0, 1.0);
     let beach = clamp(max(shore, beach_base) + riparian * 0.6, 0.0, 1.0) * flatness;
 
@@ -147,50 +141,57 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         * mix(0.35, 1.0, smoothstep(0.1, 0.45, slope * max(surface.land.w, 0.01)));
 
     let land = blend_surfaces(
-        surface_sample(grass, mix(surface.grass_low.rgb, surface.grass_high.rgb, grass.tone), 0.9, 0.08),
-        surface_sample(rock, mix(surface.rock_low.rgb, surface.rock_high.rgb, rock.tone), 0.7, 0.05),
+        apply_palette(grass, palettes.land),
+        apply_palette(rock, palettes.rock),
         height_blend_factor(grass.height, rock.height, rock_mask, 1.5),
     );
 
-    let sand_p = world * max(surface.sand_params.x, 0.01);
-    let sand = multi_stop_sand(sand_p, hardness, surface.sand_params.y);
-    let fine_tint = mix(surface.sand_low.rgb, surface.sand_high.rgb, sand.detail.tone);
-    let sand_tint = mix(
-        mix(fine_tint, surface.sand_coarse.rgb, sand.to_coarse),
-        surface.sand_gritty.rgb,
-        sand.to_gritty,
-    );
-    let sand_mask = clamp(beach + sediment * 0.25, 0.0, 1.0);
+    let soil = soil_loamy(world * 1.4);
+    let soil_mask = surface.strata.x * (1.0 - rock_mask) * flatness * (1.0 - beach);
     var look = blend_surfaces(
         land,
-        surface_sample(sand.detail, sand_tint, 0.85, 0.12),
-        height_blend_factor(land.detail.height, sand.detail.height, sand_mask, 2.0),
+        apply_palette(soil, palettes.soil),
+        height_blend_factor(land.detail.height, soil.height, soil_mask, 1.5),
+    );
+
+    let moss = moss_sheet(world * 2.5);
+    let sunlit = clamp(dot(pbr_input.N, normalize(surface.sun_direction.xyz)) * 0.5 + 0.5, 0.0, 1.0);
+    let moss_mask = surface.strata.y * clamp(wet + riparian, 0.0, 1.0)
+        * (0.3 + 0.7 * (1.0 - sunlit)) * (1.0 - beach);
+    look = blend_surfaces(
+        look,
+        apply_palette(moss, palettes.moss),
+        height_blend_factor(look.detail.height, moss.height, moss_mask, 1.5),
+    );
+
+    let sand_p = world * max(surface.sand_params.x, 0.01);
+    let ridges = surface.sand_params.y;
+    let sand = multi_stop_sand(sand_p, hardness, ridges).detail;
+    let sand_mask = clamp(beach + sediment * 0.25, 0.0, 1.0);
+    look = blend_surfaces(
+        look,
+        apply_palette(sand, palettes.sand),
+        height_blend_factor(look.detail.height, sand.height, sand_mask, 2.0),
     );
 
     let mud = clamp(surface.tuning.x * (wet + subtidal) * (1.0 - hardness), 0.0, 1.0);
     if (mud > 0.0) {
         look.detail = detail_fill(look.detail, mud_silt(world * 0.5), mud);
-        look.albedo = mix(look.albedo, surface.mud_tint.rgb, mud * 0.6);
+        look.albedo = mix(look.albedo, palettes.mud.base_low.rgb, mud * 0.6);
         look.roughness = mix(look.roughness, 0.35, mud);
     }
 
-    let film = smoothstep(look.detail.height - 0.15, look.detail.height + 0.05, wet);
-    var detail_slope = look.detail.normal;
-    detail_slope = mix(detail_slope, vec2<f32>(0.0), film);
-    pbr_input.N = surface_normal(pbr_input.N, detail_slope);
+    let damped: WetSurface = apply_wetness(look, wet, wetness);
+    let film = damped.film;
+    pbr_input.N = surface_normal(pbr_input.N, damped.sample.detail.normal);
 
-    let tinted = look.albedo * pbr_input.material.base_color.rgb;
-    let darkened = pow(tinted, vec3<f32>(1.0 + wetness.darkening * wet));
+    let tinted = damped.sample.albedo * pbr_input.material.base_color.rgb;
     pbr_input.material.base_color = vec4<f32>(
-        clamp(darkened, vec3<f32>(0.0), vec3<f32>(1.0)),
+        clamp(tinted, vec3<f32>(0.0), vec3<f32>(1.0)),
         pbr_input.material.base_color.a,
     );
-    pbr_input.material.perceptual_roughness = clamp(
-        mix(look.roughness, wetness.wet_roughness, max(film, wet * 0.5)),
-        0.03,
-        1.0,
-    );
-    pbr_input.diffuse_occlusion = vec3<f32>(mix(1.0, look.detail.ao, 0.6));
+    pbr_input.material.perceptual_roughness = clamp(damped.sample.roughness, 0.03, 1.0);
+    pbr_input.diffuse_occlusion = vec3<f32>(mix(1.0, damped.sample.detail.ao, 0.6));
 
     out.color = apply_pbr_lighting(pbr_input);
     out.color = analysis_debug(out.color, analysis, surface.tuning.y);

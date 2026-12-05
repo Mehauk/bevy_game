@@ -1,11 +1,22 @@
 use bevy::{
-    pbr::{ExtendedMaterial, MaterialExtension, StandardMaterial},
+    asset::{AssetId, uuid::Uuid},
+    mesh::MeshVertexBufferLayoutRef,
+    pbr::{
+        ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
+        StandardMaterial,
+    },
     prelude::*,
-    render::render_resource::{AsBindGroup, ShaderType},
-    shader::ShaderRef,
+    render::render_resource::{
+        AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    },
+    shader::{Shader, ShaderRef},
 };
 
-use crate::{debug::SurfaceDebug, water::WorldField};
+use crate::{
+    debug::SurfaceDebug,
+    surface::TerrainPalettes,
+    water::WorldField,
+};
 
 #[derive(Clone, Copy, Debug, ShaderType, Reflect)]
 pub struct Wetness {
@@ -31,44 +42,56 @@ impl Default for Wetness {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
 pub struct TerrainSurfaceParams {
-    pub grass_low: Vec4,
-    pub grass_high: Vec4,
-    pub rock_low: Vec4,
-    pub rock_high: Vec4,
-    pub sand_low: Vec4,
-    pub sand_high: Vec4,
-    pub sand_coarse: Vec4,
-    pub sand_gritty: Vec4,
-    pub mud_tint: Vec4,
     pub sun_direction: Vec4,
     pub beach: Vec4,
     pub land: Vec4,
     pub sand_params: Vec4,
     pub tuning: Vec4,
+    pub strata: Vec4,
 }
 
 impl Default for TerrainSurfaceParams {
     fn default() -> Self {
         Self {
-            grass_low: Vec4::new(0.10, 0.16, 0.06, 0.0),
-            grass_high: Vec4::new(0.32, 0.45, 0.16, 0.0),
-            rock_low: Vec4::new(0.22, 0.21, 0.20, 0.0),
-            rock_high: Vec4::new(0.55, 0.52, 0.48, 0.0),
-            sand_low: Vec4::new(0.45, 0.38, 0.27, 0.0),
-            sand_high: Vec4::new(0.78, 0.72, 0.58, 0.0),
-            sand_coarse: Vec4::new(0.60, 0.50, 0.34, 0.0),
-            sand_gritty: Vec4::new(0.50, 0.48, 0.42, 0.0),
-            mud_tint: Vec4::new(0.20, 0.16, 0.11, 0.0),
             sun_direction: Vec4::new(0.0, 1.0, 0.0, 0.0),
             beach: Vec4::new(-1.0, 0.6, 2.5, 0.55),
             land: Vec4::new(0.45, 0.8, 0.6, 1.0),
             sand_params: Vec4::new(1.0, 0.6, 26.0, 0.35),
             tuning: Vec4::new(0.8, 0.0, 0.0, 0.6),
+            strata: Vec4::new(0.3, 0.45, 0.0, 0.0),
         }
     }
 }
 
-#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct TerrainSurfaceKey {
+    pub override_shader: Option<Uuid>,
+}
+
+impl From<&WetSandExt> for TerrainSurfaceKey {
+    fn from(ext: &WetSandExt) -> Self {
+        Self {
+            override_shader: ext.override_shader.as_ref().and_then(|shader| match shader.id() {
+                AssetId::Uuid { uuid } => Some(uuid),
+                AssetId::Index { .. } => None,
+            }),
+        }
+    }
+}
+
+pub fn apply_terrain_specialization(
+    descriptor: &mut RenderPipelineDescriptor,
+    key: &TerrainSurfaceKey,
+) {
+    if let Some(fragment) = descriptor.fragment.as_mut()
+        && let Some(uuid) = key.override_shader
+    {
+        fragment.shader = Handle::from(uuid);
+    }
+}
+
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+#[bind_group_data(TerrainSurfaceKey)]
 pub struct WetSandExt {
     #[uniform(100)]
     pub wetness: Wetness,
@@ -96,6 +119,31 @@ pub struct WetSandExt {
     pub analysis_map: Handle<Image>,
     #[uniform(112)]
     pub analysis_field: WorldField,
+    #[uniform(113)]
+    pub palettes: TerrainPalettes,
+    pub override_shader: Option<Handle<Shader>>,
+}
+
+impl Default for WetSandExt {
+    fn default() -> Self {
+        Self {
+            wetness: Wetness::default(),
+            debug: SurfaceDebug::default(),
+            wetness_map: Handle::default(),
+            wetness_field: WorldField::default(),
+            geology_map: Handle::default(),
+            geology_field: WorldField::default(),
+            terrain_map: Handle::default(),
+            terrain_field: WorldField::default(),
+            surface: TerrainSurfaceParams::default(),
+            sediment_map: Handle::default(),
+            sediment_field: WorldField::default(),
+            analysis_map: Handle::default(),
+            analysis_field: WorldField::default(),
+            palettes: TerrainPalettes::default(),
+            override_shader: None,
+        }
+    }
 }
 
 impl MaterialExtension for WetSandExt {
@@ -105,6 +153,16 @@ impl MaterialExtension for WetSandExt {
 
     fn deferred_fragment_shader() -> ShaderRef {
         "embedded://bevy_shader_kit/shaders/terrain/terrain.wesl".into()
+    }
+
+    fn specialize(
+        _pipeline: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        apply_terrain_specialization(descriptor, &key.bind_group_data);
+        Ok(())
     }
 }
 

@@ -66,7 +66,7 @@ pub struct DiscoveredShader {
     pub source: String,
 }
 
-const KIT_PACKAGE: &str = "bevy_shader_kit";
+use crate::compose::KIT_PACKAGE;
 
 impl DiscoveredShader {
     fn inlined_source(&self) -> String {

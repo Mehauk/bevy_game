@@ -18,9 +18,15 @@ mod generator;
 mod geology;
 mod grid;
 mod splines;
+mod surface;
 
 pub use beach::BeachSurface;
 use beach::{set_beach, set_beach_ridges, sync_beach_sun};
+pub use surface::SurfacePaint;
+use surface::{
+    set_surface, set_surface_wetness, set_terrain_moss, set_terrain_rock, set_terrain_soil,
+    sync_surface_sun,
+};
 
 pub(crate) use atmosphere::SkyBox;
 pub use atmosphere::{SkyColors, SkyGloom, TerrainFog};
@@ -71,6 +77,7 @@ impl Plugin for TerrainPlugin {
             .init_resource::<SkyColors>()
             .init_resource::<TerrainViewer>()
             .init_resource::<BeachSurface>()
+            .init_resource::<SurfacePaint>()
             .add_plugins((
                 MaterialPlugin::<WetSandMaterial>::default(),
                 MaterialPlugin::<SkyMaterial>::default(),
@@ -93,6 +100,7 @@ impl Plugin for TerrainPlugin {
                     attach_finished_chunk_meshes,
                     sync_spawn_ground_height,
                     sync_beach_sun,
+                    sync_surface_sun,
                 ),
             );
 
@@ -122,6 +130,31 @@ impl Plugin for TerrainPlugin {
             app,
             "Set the beach ridge strength: <0..2>",
             set_beach_ridges
+        );
+        command!(
+            app,
+            "Paint a surface preset on the terrain: <preset|off> [r g b ...]",
+            set_surface
+        );
+        command!(
+            app,
+            "Set the painted surface wetness height: <-1..1>",
+            set_surface_wetness
+        );
+        command!(
+            app,
+            "Swap the terrain cliff lithology: <name|default>",
+            set_terrain_rock
+        );
+        command!(
+            app,
+            "Swap the terrain soil layer: <name|default>",
+            set_terrain_soil
+        );
+        command!(
+            app,
+            "Swap the terrain moss layer: <name|default>",
+            set_terrain_moss
         );
         debug_info!(app, "Chunks", chunk_debug_info);
         debug_view!(app, "chunks", "Chunk grid painted on the terrain surface");

@@ -307,99 +307,112 @@ pub fn compose_wesl(
     }
 }
 
-const WATER_FRAGMENT_ENTRY: &str = "@fragment\nfn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {";
+pub const KIT_PACKAGE: &str = "bevy_shader_kit";
+
+pub const FRAGMENT_ENTRY: &str = "@fragment\nfn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {";
 
 pub const DYNAMIC_PARAMS_IMPORT: &str = "import bevy_shader_kit::shaders::water::types::dynamic_params;";
 
 const WATER_SHADER_SOURCE: &str = include_str!("shaders/water/water.wesl");
 
+const TERRAIN_SHADER_SOURCE: &str = include_str!("shaders/terrain/terrain.wesl");
+
+const SURFACE_SHADER_SOURCE: &str = include_str!("shaders/surface/surface.wesl");
+
 #[derive(Clone, Copy)]
-struct WaterSlot {
-    hook: ShaderHook,
-    default: &'static str,
-    locator: Option<&'static str>,
+pub struct ShaderSlot {
+    pub hook: ShaderHook,
+    pub default: &'static str,
+    pub locator: Option<&'static str>,
 }
 
-const WATER_SLOTS: [WaterSlot; 13] = [
-    WaterSlot {
+const WATER_SLOTS: [ShaderSlot; 13] = [
+    ShaderSlot {
         hook: ShaderHook::SurfaceDetail,
         default: "    @if(WATER_DETAIL) {\n        ctx.detail = detail_slope(ctx.p.xz, water.time);\n        ctx.slope = ctx.detail * detail.normal_gain;\n    }\n    @if(WATER_FFT) {\n        let fft_s = fft_surface(ctx.p.xz, water.time);\n        ctx.detail = ctx.detail * fft_s.w;\n        ctx.slope = ctx.slope + fft_s.xy;\n        ctx.fft_foam = fft_s.z;\n    }\n",
         locator: None,
     },
-    WaterSlot {
+    ShaderSlot {
         hook: ShaderHook::RippleField,
         default: "    @if(WATER_RIPPLES) {\n        ctx.ripple = ripple_slope(ctx.p.xz, water.time);\n        ctx.slope = ctx.slope + ctx.ripple * water.ripple_normal;\n    }\n",
         locator: None,
     },
-    WaterSlot {
+    ShaderSlot {
         hook: ShaderHook::DepthSample,
         default: "        let surface_view_z = depth_ndc_to_view_z(in.position.z);\n        @if(WATER_REFRACT) {\n            var refraction_strength: f32 = water.refraction * edge_fade;\n            @if(WATER_COAST) {\n                refraction_strength = refraction_strength * smoothstep(0.0, coast_feather, geo_depth);\n            }\n            let probe = refracted_probe(in.position, refracted_uv(ctx.slope, refraction_strength, surface_view_z));\n            var behind_view_z = depth_ndc_to_view_z(prepass_depth(probe, 0u));\n            if (surface_view_z < behind_view_z) {\n                behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));\n            }\n            ctx.depth = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);\n        }\n        @if(!WATER_REFRACT) {\n            let behind_view_z = depth_ndc_to_view_z(prepass_depth(in.position, 0u));\n            ctx.depth = clamp(surface_view_z - behind_view_z, 0.0, water.optics.max_depth);\n        }\n",
         locator: None,
     },
-    WaterSlot {
+    ShaderSlot {
         hook: ShaderHook::BodyDye,
         default: "    @if(WATER_DYE || WATER_CAUSTICS) {\n        ctx.blend = depth_blend(ctx.depth);\n    }\n    @if(WATER_DYE) {\n        if (front) {\n            ctx.tint = depth_tint(ctx.blend);\n            let dyed = transmitted_tint(ctx.blend, ctx.tint);\n            pbr_input.material.base_color = vec4<f32>(mix(vec3<f32>(1.0), dyed, edge_fade), pbr_input.material.base_color.a);\n        }\n    }\n",
         locator: None,
     },
-    WaterSlot {
+    ShaderSlot {
         hook: ShaderHook::FoamEdge,
         default: "        var shore_edge = shore_edge_mask(ctx.depth, water.foam_width);\n        @if(WATER_COAST) {\n            shore_edge = shore_edge * shore_foam_lip(min(ctx.depth, geo_depth));\n        }\n        ctx.edge = max(shore_edge, ripple_foam_edge(length(ctx.ripple), water.ripple_foam));\n        @if(WATER_FFT) {\n            ctx.edge = max(ctx.edge, ctx.fft_foam);\n        }\n",
         locator: None,
     },
-    WaterSlot {
+    ShaderSlot {
         hook: ShaderHook::FoamPattern,
         default: "        ctx.pattern = foam_web(ctx.p.xz, water.time);\n",
         locator: None,
     },
-    WaterSlot {
+    ShaderSlot {
         hook: ShaderHook::FoamRoughness,
         default: "            pbr_input.material.perceptual_roughness = apply_foam_roughness(pbr_input.material.perceptual_roughness, ctx.foam);\n",
         locator: None,
     },
-    WaterSlot {
+    ShaderSlot {
         hook: ShaderHook::Caustics,
         default: "    @if(WATER_CAUSTICS) {\n        if (front) {\n            let caustic = caustic_gain(caustic_pattern(ctx.p.xz, water.time), ctx.blend);\n            pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb * (1.0 + caustic), pbr_input.material.base_color.a);\n        }\n    }\n",
         locator: None,
     },
-    WaterSlot {
+    ShaderSlot {
         hook: ShaderHook::PreLighting,
         default: "",
         locator: Some("    out.color = apply_pbr_lighting(pbr_input);\n"),
     },
-    WaterSlot {
+    ShaderSlot {
         hook: ShaderHook::PostLighting,
         default: "    if (front) {\n        let sky = sky_reflection(pbr_input.V, pbr_input.N, water.optics);\n        out.color = vec4<f32>(out.color.rgb + view.exposure * sky * edge_fade * (1.0 - ctx.foam), out.color.a);\n    }\n",
         locator: None,
     },
-    WaterSlot {
+    ShaderSlot {
         hook: ShaderHook::VolumeOptics,
         default: "        if (front) {\n            let in_scatter = water_volume_in_scatter(pbr_input.V, pbr_input.N, ctx.depth, water.optics.scattering, water.optics.absorption, water.optics.sun_direction, water.optics.sun_illuminance, water.optics.ambient_illuminance, water.optics.phase_g);\n            out.color = vec4<f32>(out.color.rgb + in_scatter * edge_fade, out.color.a);\n        }\n",
         locator: None,
     },
-    WaterSlot {
+    ShaderSlot {
         hook: ShaderHook::FoamShade,
         default: "            out.color = vec4<f32>(blend_foam_color(out.color.rgb, foam_tint, ctx.foam), max(out.color.a, ctx.foam));\n",
         locator: None,
     },
-    WaterSlot {
+    ShaderSlot {
         hook: ShaderHook::PostProcess,
         default: "",
         locator: Some("    return out;\n}\n"),
     },
 ];
 
-fn water_body(source: &'static str) -> Vec<BlueprintSegment> {
-    let entry = source
-        .find(WATER_FRAGMENT_ENTRY)
-        .expect("the shipped water shader must declare its fragment entry");
-    let mut rest = &source[entry + WATER_FRAGMENT_ENTRY.len() + 1..];
+fn carve_slots(
+    source: &'static str,
+    entry: &'static str,
+    slots: &[ShaderSlot],
+) -> Vec<BlueprintSegment> {
+    let at = source
+        .find(entry)
+        .expect("the shipped shader must declare its fragment entry");
+    let mut rest = &source[at + entry.len() + 1..];
     let mut segments: Vec<BlueprintSegment> = Vec::new();
-    for slot in WATER_SLOTS {
+    for slot in slots {
         let locator = slot.locator.unwrap_or(slot.default);
-        let at = rest.find(locator).unwrap_or_else(|| {
-            panic!("the shipped water shader lost its {} slot", slot.hook.slot_name())
+        let found = rest.find(locator).unwrap_or_else(|| {
+            panic!(
+                "the shipped shader lost its {} slot",
+                slot.hook.slot_name()
+            )
         });
-        let head = &rest[..at];
+        let head = &rest[..found];
         if !head.is_empty() {
             segments.push(BlueprintSegment::Text(head));
         }
@@ -408,9 +421,9 @@ fn water_body(source: &'static str) -> Vec<BlueprintSegment> {
             default: slot.default,
         });
         rest = if slot.default.is_empty() {
-            &rest[at..]
+            &rest[found..]
         } else {
-            &rest[at + locator.len()..]
+            &rest[found + locator.len()..]
         };
     }
     if !rest.is_empty() {
@@ -419,16 +432,20 @@ fn water_body(source: &'static str) -> Vec<BlueprintSegment> {
     segments
 }
 
-pub fn water_blueprint() -> ShaderBlueprint {
-    let (imports, body) = crate::discovery::split_imports(WATER_SHADER_SOURCE);
+pub fn source_blueprint(
+    name: &'static str,
+    source: &'static str,
+    slots: &[ShaderSlot],
+) -> ShaderBlueprint {
+    let (imports, body) = crate::discovery::split_imports(source);
     let entry_at = body
-        .find(WATER_FRAGMENT_ENTRY)
-        .expect("the shipped water shader must declare its fragment entry");
+        .find(FRAGMENT_ENTRY)
+        .expect("the shipped shader must declare its fragment entry");
     ShaderBlueprint {
-        name: "water",
+        name,
         imports: imports
             .into_iter()
-            .map(|line| line.replace("package::", "bevy_shader_kit::"))
+            .map(|line| line.replace("package::", &format!("{KIT_PACKAGE}::")))
             .collect(),
         declarations: body[..entry_at]
             .lines()
@@ -437,9 +454,88 @@ pub fn water_blueprint() -> ShaderBlueprint {
             .map(str::to_string)
             .collect(),
         shader_defs: Vec::new(),
-        entry: WATER_FRAGMENT_ENTRY,
-        segments: water_body(WATER_SHADER_SOURCE),
+        entry: FRAGMENT_ENTRY,
+        segments: carve_slots(source, FRAGMENT_ENTRY, slots),
     }
+}
+
+pub fn water_blueprint() -> ShaderBlueprint {
+    source_blueprint("water", WATER_SHADER_SOURCE, &WATER_SLOTS)
+}
+
+const TERRAIN_SLOTS: [ShaderSlot; 8] = [
+    ShaderSlot {
+        hook: ShaderHook::CustomStage("land_layer"),
+        default: "    let grass = grass_turf(world * 2.0);\n",
+        locator: None,
+    },
+    ShaderSlot {
+        hook: ShaderHook::CustomStage("cliff_layer"),
+        default: "",
+        locator: Some(
+            "    let rock_mask = smoothstep(surface.land.x, surface.land.y, hardness)\n        * mix(0.35, 1.0, smoothstep(0.1, 0.45, slope * max(surface.land.w, 0.01)));\n",
+        ),
+    },
+    ShaderSlot {
+        hook: ShaderHook::CustomStage("soil_layer"),
+        default: "    let soil = soil_loamy(world * 1.4);\n",
+        locator: None,
+    },
+    ShaderSlot {
+        hook: ShaderHook::CustomStage("moss_layer"),
+        default: "    let moss = moss_sheet(world * 2.5);\n",
+        locator: None,
+    },
+    ShaderSlot {
+        hook: ShaderHook::CustomStage("beach_layer"),
+        default: "    let sand = multi_stop_sand(sand_p, hardness, ridges).detail;\n",
+        locator: None,
+    },
+    ShaderSlot {
+        hook: ShaderHook::CustomStage("wetness"),
+        default: "    let damped: WetSurface = apply_wetness(look, wet, wetness);\n",
+        locator: None,
+    },
+    ShaderSlot {
+        hook: ShaderHook::CustomStage("palette"),
+        default: "",
+        locator: Some(
+            "    let tinted = damped.sample.albedo * pbr_input.material.base_color.rgb;\n",
+        ),
+    },
+    ShaderSlot {
+        hook: ShaderHook::CustomStage("debug_overlay"),
+        default: "    out.color = surface_debug_overlay(out.color, world);\n",
+        locator: None,
+    },
+];
+
+pub const SURFACE_LAYER_HOOK: ShaderHook = ShaderHook::CustomStage("surface_layer");
+
+const SURFACE_SLOTS: [ShaderSlot; 3] = [
+    ShaderSlot {
+        hook: SURFACE_LAYER_HOOK,
+        default: "    let detail = soil_loamy(world * max(look.scale, 0.01));\n",
+        locator: None,
+    },
+    ShaderSlot {
+        hook: ShaderHook::CustomStage("wetness"),
+        default: "    let damped: WetSurface = apply_wetness(tinted, wet, wetness);\n",
+        locator: None,
+    },
+    ShaderSlot {
+        hook: ShaderHook::CustomStage("debug_overlay"),
+        default: "    out.color = surface_debug_overlay(out.color, world);\n",
+        locator: None,
+    },
+];
+
+pub fn terrain_blueprint() -> ShaderBlueprint {
+    source_blueprint("terrain", TERRAIN_SHADER_SOURCE, &TERRAIN_SLOTS)
+}
+
+pub fn surface_blueprint() -> ShaderBlueprint {
+    source_blueprint("surface", SURFACE_SHADER_SOURCE, &SURFACE_SLOTS)
 }
 #[derive(Debug)]
 pub struct DynamicShader {
@@ -504,6 +600,17 @@ impl DynamicShader {
             Some(index) => self.modifications[index] = modification,
             None => self.modifications.push(modification),
         }
+        self.dirty = true;
+    }
+
+    pub fn replace_slot(&mut self, hook: &ShaderHook, modification: ShaderModification) {
+        self.modifications.retain(|current| {
+            !current
+                .hooks
+                .iter()
+                .any(|point| point.hook == *hook && point.mode == HookMode::Replace)
+        });
+        self.modifications.push(modification);
         self.dirty = true;
     }
 
@@ -763,13 +870,6 @@ mod tests {
     fn water_blueprint_reproduces_the_shipped_shader() {
         let shipped = include_str!("shaders/water/water.wesl");
         let composed = compose_wesl(&water_blueprint(), &[]).source;
-        let glue = |source: &str| -> String {
-            source
-                .replace("bevy_shader_kit::shaders::", "package::shaders::")
-                .split_whitespace()
-                .collect::<String>()
-                .replace(",}", "}")
-        };
         assert_eq!(
             glue(&composed),
             glue(shipped),
@@ -877,6 +977,34 @@ mod tests {
     }
 
     #[test]
+    fn a_slot_holds_only_the_newest_generator() {
+        use crate::surface::{SurfaceKind, SurfaceLayer};
+
+        let mut entry = DynamicShader::new("terrain", terrain_blueprint());
+        entry.replace_slot(
+            &SurfaceLayer::Rock.hook(),
+            SurfaceKind::find("basalt").expect("basalt").modification(),
+        );
+        entry.replace_slot(
+            &SurfaceLayer::Rock.hook(),
+            SurfaceKind::find("obsidian").expect("obsidian").modification(),
+        );
+        entry.replace_slot(
+            &SurfaceLayer::Soil.hook(),
+            SurfaceKind::find("soil-clay").expect("soil clay").modification(),
+        );
+        assert_eq!(
+            entry.modifications.len(),
+            2,
+            "the newest lithology replaces the previous one"
+        );
+        let composed = entry.compose();
+        assert!(composed.source.contains("cliff_obsidian("));
+        assert!(!composed.source.contains("cliff_basalt("));
+        assert!(composed.source.contains("soil_clay("));
+    }
+
+    #[test]
     fn a_rebuild_keeps_values_the_player_chose() {
         let mut shader = DynamicShader::new("test", test_blueprint());
         let mut modification = ShaderModification::new("m");
@@ -893,6 +1021,77 @@ mod tests {
         let entry = registry.get_mut("test").unwrap();
         assert_eq!(entry.param("strength"), Some(ParamValue::F32(0.9)));
         assert_eq!(entry.buffer.slots[0].x, 0.9);
+    }
+
+    fn glue(source: &str) -> String {
+        source
+            .replace("bevy_shader_kit::shaders::", "package::shaders::")
+            .split_whitespace()
+            .collect::<String>()
+            .replace(",}", "}")
+    }
+
+    #[test]
+    fn terrain_blueprint_reproduces_the_shipped_shader() {
+        let shipped = include_str!("shaders/terrain/terrain.wesl");
+        let composed = compose_wesl(&terrain_blueprint(), &[]).source;
+        assert_eq!(
+            glue(&composed),
+            glue(shipped),
+            "composed terrain must match the shipped shader slot for slot"
+        );
+    }
+
+    #[test]
+    fn surface_blueprint_reproduces_the_shipped_shader() {
+        let shipped = include_str!("shaders/surface/surface.wesl");
+        let composed = compose_wesl(&surface_blueprint(), &[]).source;
+        assert_eq!(
+            glue(&composed),
+            glue(shipped),
+            "composed surface must match the shipped shader slot for slot"
+        );
+    }
+
+    #[test]
+    fn a_lithology_swap_rewrites_only_the_cliff_layer() {
+        let mut granite = ShaderModification::new("granite");
+        granite.imports = vec![
+            "import bevy_shader_kit::shaders::surface::cliff::cliff_granite::cliff_granite;"
+                .to_string(),
+        ];
+        granite.hooks = vec![ShaderHookPoint::replace(
+            ShaderHook::CustomStage("cliff_layer"),
+            "    rock = detail_mix(rock, cliff_granite(pbr_input.world_position.xyz, pbr_input.N), surface.strata.z);\n",
+        )];
+        let composed = compose_wesl(&terrain_blueprint(), &[granite]);
+        assert!(
+            composed
+                .source
+                .contains("rock = detail_mix(rock, cliff_granite(pbr_input.world_position.xyz, pbr_input.N), surface.strata.z);")
+        );
+        assert!(composed.source.contains("let soil = soil_loamy(world * 1.4);"));
+        assert!(composed.source.contains("let moss = moss_sheet(world * 2.5);"));
+        assert!(composed.source.contains("apply_wetness(look, wet, wetness)"));
+    }
+
+    #[test]
+    fn a_soil_swap_leaves_the_moss_and_beach_layers_alone() {
+        let mut clay = ShaderModification::new("clay");
+        clay.hooks = vec![ShaderHookPoint::replace(
+            ShaderHook::CustomStage("soil_layer"),
+            "    let soil = soil_clay(world * 1.4);\n",
+        )];
+        let composed = compose_wesl(&terrain_blueprint(), &[clay]);
+        assert!(composed.source.contains("let soil = soil_clay(world * 1.4);"));
+        assert!(
+            !composed.source.contains("let soil = soil_loamy"),
+            "the shipped soil call must be gone, even though its import stays"
+        );
+        assert!(composed.source.contains("let moss = moss_sheet(world * 2.5);"));
+        assert!(composed
+            .source
+            .contains("let sand = multi_stop_sand(sand_p, hardness, ridges).detail;"));
     }
 
     #[test]

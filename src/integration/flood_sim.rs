@@ -1,10 +1,12 @@
 use bevy::prelude::*;
-use bevy_shader_kit::{BeachMaterial, WaterMaterial, WetSandMaterial, WorldField};
+use bevy_shader_kit::{
+    BeachMaterial, SurfaceMaterial, WaterMaterial, WetSandMaterial, WorldField,
+};
 use world_water::{
     FieldUpdate, FloodField, ScalarFieldUpload, SeaState, WaterSurface, WetSandSurface,
 };
 
-use crate::terrain::{BeachSurface, Terrain};
+use crate::terrain::{BeachSurface, SurfacePaint, Terrain};
 use crate::utils::registry::commands::{
     CommandAppExt, CommandArgs, CommandOutput, arg_f32, command,
 };
@@ -111,8 +113,10 @@ fn upload_flood_wetness(
     field: Res<FloodField>,
     surface: Option<Res<WetSandSurface>>,
     beach: Option<Res<BeachSurface>>,
+    painted: Option<Res<SurfacePaint>>,
     mut sand_materials: ResMut<Assets<WetSandMaterial>>,
     mut beach_materials: ResMut<Assets<BeachMaterial>>,
+    mut painted_materials: ResMut<Assets<SurfaceMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut upload: Local<ScalarFieldUpload>,
 ) {
@@ -120,7 +124,8 @@ fn upload_flood_wetness(
         return;
     }
     let beach_material = beach.as_deref().and_then(|beach| beach.material.clone());
-    if surface.is_none() && beach_material.is_none() {
+    let painted_material = painted.as_deref().and_then(|paint| paint.material.clone());
+    if surface.is_none() && beach_material.is_none() && painted_material.is_none() {
         return;
     }
     let Some(update) = upload.sync(field.revision(), field.resolution, field.wetness(), &mut images)
@@ -142,6 +147,12 @@ fn upload_flood_wetness(
     }
     if let Some(handle_for_beach) = beach_material
         && let Some(mut material) = beach_materials.get_mut(&handle_for_beach)
+    {
+        material.extension.wetness_field = world_field;
+        material.extension.wetness_map = handle.clone();
+    }
+    if let Some(handle_for_surface) = painted_material
+        && let Some(mut material) = painted_materials.get_mut(&handle_for_surface)
     {
         material.extension.wetness_field = world_field;
         material.extension.wetness_map = handle;

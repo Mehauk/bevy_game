@@ -5,9 +5,9 @@ import package::shaders::debug::surface_debug::surface_debug_overlay;
 import package::shaders::math::field2d::{WorldField, field2d_sample_r};
 import package::shaders::noise::hash::hash21;
 import package::shaders::surface::detail::{SurfaceDetail, grain_fade, detail_fill, surface_normal};
-import package::shaders::surface::sand_fine::sand_fine;
-import package::shaders::surface::sand_coarse::sand_coarse;
-import package::shaders::surface::sand_gritty::sand_gritty;
+import package::shaders::surface::sand::sand_fine::sand_fine;
+import package::shaders::surface::sand::sand_coarse::sand_coarse;
+import package::shaders::surface::sand::sand_gritty::sand_gritty;
 import package::shaders::surface::mud_silt::mud_silt;
 import package::shaders::wet::wetness_types::Wetness;
 

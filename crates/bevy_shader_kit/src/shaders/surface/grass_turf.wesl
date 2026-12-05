@@ -26,5 +26,9 @@ fn grass_turf(p: vec2<f32>) -> SurfaceDetail {
     d.height = mix(0.5, h, blend_fade(p, TURF_CLUMP));
     d.ao = mix(1.0, 1.0 - 0.3 * (1.0 - smoothstep(0.1, 0.6, h)), clump_fade);
     d.tone = mix(0.5, mix(value_noise_2d(p * 0.9), clump.cell_hash, 0.4), clump_fade);
+    d.mask = mix(0.0, step(0.72, clump.cell_hash), clump_fade);
+    d.roughness = 0.78;
+    d.sparkle = 0.0;
+    d.porosity = 0.62;
     return d;
 }

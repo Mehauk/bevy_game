@@ -33,5 +33,9 @@ fn rocks_smooth(p: vec2<f32>, density: f32) -> SurfaceDetail {
     d.height = mix(0.5, h, blend_fade(p, SMOOTH_STONE));
     d.ao = mix(1.0, 1.0 - 0.5 * smooth_present(c, density) * smoothstep(0.45, 0.95, c.f1), stone_fade);
     d.tone = mix(0.5, c.cell_hash, stone_fade);
+    d.mask = mix(0.0, smooth_present(c, density), stone_fade);
+    d.roughness = 0.68;
+    d.sparkle = 0.03;
+    d.porosity = 0.4;
     return d;
 }

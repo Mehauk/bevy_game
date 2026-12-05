@@ -28,6 +28,8 @@ const DISTORTION_FADE: f32 = 0.35;
 const DISTORTION_WAVE_SCALE: f32 = 1.5;
 const MENISCUS_GAIN: f32 = 0.35;
 const SLOPE_CLAMP: f32 = 4.0;
+const FLAT_RAY: f32 = 1.0e-4;
+const NO_CROSSING: f32 = 1.0e6;
 
 fn surface_height(p: vec2<f32>, time: f32) -> f32 {
     let legacy = swell_height(settings.swells, p, time);
@@ -35,6 +37,44 @@ fn surface_height(p: vec2<f32>, time: f32) -> f32 {
     let reach = min(1.0, SLOPE_CLAMP / max(length(span), 1.0e-4));
     let fft = settings.fft_swell_height + dot(settings.fft_swell_slope, span * reach);
     return settings.water_height + mix(legacy, fft, settings.fft_on);
+}
+
+fn surface_crossing(origin: vec3<f32>, ray: vec3<f32>, surface_at_origin: f32) -> f32 {
+    if (settings.fft_on > 0.5) {
+        let denom = ray.y - dot(settings.fft_swell_slope, ray.xz);
+        if (abs(denom) < 1.0e-6) {
+            return NO_CROSSING;
+        }
+        let t = (surface_at_origin - origin.y) / denom;
+        if (t < 0.0) {
+            return NO_CROSSING;
+        }
+        return t;
+    }
+    var t = max((surface_at_origin - origin.y) / ray.y, 0.0);
+    for (var i: i32 = 0; i < 3; i = i + 1) {
+        let surface = surface_height(origin.xz + ray.xz * t, settings.time);
+        t = max((surface - origin.y) / ray.y, 0.0);
+    }
+    if (t <= 0.0) {
+        return NO_CROSSING;
+    }
+    return t;
+}
+
+fn underwater_span(origin: vec3<f32>, ray: vec3<f32>, t_scene: f32) -> f32 {
+    let surface_at_origin = surface_height(origin.xz, settings.time);
+    var t_enter = NO_CROSSING;
+    var t_exit = NO_CROSSING;
+    if (origin.y < surface_at_origin) {
+        t_enter = 0.0;
+        if (ray.y > FLAT_RAY) {
+            t_exit = surface_crossing(origin, ray, surface_at_origin);
+        }
+    } else if (ray.y < -FLAT_RAY) {
+        t_enter = surface_crossing(origin, ray, surface_at_origin);
+    }
+    return max(min(min(t_scene, t_exit) - t_enter, settings.optics.max_depth), 0.0);
 }
 
 @fragment
@@ -47,22 +87,16 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let surface_y = surface_height(lens.xz, settings.time);
     let submersion = surface_y - lens.y;
     let half_band = max(settings.meniscus_thickness * 0.1, 1.0e-4);
-    if (submersion <= -settings.meniscus_thickness) {
-        return above;
-    }
-    let submerged = smoothstep(-half_band, half_band, submersion);
 
-    var water_distance = settings.optics.max_depth;
+    var t_scene = settings.optics.max_depth;
     let depth = sample_scene_depth(in.position.xy);
     if (depth > 0.0) {
-        water_distance = distance(origin, scene_world_position(in.uv, depth));
+        t_scene = distance(origin, scene_world_position(in.uv, depth));
     }
-    if (ray.y > 0.0) {
-        let flat_exit = (surface_y - origin.y) / ray.y;
-        let exit_height = surface_height(origin.xz + ray.xz * flat_exit, settings.time);
-        water_distance = min(water_distance, max((exit_height - origin.y) / ray.y, 0.0));
+    let span = underwater_span(origin, ray, t_scene);
+    if (span <= 0.0 && submersion <= -settings.meniscus_thickness) {
+        return above;
     }
-    water_distance = min(water_distance, settings.optics.max_depth);
 
     let fade = smoothstep(half_band, half_band + DISTORTION_FADE, submersion);
     let ripple = scrolling_fbm_2d(lens.xz * DISTORTION_WAVE_SCALE + ray.xz, settings.time) - 0.5;
@@ -70,12 +104,12 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let scene = textureSampleLevel(screen_texture, screen_sampler, in.uv + offset, 0.0);
 
     let extinction = settings.optics.scattering + settings.optics.absorption;
-    let transmittance = exp(-extinction * water_distance);
+    let transmittance = exp(-extinction * span);
     let phase_value = schlick_phase(settings.optics.phase_g, dot(-settings.optics.sun_direction, ray));
     let in_scatter = beer_lambert_in_scatter(
         settings.optics.scattering,
         settings.optics.absorption,
-        water_distance,
+        span,
         settings.optics.sun_illuminance,
         settings.optics.ambient_illuminance,
         phase_value,
@@ -83,7 +117,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     );
 
     let band = smoothstep(1.0, 0.0, abs(submersion) / max(settings.meniscus_thickness, 1.0e-4));
-    let body = mix(above.rgb, scene.rgb * transmittance + in_scatter, submerged);
+    let body = scene.rgb * transmittance + in_scatter;
     let color = mix(body, settings.meniscus_color, band * MENISCUS_GAIN);
     return vec4<f32>(color, above.a);
 }

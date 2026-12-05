@@ -7,6 +7,7 @@ use crate::camera::MainCamera;
 use crate::distance_field::DistanceFieldView;
 use crate::screenshot::ScreenshotCaptureCamera;
 use crate::terrain::{TerrainFog, TerrainSystems};
+use crate::utils::math::smoothstep;
 use crate::utils::registry::commands::{CommandAppExt, CommandOutput, command};
 use crate::utils::registry::debug_info::{DebugInfoAppExt, debug_info};
 
@@ -107,6 +108,16 @@ fn lens_surface_height(
     probe.surface(lens.x, lens.z, time)
 }
 
+fn resting_surface(lens_surface: Option<f32>, displacement: f32, sea_level: f32) -> f32 {
+    lens_surface
+        .map(|surface| surface - displacement)
+        .unwrap_or(sea_level)
+}
+
+fn air_fog_gain(camera_y: f32, surface: f32, reach: f32) -> f32 {
+    smoothstep(-reach, reach, camera_y - surface)
+}
+
 fn sync_underwater_post_process(
     probe: WaterProbe,
     toggle: Res<UnderwaterToggle>,
@@ -137,7 +148,7 @@ fn sync_underwater_post_process(
     let slope_step = 0.5;
     let east = sea_state.swell_displacement_at(bed, lens.x + slope_step, lens.z, now);
     let north = sea_state.swell_displacement_at(bed, lens.x, lens.z + slope_step, now);
-    settings.water_height = sea_state.sea_level;
+    settings.water_height = resting_surface(lens_surface, displacement, sea_state.sea_level);
     settings.fft_swell_height = displacement;
     settings.fft_on = f32::from(lens_surface.is_some());
     settings.fft_swell_slope = Vec2::new(
@@ -151,13 +162,11 @@ fn sync_underwater_post_process(
     settings.enabled = u32::from(toggle.enabled && lens_in_water && !field_view.active);
     *post_process = settings;
 
-    let fully_submerged = lens_surface.is_some_and(|surface| lens.y < surface - reach);
+    let fog_gain = lens_surface.map_or(1.0, |surface| air_fog_gain(lens.y, surface, reach));
     if let Ok(mut fog) = fogs.single_mut() {
         let mut wanted = terrain_fog.0.clone();
-        if fully_submerged {
-            wanted.color.set_alpha(0.0);
-            wanted.directional_light_color.set_alpha(0.0);
-        }
+        wanted.color.set_alpha(wanted.color.alpha() * fog_gain);
+        wanted.directional_light_color.set_alpha(wanted.directional_light_color.alpha() * fog_gain);
         *fog = wanted;
     }
 }
@@ -231,6 +240,24 @@ mod tests {
         );
         assert_eq!(near_reach(None, 0.0), DEFAULT_NEAR_REACH);
         assert_eq!(submersion_state(0.5, 0.0, reach), "above");
+    }
+
+    #[test]
+    fn air_fog_fades_across_the_straddle_band() {
+        assert_eq!(air_fog_gain(-2.0, 0.0, REACH), 0.0);
+        assert_eq!(air_fog_gain(2.0, 0.0, REACH), 1.0);
+        let straddling = air_fog_gain(0.0, 0.0, REACH);
+        assert!(
+            straddling > 0.0 && straddling < 1.0,
+            "a camera at the waterline keeps partial air fog, got {straddling}"
+        );
+    }
+
+    #[test]
+    fn the_post_process_waterline_is_the_resting_surface() {
+        let perched = resting_surface(Some(0.4), 0.25, 0.0);
+        assert!((perched - 0.15).abs() < 1e-6, "the swell rides on the pool surface, not the sea");
+        assert_eq!(resting_surface(None, 0.0, -1.5), -1.5);
     }
 
     #[test]

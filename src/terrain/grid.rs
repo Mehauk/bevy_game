@@ -203,14 +203,17 @@ impl HeightGrid {
             &heights,
         );
         let beach_water_high = config.sea_level + SWASH_MARGIN;
-        let mut reservoir: Vec<bool> = pre_spill
+        let ocean_reservoir: Vec<bool> = pre_spill
             .iter()
             .map(|level| *level <= beach_water_high)
             .collect();
+        let mut reservoir = ocean_reservoir.clone();
         splines::stamp_reservoirs(&config.splines, &mut reservoir, resolution, bounds_min, texel);
         let inputs = ErosionInputs {
             hardness: &hardness,
             reservoir: &reservoir,
+            ocean_reservoir: &ocean_reservoir,
+            sea_level: config.sea_level,
             beach_water_high,
         };
         let field = erosion::apply(
@@ -725,5 +728,108 @@ mod tests {
             image.data.as_deref().unwrap().len(),
             extent.width as usize * extent.height as usize * 8
         );
+    }
+
+    fn noise_grid(barrier: f32) -> Arc<HeightGrid> {
+        HeightGrid::build(&TerrainConfig {
+            world: Vec2::splat(256.0),
+            grid_resolution: 64,
+            generator: Generator::Noise {
+                seed: 5,
+                octaves: 4,
+                scale: 0.02,
+            },
+            erosion: crate::terrain::erosion::ErosionConfig {
+                enabled: true,
+                seed: 2,
+                hydraulic_drops: 200,
+                coastal_barrier: barrier,
+                ..default()
+            },
+            ..default()
+        })
+    }
+
+    #[test]
+    fn the_coastal_barrier_only_raises_ground_and_never_lowers_the_spill() {
+        let open = noise_grid(0.0);
+        let barred = noise_grid(1.0);
+        assert!(
+            barred
+                .heights()
+                .iter()
+                .zip(open.heights())
+                .all(|(after, before)| after >= before),
+            "the barrier may only raise ground"
+        );
+        assert!(
+            barred
+                .spill()
+                .iter()
+                .zip(open.spill())
+                .all(|(after, before)| after >= before),
+            "raising the coast must never lower the spill line"
+        );
+        assert!(
+            barred
+                .heights()
+                .iter()
+                .zip(open.heights())
+                .any(|(after, before)| *after > before + 1.0e-3),
+            "the barrier must actually lift the low coastal saddle"
+        );
+    }
+
+    #[test]
+    fn the_barrier_keeps_the_interior_above_the_max_water_line() {
+        let resolution = 48u32;
+        let count = (resolution * resolution) as usize;
+        let mut heights = vec![1.0f32; count];
+        let mut ocean = vec![false; count];
+        for iz in 0..resolution {
+            for ix in 0..resolution / 6 {
+                let index = (iz * resolution + ix) as usize;
+                heights[index] = -1.0;
+                ocean[index] = true;
+            }
+        }
+        let config = crate::terrain::erosion::ErosionConfig::default();
+        let hardness = vec![0.3f32; count];
+        let inputs = ErosionInputs {
+            hardness: &hardness,
+            reservoir: &ocean,
+            ocean_reservoir: &ocean,
+            sea_level: 0.0,
+            beach_water_high: 0.6,
+        };
+        let spill_before = compute_spill(&heights, UVec2::splat(resolution));
+        erosion::coastal_barrier(
+            &config,
+            &inputs,
+            &mut heights,
+            UVec2::splat(resolution),
+            Vec2::ZERO,
+            Vec2::splat(1.0),
+        );
+        let spill_after = compute_spill(&heights, UVec2::splat(resolution));
+        let max_water = config.barrier_coast + config.barrier_padding;
+        let row = resolution / 2;
+        let interior = (row * resolution + resolution / 2 + 5) as usize;
+        assert!(
+            spill_before[interior] < max_water,
+            "the open plain floods up to the sea before the barrier, got {}",
+            spill_before[interior]
+        );
+        let last_seabed = resolution / 6 - 1;
+        let crest_from = last_seabed + (config.barrier_offset + config.barrier_width * 0.25) as u32;
+        let crest_to = last_seabed + (config.barrier_offset + config.barrier_width * 0.75) as u32;
+        for ix in crest_from + 1..=crest_to {
+            let here = (row * resolution + ix) as usize;
+            assert!(
+                spill_after[here] >= max_water - 1.0e-3,
+                "the interior behind the barrier must hold its spill at the max water line, got {}",
+                spill_after[here]
+            );
+        }
     }
 }

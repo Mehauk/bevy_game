@@ -34,6 +34,11 @@ pub struct ErosionConfig {
     pub stream_power: f32,
     pub hydraulic_drops: u32,
     pub beach_planation: f32,
+    pub coastal_barrier: f32,
+    pub barrier_coast: f32,
+    pub barrier_padding: f32,
+    pub barrier_width: f32,
+    pub barrier_offset: f32,
 }
 
 impl Default for ErosionConfig {
@@ -51,6 +56,11 @@ impl Default for ErosionConfig {
             stream_power: 0.6,
             hydraulic_drops: 4000,
             beach_planation: 0.6,
+            coastal_barrier: 1.0,
+            barrier_coast: 2.0,
+            barrier_padding: 0.5,
+            barrier_width: 24.0,
+            barrier_offset: 8.0,
         }
     }
 }
@@ -58,6 +68,8 @@ impl Default for ErosionConfig {
 pub(super) struct ErosionInputs<'a> {
     pub hardness: &'a [f32],
     pub reservoir: &'a [bool],
+    pub ocean_reservoir: &'a [bool],
+    pub sea_level: f32,
     pub beach_water_high: f32,
 }
 
@@ -153,6 +165,7 @@ pub(super) fn apply(
         bounds_min,
         texel,
     );
+    coastal_barrier(config, inputs, heights, resolution, bounds_min, texel);
     let drainage = normalize_drainage(&accumulation);
     let sediment = finish_sediment(sediment, inputs.hardness, &reservoir, heights, resolution, bounds_min, texel);
     ErosionField {
@@ -649,6 +662,46 @@ fn coastal_planation(
     let _ = (bounds_min, texel);
 }
 
+pub(super) fn coastal_barrier(
+    config: &ErosionConfig,
+    inputs: &ErosionInputs,
+    heights: &mut [f32],
+    resolution: UVec2,
+    bounds_min: Vec2,
+    texel: Vec2,
+) {
+    if config.coastal_barrier <= 0.0 || config.barrier_width <= 0.0 {
+        return;
+    }
+    let target = inputs.sea_level + config.barrier_coast + config.barrier_padding;
+    let ocean = reservoir_fields(inputs.ocean_reservoir, heights, resolution, bounds_min, texel);
+    let crest_rise = config.barrier_offset + config.barrier_width * 0.25;
+    let crest_fall = config.barrier_offset + config.barrier_width * 0.75;
+    for iz in 0..resolution.y {
+        for ix in 0..resolution.x {
+            let here = (iz * resolution.x + ix) as usize;
+            let dist = ocean.dist[here];
+            if !dist.is_finite()
+                || dist < config.barrier_offset
+                || dist > config.barrier_offset + config.barrier_width
+            {
+                continue;
+            }
+            if inputs.reservoir[here] && !inputs.ocean_reservoir[here] {
+                continue;
+            }
+            let crest = smoothstep(config.barrier_offset, crest_rise, dist)
+                * (1.0 - smoothstep(
+                    crest_fall,
+                    config.barrier_offset + config.barrier_width,
+                    dist,
+                ));
+            let weight = config.coastal_barrier * crest;
+            heights[here] = heights[here].max(lerp(heights[here], target, weight));
+        }
+    }
+}
+
 fn normalize_drainage(accumulation: &[f32]) -> Vec<f32> {
     let peak = accumulation.iter().copied().fold(1.0f32, f32::max);
     let scale = (1.0 + peak).ln().max(1.0e-3);
@@ -927,6 +980,8 @@ mod tests {
         let inputs = ErosionInputs {
             hardness: &hardness,
             reservoir: &seeds,
+            ocean_reservoir: &seeds,
+            sea_level: 0.4,
             beach_water_high: 1.0,
         };
         let reservoir = reservoir_fields(
@@ -955,6 +1010,8 @@ mod tests {
         let hardened = ErosionInputs {
             hardness: &hardness,
             reservoir: &seeds,
+            ocean_reservoir: &seeds,
+            sea_level: 0.4,
             beach_water_high: 1.0,
         };
         coastal_planation(
@@ -989,6 +1046,8 @@ mod tests {
         let inputs = ErosionInputs {
             hardness: &hardness,
             reservoir: &seeds,
+            ocean_reservoir: &seeds,
+            sea_level: 0.0,
             beach_water_high: 0.5,
         };
         let mut first = spike_grid(resolution);
@@ -1029,6 +1088,8 @@ mod tests {
         let inputs = ErosionInputs {
             hardness: &hardness,
             reservoir: &seeds,
+            ocean_reservoir: &seeds,
+            sea_level: 0.0,
             beach_water_high: 0.5,
         };
         let mut heights = spike_grid(resolution);
@@ -1043,5 +1104,140 @@ mod tests {
         );
         assert_eq!(heights, before);
         assert!(field.drainage.iter().all(|value| *value == 0.0));
+    }
+
+    fn coast_grid(resolution: u32) -> (Vec<f32>, Vec<bool>) {
+        let count = (resolution * resolution) as usize;
+        let mut heights = vec![0.5f32; count];
+        let mut ocean = vec![false; count];
+        for iz in 0..resolution {
+            for ix in 0..resolution / 6 {
+                let index = (iz * resolution + ix) as usize;
+                heights[index] = -1.0;
+                ocean[index] = true;
+            }
+        }
+        (heights, ocean)
+    }
+
+    fn coast_inputs<'a>(hardness: &'a [f32], ocean: &'a [bool]) -> ErosionInputs<'a> {
+        ErosionInputs {
+            hardness,
+            reservoir: ocean,
+            ocean_reservoir: ocean,
+            sea_level: 0.0,
+            beach_water_high: 0.6,
+        }
+    }
+
+    #[test]
+    fn a_low_saddle_becomes_a_continuous_barrier() {
+        let resolution = 48u32;
+        let config = ErosionConfig::default();
+        let (mut heights, ocean) = coast_grid(resolution);
+        let hardness = vec![0.3f32; (resolution * resolution) as usize];
+        let inputs = coast_inputs(&hardness, &ocean);
+        coastal_barrier(
+            &config,
+            &inputs,
+            &mut heights,
+            UVec2::splat(resolution),
+            Vec2::splat(-24.0),
+            Vec2::splat(1.0),
+        );
+        let target = config.barrier_coast + config.barrier_padding;
+        let last_seabed = resolution / 6 - 1;
+        let crest_from = last_seabed + (config.barrier_offset + config.barrier_width * 0.25) as u32;
+        let crest_to = last_seabed + (config.barrier_offset + config.barrier_width * 0.75) as u32;
+        for iz in 0..resolution {
+            for ix in crest_from..=crest_to {
+                let here = (iz * resolution + ix) as usize;
+                assert!(
+                    heights[here] >= target - 1.0e-3,
+                    "the crest at ({ix}, {iz}) must hold back the sea, got {}",
+                    heights[here]
+                );
+            }
+            for ix in 0..=last_seabed {
+                assert_eq!(
+                    heights[(iz * resolution + ix) as usize],
+                    -1.0,
+                    "the seabed must not rise"
+                );
+            }
+            for ix in last_seabed + 1..last_seabed + config.barrier_offset as u32 {
+                assert_eq!(
+                    heights[(iz * resolution + ix) as usize],
+                    0.5,
+                    "the back-beach flat in front of the barrier must stay put"
+                );
+            }
+        }
+        assert!(heights.iter().all(|height| height.is_finite()));
+    }
+
+    #[test]
+    fn the_barrier_leaves_river_corridors_open() {
+        let resolution = 48u32;
+        let config = ErosionConfig::default();
+        let (mut heights, ocean) = coast_grid(resolution);
+        let mut reservoir = ocean.clone();
+        let river = resolution / 2;
+        for ix in 0..resolution {
+            reservoir[(river * resolution + ix) as usize] = true;
+        }
+        let hardness = vec![0.3f32; (resolution * resolution) as usize];
+        let inputs = ErosionInputs {
+            hardness: &hardness,
+            reservoir: &reservoir,
+            ocean_reservoir: &ocean,
+            sea_level: 0.0,
+            beach_water_high: 0.6,
+        };
+        coastal_barrier(
+            &config,
+            &inputs,
+            &mut heights,
+            UVec2::splat(resolution),
+            Vec2::splat(-24.0),
+            Vec2::splat(1.0),
+        );
+        let target = config.barrier_coast + config.barrier_padding;
+        let probe =
+            resolution / 6 - 1 + (config.barrier_offset + config.barrier_width * 0.25) as u32 + 3;
+        let open = (river * resolution + probe) as usize;
+        assert!(
+            heights[open] <= 0.5 + 1.0e-3,
+            "the river corridor must stay at bed height, got {}",
+            heights[open]
+        );
+        let bank = ((river - 1) * resolution + probe) as usize;
+        assert!(
+            heights[bank] >= target - 1.0e-3,
+            "the barrier must close on either side of the river, got {}",
+            heights[bank]
+        );
+    }
+
+    #[test]
+    fn a_disabled_barrier_changes_nothing() {
+        let resolution = 48u32;
+        let config = ErosionConfig {
+            coastal_barrier: 0.0,
+            ..default()
+        };
+        let (mut heights, ocean) = coast_grid(resolution);
+        let before = heights.clone();
+        let hardness = vec![0.3f32; (resolution * resolution) as usize];
+        let inputs = coast_inputs(&hardness, &ocean);
+        coastal_barrier(
+            &config,
+            &inputs,
+            &mut heights,
+            UVec2::splat(resolution),
+            Vec2::splat(-24.0),
+            Vec2::splat(1.0),
+        );
+        assert_eq!(heights, before);
     }
 }

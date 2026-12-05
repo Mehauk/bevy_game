@@ -195,8 +195,10 @@ impl HeightGrid {
             warp: config.erosion.voronoi_warp,
             altitude_bias: config.erosion.altitude_hardness_bias,
         };
+        let tectonics = config.generator.tectonics(config.world);
         let hardness = super::geology::hardness_map(
             &geology,
+            tectonics.as_ref(),
             resolution,
             bounds_min,
             texel,
@@ -777,6 +779,92 @@ mod tests {
                 .zip(open.heights())
                 .any(|(after, before)| *after > before + 1.0e-3),
             "the barrier must actually lift the low coastal saddle"
+        );
+    }
+
+    fn massif_grid(resolution: u32) -> Arc<HeightGrid> {
+        HeightGrid::build(&TerrainConfig {
+            world: Vec2::splat(512.0),
+            grid_resolution: resolution,
+            generator: Generator::CoastalMassif {
+                seed: 6,
+                octaves: 4,
+                scale: 0.01,
+            },
+            erosion: crate::terrain::erosion::ErosionConfig {
+                enabled: true,
+                seed: 2,
+                hydraulic_drops: 800,
+                ..default()
+            },
+            ..default()
+        })
+    }
+
+    #[test]
+    fn the_massif_world_holds_cliffs_beside_flat_ground() {
+        let grid = massif_grid(192);
+        let width = grid.resolution().x as usize;
+        let texel = grid.texel().x;
+        let steep_grade = (50.0f32).to_radians().tan();
+        let flat_grade = (6.0f32).to_radians().tan();
+        let mut steep = 0;
+        let mut flat = 0;
+        let mut floor = f32::INFINITY;
+        let mut ceiling = f32::NEG_INFINITY;
+        for iz in 1..grid.resolution().y - 1 {
+            for ix in 1..grid.resolution().x - 1 {
+                let here = iz as usize * width + ix as usize;
+                let height = grid.heights()[here];
+                floor = floor.min(height);
+                ceiling = ceiling.max(height);
+                let across = (grid.heights()[here + 1] - height).abs() / texel;
+                let down = (grid.heights()[here + width] - height).abs() / texel;
+                let slope = across.max(down);
+                if slope > steep_grade {
+                    steep += 1;
+                }
+                if slope < flat_grade {
+                    flat += 1;
+                }
+            }
+        }
+        assert!(
+            ceiling - floor > 25.0,
+            "the skeleton must carve tens of metres of relief, got {}",
+            ceiling - floor
+        );
+        assert!(
+            steep > 500,
+            "cliff faces must survive the whole erosion pipeline, found {steep}"
+        );
+        assert!(
+            flat > 2000,
+            "beaches and shelves must stay flat, found {flat}"
+        );
+        assert!(grid.hardness().iter().all(|value| (0.0..=1.0).contains(value)));
+    }
+
+    #[test]
+    fn the_massif_hardness_follows_the_relief_it_raised() {
+        let grid = massif_grid(128);
+        let mut rocky_high = 0.0;
+        let mut rocky_high_count = 0;
+        let mut sandy_low = 0.0;
+        let mut sandy_low_count = 0;
+        for index in 0..grid.heights().len() {
+            if grid.heights()[index] > 25.0 {
+                rocky_high += grid.hardness()[index];
+                rocky_high_count += 1;
+            } else if grid.heights()[index] < 0.5 {
+                sandy_low += grid.hardness()[index];
+                sandy_low_count += 1;
+            }
+        }
+        assert!(rocky_high_count > 0 && sandy_low_count > 0);
+        assert!(
+            rocky_high / rocky_high_count as f32 > sandy_low / sandy_low_count as f32,
+            "crests must read as harder rock than the coastal flats"
         );
     }
 

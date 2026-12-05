@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use bevy_shader_kit::WaterMaterial;
+use bevy_shader_kit::{WaterDye, WaterMaterial, WaterOptics};
 use world_water::{DyeBand, SeaState, WaterSurface, flip_material_flag};
 
 use crate::utils::registry::commands::{
@@ -38,6 +38,7 @@ pub(super) fn register(app: &mut App) {
     command!(app, "Set the water level", set_water_level);
     command!(app, "Set the wave energy", set_wave_energy);
     command!(app, "Set the water dye color", set_water_color);
+    command!(app, "Set a coastal water preset", set_water_preset);
     command!(app, "Set the water refraction", set_water_refraction);
     command!(app, "Set the caustic strength", set_caustic_strength);
     material_flag_command!(app, toggle_water_ripples, "Toggle water ripples", "Water ripples", ripples);
@@ -118,6 +119,72 @@ fn set_water_color(
         return;
     };
     output.set(sea_state.set_dye_color(band, Vec3::new(r, g, b)));
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WaterPreset {
+    shallow: Vec3,
+    deep: Vec3,
+    scattering: Vec3,
+    absorption: Vec3,
+    max_depth: f32,
+}
+
+impl WaterPreset {
+    fn open_sea() -> Self {
+        let dye = WaterDye::default();
+        let optics = WaterOptics::default();
+        Self {
+            shallow: dye.shallow,
+            deep: dye.deep,
+            scattering: optics.scattering,
+            absorption: optics.absorption,
+            max_depth: optics.max_depth,
+        }
+    }
+
+    const COVE: Self = Self {
+        shallow: Vec3::new(0.34, 0.86, 0.79),
+        deep: Vec3::new(0.02, 0.3, 0.44),
+        scattering: Vec3::new(0.026, 0.046, 0.056),
+        absorption: Vec3::new(0.075, 0.028, 0.018),
+        max_depth: 48.0,
+    };
+
+    fn named(name: &str) -> Option<Self> {
+        match name {
+            "default" => Some(Self::open_sea()),
+            "cove" => Some(Self::COVE),
+            _ => None,
+        }
+    }
+
+    fn apply(self, sea_state: &mut SeaState) {
+        sea_state.dye.shallow = self.shallow;
+        sea_state.dye.deep = self.deep;
+        sea_state.optics.scattering = self.scattering;
+        sea_state.optics.absorption = self.absorption;
+        sea_state.optics.max_depth = self.max_depth;
+    }
+}
+
+fn set_water_preset(
+    args: Res<CommandArgs>,
+    mut sea_state: ResMut<SeaState>,
+    mut output: ResMut<CommandOutput>,
+) {
+    let usage = "Usage: set_water_preset <cove|default>";
+    let Some(name) = args.args.first().map(|name| name.as_str()) else {
+        output.set(usage);
+        return;
+    };
+    match WaterPreset::named(name) {
+        Some(preset) => {
+            preset.apply(&mut sea_state);
+            output.set(format!("Water preset: {name}"));
+        }
+        None => output.set(usage),
+    }
 }
 
 fn set_water_refraction(
@@ -234,6 +301,64 @@ mod tests {
             output.as_deref(),
             Some("Usage: set_water_color <shallow|deep> <r> <g> <b>"),
             "an unknown band must report the usage rather than paint"
+        );
+    }
+
+    fn preset_run(names: &[&str]) -> (WaterDye, WaterOptics, Option<String>) {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<SeaState>()
+            .insert_resource(CommandArgs { args: vec![] })
+            .init_resource::<CommandOutput>();
+        let apply = app.world_mut().register_system(set_water_preset);
+        let mut output = None;
+        for name in names {
+            app.world_mut().resource_mut::<CommandArgs>().args = vec![name.to_string()];
+            app.world_mut().run_system(apply).unwrap();
+            output = app.world_mut().resource_mut::<CommandOutput>().take();
+        }
+        let sea = app.world().resource::<SeaState>();
+        (sea.dye, sea.optics, output)
+    }
+
+    #[test]
+    fn the_cove_preset_clears_and_brightens_the_shallows() {
+        let (dye, optics, _) = preset_run(&["cove"]);
+        let (sea_dye, sea_optics) = (WaterDye::default(), WaterOptics::default());
+        assert!(
+            dye.shallow.y > sea_dye.shallow.y,
+            "a tropical cove must read greener than the open sea, got {:?}",
+            dye.shallow
+        );
+        assert!(
+            optics.absorption.z < sea_optics.absorption.z,
+            "cove water must see deeper than the open sea, got {:?}",
+            optics.absorption
+        );
+        assert!(optics.max_depth > sea_optics.max_depth);
+        assert_eq!(
+            optics.sun_direction, sea_optics.sun_direction,
+            "a preset owns its colour, never the sky or the sun"
+        );
+    }
+
+    #[test]
+    fn the_default_preset_restores_the_open_sea() {
+        let (dye, optics, _) = preset_run(&["cove", "default"]);
+        assert_eq!(dye, WaterDye::default());
+        assert_eq!(optics.absorption, WaterOptics::default().absorption);
+        assert_eq!(optics.max_depth, WaterOptics::default().max_depth);
+    }
+
+    #[test]
+    fn an_unknown_preset_reports_the_usage() {
+        let (dye, optics, output) = preset_run(&["murk"]);
+        assert_eq!(dye, WaterDye::default());
+        assert_eq!(optics, WaterOptics::default());
+        assert_eq!(
+            output.as_deref(),
+            Some("Usage: set_water_preset <cove|default>"),
+            "an unknown preset must report the usage rather than repaint the sea"
         );
     }
 }

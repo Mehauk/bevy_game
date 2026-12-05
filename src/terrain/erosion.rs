@@ -13,6 +13,13 @@ pub(super) const SWASH_MARGIN: f32 = 0.6;
 const RESERVOIR_INFLUENCE: f32 = 120.0;
 const SOFT_DIP_GRADE: f32 = 0.035;
 const BEACH_GRADE: f32 = 0.09;
+const CLIFF_GRADE: f32 = 2.2;
+const CLIFF_REACH: f32 = 26.0;
+const CLIFF_HARDNESS: f32 = 0.55;
+const BERM_SOFT_BELOW: f32 = 0.55;
+const BERM_STONY_ABOVE: f32 = 0.85;
+const SOFT_INCISION: f32 = 0.25;
+const PLANATION_HARDNESS: f32 = 0.45;
 const COAST_REACH: f32 = 150.0;
 const SWASH_REACH: f32 = 2.0;
 const THERMAL_PASSES: u32 = 8;
@@ -34,6 +41,7 @@ pub struct ErosionConfig {
     pub stream_power: f32,
     pub hydraulic_drops: u32,
     pub beach_planation: f32,
+    pub coastal_cliffs: f32,
     pub coastal_barrier: f32,
     pub barrier_coast: f32,
     pub barrier_padding: f32,
@@ -50,12 +58,13 @@ impl Default for ErosionConfig {
             voronoi_warp: 0.35,
             altitude_hardness_bias: 0.65,
             soft_talus_deg: 6.0,
-            hard_talus_deg: 62.0,
+            hard_talus_deg: 78.0,
             soft_diffusion_iters: 3,
             reservoir_dip_strength: 0.5,
             stream_power: 0.6,
             hydraulic_drops: 4000,
             beach_planation: 0.6,
+            coastal_cliffs: 0.85,
             coastal_barrier: 1.0,
             barrier_coast: 2.0,
             barrier_padding: 0.5,
@@ -165,6 +174,7 @@ pub(super) fn apply(
         bounds_min,
         texel,
     );
+    wave_cliffs(config, inputs, &reservoir, heights, resolution);
     coastal_barrier(config, inputs, heights, resolution, bounds_min, texel);
     let drainage = normalize_drainage(&accumulation);
     let sediment = finish_sediment(sediment, inputs.hardness, &reservoir, heights, resolution, bounds_min, texel);
@@ -394,8 +404,8 @@ fn incise(
         let span = here_pos.distance(there_pos).max(1.0e-3);
         let slope = ((filled[here] - filled[best]) / span).max(0.0);
         let area = accumulation[here] / 1000.0;
-        let resistance = 0.2 + 0.8 * hardness[here];
-        let cut = (config.stream_power * area.sqrt() * slope * resistance).min(MAX_INCISION);
+        let erodibility = lerp(1.0, SOFT_INCISION, hardness[here]);
+        let cut = (config.stream_power * area.sqrt() * slope * erodibility).min(MAX_INCISION);
         heights[here] -= cut;
     }
 }
@@ -650,7 +660,7 @@ fn coastal_planation(
                 continue;
             }
             let target = reservoir.height[here] + BEACH_GRADE * dist;
-            let hardness_taper = 1.0 - smoothstep(0.75, 1.0, inputs.hardness[here]);
+            let hardness_taper = 1.0 - smoothstep(PLANATION_HARDNESS, 1.0, inputs.hardness[here]);
             let reach_falloff = 1.0 - smoothstep(COAST_REACH * 0.4, COAST_REACH, dist);
             let weight = config.beach_planation * hardness_taper * reach_falloff;
             if heights[here] > target {
@@ -660,6 +670,38 @@ fn coastal_planation(
         }
     }
     let _ = (bounds_min, texel);
+}
+
+fn wave_cliffs(
+    config: &ErosionConfig,
+    inputs: &ErosionInputs,
+    reservoir: &Reservoir,
+    heights: &mut [f32],
+    resolution: UVec2,
+) {
+    if config.coastal_cliffs <= 0.0 {
+        return;
+    }
+    for iz in 0..resolution.y {
+        for ix in 0..resolution.x {
+            let here = (iz * resolution.x + ix) as usize;
+            let dist = reservoir.dist[here];
+            if !dist.is_finite() || dist > CLIFF_REACH {
+                continue;
+            }
+            let stone = smoothstep(CLIFF_HARDNESS, 1.0, inputs.hardness[here]);
+            if stone <= 0.0 {
+                continue;
+            }
+            let target = reservoir.height[here] + CLIFF_GRADE * dist;
+            if heights[here] <= target {
+                continue;
+            }
+            let reach = 1.0 - smoothstep(CLIFF_REACH * 0.5, CLIFF_REACH, dist);
+            let weight = config.coastal_cliffs * stone * reach;
+            heights[here] = lerp(heights[here], target, weight);
+        }
+    }
 }
 
 pub(super) fn coastal_barrier(
@@ -696,7 +738,9 @@ pub(super) fn coastal_barrier(
                     config.barrier_offset + config.barrier_width,
                     dist,
                 ));
-            let weight = config.coastal_barrier * crest;
+            let berm =
+                1.0 - smoothstep(BERM_SOFT_BELOW, BERM_STONY_ABOVE, inputs.hardness[here]);
+            let weight = config.coastal_barrier * crest * berm;
             heights[here] = heights[here].max(lerp(heights[here], target, weight));
         }
     }
@@ -1239,5 +1283,135 @@ mod tests {
             Vec2::splat(1.0),
         );
         assert_eq!(heights, before);
+    }
+
+    #[test]
+    fn a_stony_coast_forfeits_its_sand_berm() {
+        let resolution = 48u32;
+        let config = ErosionConfig::default();
+        let (mut heights, ocean) = coast_grid(resolution);
+        let before = heights.clone();
+        let hardness = vec![0.95f32; (resolution * resolution) as usize];
+        let inputs = coast_inputs(&hardness, &ocean);
+        coastal_barrier(
+            &config,
+            &inputs,
+            &mut heights,
+            UVec2::splat(resolution),
+            Vec2::splat(-24.0),
+            Vec2::splat(1.0),
+        );
+        assert_eq!(
+            heights, before,
+            "no sand berm may be thrown across bare rock"
+        );
+    }
+
+    fn shelf_coast(resolution: u32) -> (Vec<f32>, Vec<bool>) {
+        let count = (resolution * resolution) as usize;
+        let mut heights = vec![40.0f32; count];
+        let mut ocean = vec![false; count];
+        for iz in 0..resolution {
+            for ix in 0..resolution / 6 {
+                let index = (iz * resolution + ix) as usize;
+                heights[index] = -1.0;
+                ocean[index] = true;
+            }
+        }
+        (heights, ocean)
+    }
+
+    fn steepest_step(heights: &[f32], resolution: u32, from: u32, to: u32) -> f32 {
+        let row = resolution / 2;
+        let mut steepest = 0.0f32;
+        for ix in from..to {
+            let here = (row * resolution + ix) as usize;
+            steepest = steepest.max((heights[here + 1] - heights[here]).abs());
+        }
+        steepest
+    }
+
+    fn carved_coast(resolution: u32, hardness: f32) -> Vec<f32> {
+        let config = ErosionConfig::default();
+        let (heights, ocean) = shelf_coast(resolution);
+        let rocks = vec![hardness; (resolution * resolution) as usize];
+        let inputs = coast_inputs(&rocks, &ocean);
+        let reservoir = reservoir_fields(
+            &ocean,
+            &heights,
+            UVec2::splat(resolution),
+            Vec2::splat(-24.0),
+            Vec2::splat(1.0),
+        );
+        let mut carved = heights.clone();
+        wave_cliffs(
+            &config,
+            &inputs,
+            &reservoir,
+            &mut carved,
+            UVec2::splat(resolution),
+        );
+        carved
+    }
+
+    #[test]
+    fn wave_cliffs_cut_a_steep_face_into_hard_shores() {
+        let resolution = 48u32;
+        let carved = carved_coast(resolution, 0.95);
+        let row = resolution / 2;
+        let shore = resolution / 6 + 1;
+        assert!(
+            carved[(row * resolution + shore) as usize] < 20.0,
+            "the cliff foot must fall toward the sea, got {}",
+            carved[(row * resolution + shore) as usize]
+        );
+        let steepest = steepest_step(&carved, resolution, resolution / 6, resolution / 6 + 20);
+        assert!(
+            steepest > (50.0f32).to_radians().tan(),
+            "a hard coast must be cut into a cliff face, got a slope of {steepest}"
+        );
+        assert!(
+            carved[(row * resolution + resolution - 1) as usize] > 39.0,
+            "the tableland behind the cliff keeps its height"
+        );
+    }
+
+    #[test]
+    fn wave_cliffs_leave_soft_shores_alone() {
+        let resolution = 48u32;
+        let (heights, _) = shelf_coast(resolution);
+        assert_eq!(
+            carved_coast(resolution, 0.1),
+            heights,
+            "soft ground planes into a beach instead of being cliffed"
+        );
+    }
+
+    #[test]
+    fn a_disabled_cliff_pass_changes_nothing() {
+        let resolution = 48u32;
+        let config = ErosionConfig {
+            coastal_cliffs: 0.0,
+            ..default()
+        };
+        let (heights, ocean) = shelf_coast(resolution);
+        let rocks = vec![0.95f32; (resolution * resolution) as usize];
+        let inputs = coast_inputs(&rocks, &ocean);
+        let reservoir = reservoir_fields(
+            &ocean,
+            &heights,
+            UVec2::splat(resolution),
+            Vec2::splat(-24.0),
+            Vec2::splat(1.0),
+        );
+        let mut carved = heights.clone();
+        wave_cliffs(
+            &config,
+            &inputs,
+            &reservoir,
+            &mut carved,
+            UVec2::splat(resolution),
+        );
+        assert_eq!(carved, heights);
     }
 }

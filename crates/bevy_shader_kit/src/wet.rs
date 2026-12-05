@@ -39,6 +39,8 @@ impl Default for Wetness {
     }
 }
 
+pub const FLAT_ROCK_BARENESS: f32 = 0.15;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
 pub struct TerrainSurfaceParams {
@@ -58,7 +60,7 @@ impl Default for TerrainSurfaceParams {
             land: Vec4::new(0.45, 0.8, 0.6, 1.0),
             sand_params: Vec4::new(1.0, 0.6, 26.0, 0.35),
             tuning: Vec4::new(0.8, 0.0, 0.0, 0.6),
-            strata: Vec4::new(0.3, 0.45, 0.0, 0.0),
+            strata: Vec4::new(0.3, 0.45, 0.0, FLAT_ROCK_BARENESS),
         }
     }
 }
@@ -187,5 +189,15 @@ mod tests {
         let params = TerrainSurfaceParams::default();
         assert!(params.beach.y > params.beach.x);
         assert!(params.beach.z > 0.0);
+    }
+
+    #[test]
+    fn flat_hard_ground_keeps_most_of_its_turf() {
+        let params = TerrainSurfaceParams::default();
+        assert!(
+            params.strata.w < 0.3,
+            "ridge caps must stay green, got a bare rock floor of {}",
+            params.strata.w
+        );
     }
 }

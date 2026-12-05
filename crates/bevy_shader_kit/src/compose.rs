@@ -473,7 +473,7 @@ const TERRAIN_SLOTS: [ShaderSlot; 8] = [
         hook: ShaderHook::CustomStage("cliff_layer"),
         default: "",
         locator: Some(
-            "    let rock_mask = smoothstep(surface.land.x, surface.land.y, hardness)\n        * mix(0.35, 1.0, smoothstep(0.1, 0.45, slope * max(surface.land.w, 0.01)));\n",
+            "    let steep = smoothstep(0.35, 0.6, slope * max(surface.land.w, 0.01));\n    let stone = smoothstep(surface.land.x, surface.land.y, hardness);\n    let rock_mask = max(steep, stone * mix(surface.strata.w, 1.0, steep));\n",
         ),
     },
     ShaderSlot {

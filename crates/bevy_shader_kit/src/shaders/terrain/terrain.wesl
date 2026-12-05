@@ -3,6 +3,7 @@ import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 import bevy_pbr::render::pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing};
 import package::shaders::debug::surface_debug::surface_debug_overlay;
 import package::shaders::math::field2d::{WorldField, field2d_load_rgba, field2d_min_g, field2d_sample_r, field2d_sample_rg, field2d_sample_rgba};
+import package::shaders::math::triplanar::cliff_coords;
 import package::shaders::noise::hash::hash21;
 import package::shaders::surface::detail::{detail_fill, grain_fade, surface_normal};
 import package::shaders::surface::grass_turf::grass_turf;
@@ -134,11 +135,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let beach = clamp(max(shore, beach_base) + riparian * 0.6, 0.0, 1.0) * flatness;
 
     let grass = grass_turf(world * 2.0);
-    var rock = rocks_mixed(world, surface.land.z);
-    rock = rock_score(world, rock, hardness, drainage, flow, surface.tuning.w);
-    rock = cliff_strata(world, world_y, rock, hardness, slope);
-    let rock_mask = smoothstep(surface.land.x, surface.land.y, hardness)
-        * mix(0.35, 1.0, smoothstep(0.1, 0.45, slope * max(surface.land.w, 0.01)));
+    let cliff = cliff_coords(pbr_input.world_position.xyz, pbr_input.N);
+    var rock = rocks_mixed(cliff, surface.land.z);
+    rock = rock_score(cliff, rock, hardness, drainage, flow, surface.tuning.w);
+    rock = cliff_strata(cliff, world_y, rock, hardness, slope);
+    let steep = smoothstep(0.35, 0.6, slope * max(surface.land.w, 0.01));
+    let stone = smoothstep(surface.land.x, surface.land.y, hardness);
+    let rock_mask = max(steep, stone * mix(surface.strata.w, 1.0, steep));
 
     let land = blend_surfaces(
         apply_palette(grass, palettes.land),
@@ -157,7 +160,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let moss = moss_sheet(world * 2.5);
     let sunlit = clamp(dot(pbr_input.N, normalize(surface.sun_direction.xyz)) * 0.5 + 0.5, 0.0, 1.0);
     let moss_mask = surface.strata.y * clamp(wet + riparian, 0.0, 1.0)
-        * (0.3 + 0.7 * (1.0 - sunlit)) * (1.0 - beach);
+        * (0.3 + 0.7 * (1.0 - sunlit)) * (1.0 - beach) * (1.0 - rock_mask);
     look = blend_surfaces(
         look,
         apply_palette(moss, palettes.moss),

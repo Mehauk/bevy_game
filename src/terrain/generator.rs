@@ -14,6 +14,7 @@ use crate::utils::math::{ease, lerp};
 use crate::utils::registry::commands::{CommandArgs, CommandOutput};
 
 use super::erosion::ErosionConfig;
+use super::geology::{TectonicConfig, tectonic_field};
 use super::grid::HeightGrid;
 use super::splines::TerrainSplineFeature;
 
@@ -30,12 +31,20 @@ const NOISE_MAX_OCTAVES: u32 = 16;
 const DEFAULT_OCTAVES: u32 = 4;
 const DEFAULT_NOISE_SCALE: f32 = 0.01;
 const DIAGONAL_GRADIENT: f32 = FRAC_1_SQRT_2;
+const MASSIF_EDGE_DEPTH: f32 = -12.0;
+const SPINE_RELIEF: f32 = 12.0;
+const SPINE_FREQUENCY: f32 = 2.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Generator {
     #[default]
     Crater,
     Noise {
+        seed: u32,
+        octaves: u32,
+        scale: f32,
+    },
+    CoastalMassif {
         seed: u32,
         octaves: u32,
         scale: f32,
@@ -51,6 +60,34 @@ impl Generator {
                 octaves,
                 scale,
             } => noise_height(world, *seed, *octaves, *scale, x, z),
+            Generator::CoastalMassif {
+                seed,
+                octaves,
+                scale,
+            } => massif_height(world, *seed, *octaves, *scale, x, z),
+        }
+    }
+
+    pub(super) fn tectonics(&self, world: Vec2) -> Option<TectonicConfig> {
+        match self {
+            Generator::CoastalMassif { seed, .. } => Some(TectonicConfig::for_seed(*seed, world)),
+            _ => None,
+        }
+    }
+
+    fn reseeded(&self, seed: u32) -> Option<Generator> {
+        match self {
+            Generator::Crater => None,
+            Generator::Noise { octaves, scale, .. } => Some(Generator::Noise {
+                seed,
+                octaves: *octaves,
+                scale: *scale,
+            }),
+            Generator::CoastalMassif { octaves, scale, .. } => Some(Generator::CoastalMassif {
+                seed,
+                octaves: *octaves,
+                scale: *scale,
+            }),
         }
     }
 }
@@ -126,16 +163,58 @@ fn fbm(seed: u32, octaves: u32, scale: f32, x: f32, z: f32) -> f32 {
     sum / norm
 }
 
+fn shelf(relief: f32, world: Vec2, x: f32, z: f32, depth: f32) -> f32 {
+    let half = world * 0.5;
+    let margin = (world.min_element() * NOISE_EDGE_MARGIN).max(1.0);
+    let inside = (half.x - x.abs()).min(half.y - z.abs()).max(0.0);
+    let t = ease((inside / margin).clamp(0.0, 1.0));
+    relief * t + depth * (1.0 - t)
+}
+
 fn noise_height(world: Vec2, seed: u32, octaves: u32, scale: f32, x: f32, z: f32) -> f32 {
     if octaves == 0 || !(scale > 0.0) {
         return 0.0;
     }
-    let half = world * 0.5;
-    let margin = (world.min_element() * NOISE_EDGE_MARGIN).max(1.0);
-    let inside = (half.x - x.abs()).min(half.y - z.abs()).max(0.0);
-    let t = (inside / margin).clamp(0.0, 1.0);
-    let t = ease(t);
-    fbm(seed, octaves, scale, x, z) * NOISE_AMPLITUDE * t + NOISE_EDGE_DEPTH * (1.0 - t)
+    shelf(
+        fbm(seed, octaves, scale, x, z) * NOISE_AMPLITUDE,
+        world,
+        x,
+        z,
+        NOISE_EDGE_DEPTH,
+    )
+}
+
+fn ridged_fbm(seed: u32, octaves: u32, scale: f32, x: f32, z: f32) -> f32 {
+    let octaves = octaves.clamp(1, NOISE_MAX_OCTAVES);
+    let mut sum = 0.0;
+    let mut norm = 0.0;
+    let mut amplitude = 1.0;
+    let mut frequency = scale;
+    for _ in 0..octaves {
+        sum += amplitude * gradient_noise(seed, x * frequency, z * frequency).abs();
+        norm += amplitude;
+        amplitude *= 0.5;
+        frequency *= 2.0;
+    }
+    sum / norm
+}
+
+fn massif_height(world: Vec2, seed: u32, octaves: u32, scale: f32, x: f32, z: f32) -> f32 {
+    if octaves == 0 || !(scale > 0.0) {
+        return 0.0;
+    }
+    let tectonic = tectonic_field(&TectonicConfig::for_seed(seed, world), Vec2::new(x, z));
+    let rolling = fbm(seed, octaves, scale, x, z) * NOISE_AMPLITUDE;
+    let crests = (ridged_fbm(seed ^ 0x5A17, octaves, scale * SPINE_FREQUENCY, x, z) - 0.5)
+        * SPINE_RELIEF
+        * tectonic.spine;
+    shelf(
+        tectonic.uplift + rolling + crests,
+        world,
+        x,
+        z,
+        MASSIF_EDGE_DEPTH,
+    )
 }
 
 #[derive(Resource, Clone)]
@@ -160,7 +239,7 @@ impl Default for TerrainConfig {
             mesh_subdivisions: 64,
             collider_subdivisions: 60,
             collider_radius: 120.0,
-            generator: Generator::Noise {
+            generator: Generator::CoastalMassif {
                 seed: 6,
                 octaves: 4,
                 scale: 0.01,
@@ -335,12 +414,12 @@ pub(super) fn set_terrain_generator(
     mut output: ResMut<CommandOutput>,
 ) {
     let Some(kind) = args.args.first() else {
-        output.set("Usage: set_terrain_generator <crater|noise> [seed] [octaves] [scale]");
+        output.set("Usage: set_terrain_generator <crater|noise|massif> [seed] [octaves] [scale]");
         return;
     };
     let generator = match kind.as_str() {
         "crater" => Generator::Crater,
-        "noise" => {
+        name @ ("noise" | "massif") => {
             let seed = args.args.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
             let octaves = match noise_param(args.args.get(2), DEFAULT_OCTAVES, |n| *n > 0) {
                 Some(octaves) => octaves,
@@ -358,15 +437,23 @@ pub(super) fn set_terrain_generator(
                     return;
                 }
             };
-            Generator::Noise {
-                seed,
-                octaves,
-                scale,
+            if name == "massif" {
+                Generator::CoastalMassif {
+                    seed,
+                    octaves,
+                    scale,
+                }
+            } else {
+                Generator::Noise {
+                    seed,
+                    octaves,
+                    scale,
+                }
             }
         }
         other => {
             output.set(format!(
-                "Unknown generator '{other}', expected crater or noise"
+                "Unknown generator '{other}', expected crater, noise or massif"
             ));
             return;
         }
@@ -382,18 +469,13 @@ pub(super) fn regenerate_terrain(
     mut output: ResMut<CommandOutput>,
 ) {
     let seed = args.args.first().and_then(|s| s.parse::<u32>().ok());
-    let seed_ignored = match (seed, terrain.config().generator) {
-        (Some(seed), Generator::Noise { octaves, scale, .. }) => {
-            terrain.set_generator(Generator::Noise {
-                seed,
-                octaves,
-                scale,
-            });
-            false
+    let mut seed_ignored = false;
+    if let Some(seed) = seed {
+        match terrain.config().generator.reseeded(seed) {
+            Some(reseeded) => terrain.set_generator(reseeded),
+            None => seed_ignored = true,
         }
-        (Some(_), Generator::Crater) => true,
-        (None, _) => false,
-    };
+    }
     terrain.regenerate();
     let note = if seed_ignored {
         " (seed ignored: the crater generator has none)"
@@ -1068,6 +1150,112 @@ mod tests {
         ] {
             assert_eq!(noise.sample(world, x, z), NOISE_EDGE_DEPTH);
         }
+    }
+
+    #[test]
+    fn the_massif_generator_raises_coastal_relief() {
+        let world = Vec2::splat(500.0);
+        let massif = Generator::CoastalMassif {
+            seed: 6,
+            octaves: 4,
+            scale: 0.01,
+        };
+        let mut floor = f32::INFINITY;
+        let mut ceiling = f32::NEG_INFINITY;
+        for ix in 0..64 {
+            for iz in 0..64 {
+                let x = -250.0 + ix as f32 * 8.0;
+                let z = -250.0 + iz as f32 * 8.0;
+                let height = massif.sample(world, x, z);
+                assert!(height.is_finite(), "the massif left the finite range");
+                assert_eq!(
+                    height,
+                    massif.sample(world, x, z),
+                    "one seed must raise one skeleton"
+                );
+                floor = floor.min(height);
+                ceiling = ceiling.max(height);
+            }
+        }
+        assert!(
+            ceiling > 25.0,
+            "massifs must lift the land far past the noise band, got {ceiling}"
+        );
+        assert!(
+            floor < -1.0,
+            "breaches and the coastal shelf must drop below the sea, got {floor}"
+        );
+        let other = Generator::CoastalMassif {
+            seed: 7,
+            octaves: 4,
+            scale: 0.01,
+        };
+        assert_ne!(
+            massif.sample(world, 40.0, 90.0),
+            other.sample(world, 40.0, 90.0),
+            "a new seed must move the skeleton"
+        );
+    }
+
+    #[test]
+    fn the_massif_shelf_sinks_at_the_world_edge() {
+        let world = Vec2::splat(3000.0);
+        let massif = Generator::CoastalMassif {
+            seed: 11,
+            octaves: 5,
+            scale: 0.01,
+        };
+        for (x, z) in [
+            (1500.0, 0.0),
+            (-1500.0, 0.0),
+            (0.0, 1500.0),
+            (0.0, -1500.0),
+        ] {
+            assert_eq!(massif.sample(world, x, z), MASSIF_EDGE_DEPTH);
+        }
+        assert_eq!(
+            Generator::CoastalMassif {
+                seed: 11,
+                octaves: 0,
+                scale: 0.01,
+            }
+            .sample(world, 100.0, 200.0),
+            0.0
+        );
+        for scale in [0.0, -1.0, f32::NAN] {
+            assert_eq!(
+                Generator::CoastalMassif {
+                    seed: 11,
+                    octaves: 5,
+                    scale,
+                }
+                .sample(world, 100.0, 200.0),
+                0.0
+            );
+        }
+    }
+
+    #[test]
+    fn the_generator_command_understands_the_massif_skeleton() {
+        let mut world = World::new();
+        world.insert_resource(Terrain::default());
+        world.insert_resource(CommandArgs {
+            args: vec!["massif".into(), "9".into(), "3".into(), "0.02".into()],
+        });
+        world.insert_resource(CommandOutput::default());
+        let id = world.register_system(set_terrain_generator);
+        world.run_system(id).unwrap();
+
+        let terrain = world.resource::<Terrain>();
+        assert_eq!(
+            terrain.config().generator,
+            Generator::CoastalMassif {
+                seed: 9,
+                octaves: 3,
+                scale: 0.02
+            }
+        );
+        assert_eq!(terrain.revision(), 1);
     }
 
     #[test]

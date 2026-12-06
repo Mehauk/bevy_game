@@ -29,7 +29,7 @@ struct StandardMaterial {
     flags: u32,
     perceptual_roughness: f32,
     metallic: f32,
-    reflectance: f32,
+    reflectance: vec3<f32>,
 }
 
 struct PbrInput {
@@ -42,7 +42,7 @@ struct PbrInput {
 
 fn pbr_input_from_standard_material(vertex: VertexOutput, front: bool) -> PbrInput {
     var input: PbrInput;
-    input.material = StandardMaterial(vec4<f32>(1.0), 0.5, 0u, 0.5, 0.0, 0.5);
+    input.material = StandardMaterial(vec4<f32>(1.0), 0.5, 0u, 0.5, 0.0, vec3<f32>(0.5));
     input.N = vec3<f32>(0.0, 1.0, 0.0);
     input.V = vec3<f32>(0.0, 0.0, 1.0);
     input.world_position = vec4<f32>(vertex.position.xyz, 1.0);
@@ -289,6 +289,47 @@ fn every_library_is_reachable_from_an_entry_point() {
         missing.join(", ")
     );
     assert!(!known.is_empty());
+}
+
+#[test]
+fn every_composed_viewer_variant_transpiles() {
+    use bevy_shader_kit::{
+        SurfacePreset, compose_wesl, neighbor_modification, subject_modification, viewer_blueprint,
+        viewer::scenes::neighbor_for,
+    };
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("shaders");
+    let options = CompileOptions {
+        imports: true,
+        condcomp: true,
+        visibility: false,
+        ..Default::default()
+    };
+
+    let presets = SurfacePreset::catalogue();
+    let mut failures = Vec::new();
+    for preset in &presets {
+        let neighbor_name = neighbor_for(preset.name, 0);
+        let neighbor = SurfacePreset::find(neighbor_name)
+            .unwrap_or_else(|| panic!("{neighbor_name} must resolve as a neighbor"));
+        let composed = compose_wesl(
+            &viewer_blueprint(),
+            &[subject_modification(preset), neighbor_modification(&neighbor)],
+        );
+        let resolver = KitResolver::new(&root).with("composed", composed.source.clone());
+        if let Err(error) = wesl::compile(&library_path("composed"), &options, &resolver) {
+            failures.push(format!(
+                "{}/{} vs {neighbor_name}\n{}",
+                preset.name,
+                neighbor.name,
+                error.diagnostic().render_plain()
+            ));
+        }
+    }
+    assert_eq!(failures.len(), 0, "{} viewer variants failed to transpile:\n\n{}", failures.len(), failures.join("\n\n---\n\n"));
+    assert!(!presets.is_empty());
 }
 
 #[test]

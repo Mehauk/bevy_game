@@ -20,3 +20,17 @@ bevy = { version = "0.20.1", default-features = false, features = [
 
 [dev-dependencies]
 wesl = "0.6.0"
+png = "0.17"
+bevy = { version = "0.20.1", default-features = false, features = [
+    "bevy_asset",
+    "bevy_image",
+    "bevy_light",
+    "bevy_core_pipeline",
+    "bevy_mesh",
+    "bevy_pbr",
+    "bevy_render",
+    "bevy_shader",
+    "bevy_log",
+    "bevy_window",
+    "multi_threaded",
+] }

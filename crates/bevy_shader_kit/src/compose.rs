@@ -321,6 +321,8 @@ const TERRAIN_SHADER_SOURCE: &str = include_str!("shaders/terrain/terrain.wesl")
 
 const SURFACE_SHADER_SOURCE: &str = include_str!("shaders/surface/surface.wesl");
 
+const VIEWER_SHADER_SOURCE: &str = include_str!("shaders/surface/viewer.wesl");
+
 #[derive(Clone, Copy)]
 pub struct ShaderSlot {
     pub hook: ShaderHook,
@@ -536,6 +538,27 @@ pub fn terrain_blueprint() -> ShaderBlueprint {
 
 pub fn surface_blueprint() -> ShaderBlueprint {
     source_blueprint("surface", SURFACE_SHADER_SOURCE, &SURFACE_SLOTS)
+}
+
+pub const SUBJECT_LAYER_HOOK: ShaderHook = ShaderHook::CustomStage("subject_layer");
+
+pub const NEIGHBOR_LAYER_HOOK: ShaderHook = ShaderHook::CustomStage("neighbor_layer");
+
+const VIEWER_SLOTS: [ShaderSlot; 2] = [
+    ShaderSlot {
+        hook: SUBJECT_LAYER_HOOK,
+        default: "    let detail_a = soil_loamy(world * max(params.scale, 0.01));\n",
+        locator: None,
+    },
+    ShaderSlot {
+        hook: NEIGHBOR_LAYER_HOOK,
+        default: "    let detail_b = grass_turf(world * 2.0);\n",
+        locator: None,
+    },
+];
+
+pub fn viewer_blueprint() -> ShaderBlueprint {
+    source_blueprint("viewer", VIEWER_SHADER_SOURCE, &VIEWER_SLOTS)
 }
 #[derive(Debug)]
 pub struct DynamicShader {
@@ -1055,6 +1078,44 @@ mod tests {
             glue(shipped),
             "composed surface must match the shipped shader slot for slot"
         );
+    }
+
+    #[test]
+    fn viewer_blueprint_reproduces_the_shipped_shader() {
+        let shipped = include_str!("shaders/surface/viewer.wesl");
+        let composed = compose_wesl(&viewer_blueprint(), &[]).source;
+        assert_eq!(
+            glue(&composed),
+            glue(shipped),
+            "composed viewer must match the shipped shader slot for slot"
+        );
+    }
+
+    #[test]
+    fn a_viewer_pair_rewrites_both_layers_without_touching_the_mask() {
+        use crate::surface::SurfacePreset;
+
+        let granite = SurfacePreset::find("granite").expect("granite exists");
+        let moss = SurfacePreset::find("moss-sheet").expect("moss sheet exists");
+        let mut subject = ShaderModification::new("subject");
+        subject.imports = vec![granite.kind.import()];
+        subject.hooks = vec![ShaderHookPoint::replace(
+            SUBJECT_LAYER_HOOK,
+            format!("    let detail_a = {};\n", granite.kind.call),
+        )];
+        let mut neighbor = ShaderModification::new("neighbor");
+        neighbor.imports = vec![moss.kind.import()];
+        neighbor.hooks = vec![ShaderHookPoint::replace(
+            NEIGHBOR_LAYER_HOOK,
+            format!("    let detail_b = {};\n", moss.kind.call),
+        )];
+        let composed = compose_wesl(&viewer_blueprint(), &[subject, neighbor]);
+        assert!(composed.source.contains("let detail_a = cliff_granite(pbr_input.world_position.xyz, pbr_input.N);"));
+        assert!(composed.source.contains("let detail_b = moss_sheet(world * 2.5);"));
+        assert!(!composed.source.contains("soil_loamy(world * max(params.scale"));
+        assert!(!composed.source.contains("let detail_b = grass_turf"));
+        assert!(composed.source.contains("mask = floor_merge_mask(world);"));
+        assert!(composed.source.contains("mask = cliff_merge_mask(world_pos, pbr_input.N);"));
     }
 
     #[test]

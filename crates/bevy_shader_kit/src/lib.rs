@@ -20,6 +20,7 @@ pub mod post_process;
 pub mod sky;
 pub mod surface;
 pub mod underwater;
+pub mod viewer;
 pub mod water;
 pub mod wet;
 
@@ -46,6 +47,10 @@ pub use surface::{
     SurfaceExt, SurfaceKind, SurfaceLayer, SurfaceLook, SurfaceMaterial, SurfaceMaterialKey,
     SurfacePalette, SurfacePreset, TerrainPalettes, apply_surface_specialization,
 };
+pub use viewer::{
+    ViewerExt, ViewerMaterial, ViewerMaterialKey, ViewerMode, ViewerParams,
+    apply_viewer_specialization, neighbor_modification, subject_modification, viewer_material,
+};
 pub use wet::{
     TerrainSurfaceKey, TerrainSurfaceParams, WetSandExt, WetSandMaterial, Wetness,
     apply_terrain_specialization,
@@ -59,9 +64,10 @@ pub use catalog::{
 };
 pub use compose::{
     BlueprintSegment, ComposedShader, DynamicShader, DynamicShaderRegistry, HookMode, ShaderBlueprint,
-    ShaderHook, ShaderHookPoint, ShaderModification, ShaderSlot, SURFACE_LAYER_HOOK, compose_wesl,
-    rebuild_dynamic_shaders, rebuild_registry, source_blueprint, surface_blueprint, sync_dynamic_params,
-    terrain_blueprint, water_blueprint,
+    ShaderHook, ShaderHookPoint, ShaderModification, ShaderSlot, SUBJECT_LAYER_HOOK,
+    NEIGHBOR_LAYER_HOOK, SURFACE_LAYER_HOOK, compose_wesl, rebuild_dynamic_shaders, rebuild_registry,
+    source_blueprint, surface_blueprint, sync_dynamic_params, terrain_blueprint, viewer_blueprint,
+    water_blueprint,
 };
 pub use params::{
     MAX_PARAM_SLOTS, DynamicParamBuffer, DynamicParamSchema, ParamError, ParamType, ParamValue,

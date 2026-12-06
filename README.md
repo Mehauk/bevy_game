@@ -2,7 +2,7 @@
 
 ## Table of Contents <!-- omit from toc -->
 - [Menus](#menus)
-- [Terrain](#terrain)
+- [Testing](#testing)
 
 ## Menus
 Game menus are defined with HTML and CSS and controlled via `lua54` scripts with hooks into the engine for reading and writing values. 
@@ -14,11 +14,5 @@ Currently there is a set number of menus; later a hook to read a list of menus, 
 
 Go [here](docs/.compiled/lua-only-hooks.md) for a full list of lua<->engine hooks 
 
-## Terrain
-Terrain is handles in one of two ways.
-1. bring a file/asset for the terrain (not yet implemented)
-2. generate terrain on the fly
-   - infinite
-   - torus warped
-
-[terrain docs](docs/terrain.md)
+## Testing
+after pulling make sure you generate goldens before making any changes

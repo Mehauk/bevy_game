@@ -15,4 +15,4 @@ Currently there is a set number of menus; later a hook to read a list of menus, 
 Go [here](docs/.compiled/lua-only-hooks.md) for a full list of lua<->engine hooks 
 
 ## Testing
-after pulling make sure you generate goldens before making any changes
+Go [here](docs/testing.md) for a full list of lua<->engine hooks 

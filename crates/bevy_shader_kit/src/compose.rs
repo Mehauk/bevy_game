@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use bevy::{prelude::*, shader::Shader, shader::ShaderDefVal};
 
 use crate::params::{DynamicParamBuffer, DynamicParamSchema, ParamValue};
@@ -99,7 +101,7 @@ impl ShaderModification {
 
 #[derive(Clone, Debug)]
 pub enum BlueprintSegment {
-    Text(&'static str),
+    Text(Cow<'static, str>),
     Slot { hook: ShaderHook, default: &'static str },
 }
 
@@ -394,11 +396,7 @@ const WATER_SLOTS: [ShaderSlot; 13] = [
     },
 ];
 
-fn carve_slots(
-    source: &'static str,
-    entry: &'static str,
-    slots: &[ShaderSlot],
-) -> Vec<BlueprintSegment> {
+fn carve_slots(source: &str, entry: &str, slots: &[ShaderSlot]) -> Vec<BlueprintSegment> {
     let at = source
         .find(entry)
         .expect("the shipped shader must declare its fragment entry");
@@ -414,7 +412,7 @@ fn carve_slots(
         });
         let head = &rest[..found];
         if !head.is_empty() {
-            segments.push(BlueprintSegment::Text(head));
+            segments.push(BlueprintSegment::Text(Cow::Owned(head.to_string())));
         }
         segments.push(BlueprintSegment::Slot {
             hook: slot.hook,
@@ -427,7 +425,7 @@ fn carve_slots(
         };
     }
     if !rest.is_empty() {
-        segments.push(BlueprintSegment::Text(rest));
+        segments.push(BlueprintSegment::Text(Cow::Owned(rest.to_string())));
     }
     segments
 }
@@ -437,6 +435,8 @@ pub fn source_blueprint(
     source: &'static str,
     slots: &[ShaderSlot],
 ) -> ShaderBlueprint {
+    let shipped = source.replace("\r\n", "\n");
+    let source = shipped.as_str();
     let (imports, body) = crate::discovery::split_imports(source);
     let entry_at = body
         .find(FRAGMENT_ENTRY)
@@ -473,7 +473,7 @@ const TERRAIN_SLOTS: [ShaderSlot; 8] = [
         hook: ShaderHook::CustomStage("cliff_layer"),
         default: "",
         locator: Some(
-            "    let steep = smoothstep(0.35, 0.6, slope * max(surface.land.w, 0.01));\n    let stone = smoothstep(surface.land.x, surface.land.y, hardness);\n    let rock_mask = max(steep, stone * mix(surface.strata.w, 1.0, steep));\n",
+            "    let steep = smoothstep(0.36, 0.55, slope * max(surface.land.w, 0.01));\n    let stone = smoothstep(surface.land.x, surface.land.y, hardness) * smoothstep(0.12, 0.3, slope);\n    let rock_mask = max(steep, stone * mix(surface.strata.w, 1.0, steep));\n",
         ),
     },
     ShaderSlot {
@@ -731,7 +731,7 @@ mod tests {
             shader_defs: vec![ShaderDefVal::Bool("KEEP".into(), true)],
             entry: "fn fragment() {",
             segments: vec![
-                BlueprintSegment::Text("    let a = base();\n"),
+                BlueprintSegment::Text("    let a = base();\n".into()),
                 BlueprintSegment::Slot {
                     hook: ShaderHook::FoamPattern,
                     default: "    let pattern = default_pattern();\n",
@@ -740,7 +740,7 @@ mod tests {
                     hook: ShaderHook::FoamRoughness,
                     default: "    let roughness = default_roughness();\n",
                 },
-                BlueprintSegment::Text("}\n"),
+                BlueprintSegment::Text("}\n".into()),
             ],
         }
     }
@@ -1000,7 +1000,11 @@ mod tests {
         );
         let composed = entry.compose();
         assert!(composed.source.contains("cliff_obsidian("));
-        assert!(!composed.source.contains("cliff_basalt("));
+        assert!(
+            !composed.source
+                .contains("cliff_basalt(pbr_input.world_position.xyz, pbr_input.N), surface.strata.z"),
+            "the replaced basalt lithology must leave the cliff slot"
+        );
         assert!(composed.source.contains("soil_clay("));
     }
 

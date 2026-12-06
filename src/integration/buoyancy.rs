@@ -144,6 +144,12 @@ mod tests {
 
     const TICK: std::time::Duration = std::time::Duration::from_millis(20);
     const TIDE: f32 = -0.1;
+    const SHELF_INSET: f32 = 10.0;
+
+    fn open_water(height: f32) -> Vec3 {
+        let world = TerrainConfig::default().world;
+        Vec3::new(world.x * 0.5 - SHELF_INSET, height, 0.0)
+    }
 
     fn a_swimmer(state: MovementState) -> Buoyant {
         let mut app = App::new();
@@ -236,19 +242,19 @@ mod tests {
 
     #[test]
     fn every_probe_is_asked_where_the_water_is() {
-        let (app, body) = afloat_in(0.0, Vec3::ZERO);
+        let (app, body) = afloat_in(0.0, open_water(0.0));
         let probes = app.world().get::<Buoyant>(body).unwrap().probes.len();
         let samples = app.world().get::<BuoyancyWaterSamples>(body).unwrap();
         assert_eq!(samples.samples.len(), probes, "one reading per probe");
         assert!(
             samples.samples.iter().all(|sample| sample.surface_height.is_some()),
-            "the flooded plain gives both probes a surface"
+            "the shelf ocean gives both probes a surface"
         );
     }
 
     #[test]
     fn a_body_well_above_the_surface_reads_dry() {
-        let (app, body) = afloat_in(0.0, Vec3::new(0.0, 6.0, 0.0));
+        let (app, body) = afloat_in(0.0, open_water(6.0));
         let buoyant = app.world().get::<Buoyant>(body).unwrap();
         let samples = app.world().get::<BuoyancyWaterSamples>(body).unwrap();
         assert_eq!(

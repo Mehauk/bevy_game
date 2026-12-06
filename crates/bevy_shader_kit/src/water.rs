@@ -155,14 +155,14 @@ pub struct WaterOptics {
 impl Default for WaterOptics {
     fn default() -> Self {
         Self {
-            scattering: Vec3::new(0.02, 0.03, 0.035),
-            absorption: Vec3::new(0.11, 0.045, 0.026),
+            scattering: Vec3::new(0.024, 0.042, 0.05),
+            absorption: Vec3::new(0.09, 0.034, 0.021),
             sun_direction: Vec3::new(0.707, 0.0, 0.707),
             sun_illuminance: Vec3::splat(4.0),
             ambient_illuminance: Vec3::new(0.3, 0.38, 0.45),
             sky_zenith: Vec3::new(0.04, 0.15, 0.6),
             sky_horizon: Vec3::new(0.48, 0.6, 0.79),
-            max_depth: 32.0,
+            max_depth: 40.0,
             phase_g: 0.6,
             pad0: 0.0,
         }
@@ -265,8 +265,8 @@ pub struct WaterDye {
 impl Default for WaterDye {
     fn default() -> Self {
         Self {
-            shallow: Vec3::new(0.4, 0.78, 0.75),
-            deep: Vec3::new(0.05, 0.22, 0.3),
+            shallow: Vec3::new(0.36, 0.83, 0.77),
+            deep: Vec3::new(0.03, 0.26, 0.38),
             beers_law: 1.4,
             depth_offset: -0.75,
             tint_exponent: 2.0,

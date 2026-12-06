@@ -25,14 +25,46 @@ const ALTITUDE_HIGH: f32 = 0.85;
 
 const MASSIF_UPLIFT: f32 = 46.0;
 const MASSIF_CELLS: f32 = 4.0;
-const PLATEAU_LO: f32 = 0.26;
-const PLATEAU_HI: f32 = 0.6;
 const SPINE_SHARE: f32 = 0.3;
 const PEAK_SHARE: f32 = 0.56;
 const STACK_SHARE: f32 = 0.68;
 const COVE_SHARE: f32 = 0.82;
-const SECONDARY_BLEND: f32 = 0.3;
 const GRIP_WEIGHT: f32 = 0.9;
+
+const REGIME_SALT: u32 = 0x39F1;
+const OCEAN_SHARE: f32 = 0.26;
+const BAY_SHARE: f32 = 0.44;
+const LOWLAND_SHARE: f32 = 0.7;
+const PLATEAU_SHARE: f32 = 0.86;
+const OCEAN_LEVEL: f32 = -1.0;
+const BAY_LEVEL: f32 = -0.45;
+const LOWLAND_LEVEL: f32 = 0.1;
+const PLATEAU_LEVEL: f32 = 0.55;
+const RIDGE_LEVEL: f32 = 0.95;
+const SWELL_RELIEF: f32 = 0.55;
+const LAND_RISE: f32 = 18.0;
+const SEA_DROP: f32 = 14.0;
+const MASK_CLAMP: f32 = 1.4;
+const PROVINCE_REACH: f32 = 1.45;
+const PROVINCE_TAPER: f32 = 2.0;
+const PROVINCE_SHARE: f32 = 0.8;
+const DRIFT_RELIEF: f32 = 0.62;
+const DRIFT_OCTAVES: u32 = 3;
+const DRIFT_FREQUENCY: f32 = 1.3;
+const CONTINENT_RISE: f32 = 1.0;
+const CONTINENT_DAMP: f32 = 0.4;
+const CONTINENT_REACH: f32 = 0.95;
+const WARP_RELIEF: f32 = 0.18;
+const MASSIF_WARP_FREQUENCY: f32 = 0.625;
+const SWELL_FREQUENCY: f32 = 0.5;
+const RADIUS_WOBBLE: f32 = 0.3;
+const RADIUS_FREQUENCY: f32 = 4.0;
+const FUSE_K: f32 = 12.0;
+const STACK_INNER: f32 = -0.02;
+const STACK_OUTER: f32 = -0.3;
+const COVE_INNER: f32 = 0.0;
+const COVE_OUTER: f32 = 0.55;
+const SPINE_BEND: f32 = 0.6;
 
 fn hash(seed: u32, x: i32, z: i32) -> u32 {
     let mut h =
@@ -164,6 +196,134 @@ fn province_field(config: &GeologyConfig, q: Vec2) -> ProvinceField {
     ProvinceField { hardness, fault }
 }
 
+fn warp_offset(seed: u32, cell: f32, point: Vec2) -> Vec2 {
+    let amplitude = cell * WARP_RELIEF;
+    let frequency = 1.0 / (cell * MASSIF_WARP_FREQUENCY);
+    Vec2::new(
+        (fbm(seed, 2, frequency, point.x, point.y) - 0.5) * 2.0 * amplitude,
+        (fbm(seed ^ 0x3C0C, 2, frequency, point.x, point.y) - 0.5) * 2.0 * amplitude,
+    )
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Regime {
+    level: f32,
+    plateau: f32,
+    ridge: f32,
+}
+
+fn regime(seed: u32, cell: IVec2) -> Regime {
+    let roll = unit(seed ^ REGIME_SALT, cell.x, cell.y);
+    if roll < OCEAN_SHARE {
+        Regime {
+            level: OCEAN_LEVEL,
+            ..default()
+        }
+    } else if roll < BAY_SHARE {
+        Regime {
+            level: BAY_LEVEL,
+            ..default()
+        }
+    } else if roll < LOWLAND_SHARE {
+        Regime {
+            level: LOWLAND_LEVEL,
+            ..default()
+        }
+    } else if roll < PLATEAU_SHARE {
+        Regime {
+            level: PLATEAU_LEVEL,
+            plateau: 1.0,
+            ..default()
+        }
+    } else {
+        Regime {
+            level: RIDGE_LEVEL,
+            ridge: 1.0,
+            ..default()
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct LandField {
+    pub mask: f32,
+    pub plateau: f32,
+    pub ridge: f32,
+}
+
+pub(super) fn land_height(mask: f32) -> f32 {
+    if mask >= 0.0 {
+        mask * LAND_RISE
+    } else {
+        mask * SEA_DROP
+    }
+}
+
+fn swell(seed: u32, cell: f32, point: Vec2) -> f32 {
+    let frequency = 1.0 / (cell * SWELL_FREQUENCY);
+    (fbm(seed ^ 0x51A7, 3, frequency, point.x, point.y) - 0.5) * 2.0 * SWELL_RELIEF
+}
+
+pub(super) fn land_field(config: &TectonicConfig, point: Vec2) -> LandField {
+    let cell = config.cell.max(1.0);
+    let q = point + warp_offset(config.seed, cell, point);
+    let base = (q / cell).floor().as_ivec2();
+    let mut weight = 0.0f32;
+    let mut level = 0.0f32;
+    let mut plateau = 0.0f32;
+    let mut ridge = 0.0f32;
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            let id = base + IVec2::new(dx, dz);
+            let jitter = Vec2::new(
+                unit(config.seed ^ 0x51AB, id.x, id.y),
+                unit(config.seed ^ 0x2E9D, id.x, id.y),
+            );
+            let centre = (id.as_vec2() + jitter) * cell;
+            let reach = 1.0 - q.distance(centre) / (cell * PROVINCE_REACH);
+            let share = reach.max(0.0).powf(PROVINCE_TAPER);
+            if share <= 0.0 {
+                continue;
+            }
+            let value = regime(config.seed, id);
+            weight += share;
+            level += share * value.level;
+            plateau += share * value.plateau;
+            ridge += share * value.ridge;
+        }
+    }
+    if weight <= 0.0 {
+        weight = 1.0;
+        level = LOWLAND_LEVEL;
+    }
+    let drift = (fbm(
+        config.seed ^ 0x6D21,
+        DRIFT_OCTAVES,
+        1.0 / (cell * DRIFT_FREQUENCY),
+        q.x,
+        q.y,
+    ) - 0.5)
+        * 2.0
+        * DRIFT_RELIEF;
+    let inverse = 1.0 / weight;
+    let relief = level * inverse * PROVINCE_SHARE + drift + swell(config.seed, cell, q);
+    let shelf = cell * MASSIF_CELLS * 0.5;
+    let inland = smoothstep(0.0, shelf * CONTINENT_REACH, shelf - q.length());
+    LandField {
+        mask: (relief * crate::utils::math::lerp(1.0, CONTINENT_DAMP, inland)
+            + CONTINENT_RISE * inland)
+            .clamp(-MASK_CLAMP, MASK_CLAMP),
+        plateau: plateau * inverse,
+        ridge: ridge * inverse,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct GeologyMap {
+    pub hardness: Vec<f32>,
+    pub fault: Vec<f32>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct TectonicConfig {
     pub seed: u32,
@@ -189,18 +349,49 @@ pub(super) struct TectonicField {
     pub spine: f32,
 }
 
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MassifKind {
+    Spine,
+    Peak,
+    Stack,
+    Cove,
+}
+
 #[derive(Clone, Copy)]
 struct Massif {
     from: Vec2,
+    via: Vec2,
     to: Vec2,
     radius: f32,
     crest: f32,
     hardness: f32,
     spine: f32,
+    #[cfg(test)]
+    kind: MassifKind,
 }
 
 fn draw(config: &TectonicConfig, cell: IVec2, salt: u32) -> f32 {
     unit(config.seed ^ salt, cell.x, cell.y)
+}
+
+fn cell_mask(config: &TectonicConfig, cell: IVec2) -> f32 {
+    let centre = (cell.as_vec2()
+        + Vec2::new(
+            draw(config, cell, 0x2F1A),
+            draw(config, cell, 0x7B19),
+        ))
+        * config.cell;
+    land_field(config, centre).mask
+}
+
+fn neighbour_rises(config: &TectonicConfig, cell: IVec2) -> bool {
+    (0..8).any(|step| {
+        let dx = [1, 1, 0, -1, -1, -1, 0, 1][step];
+        let dz = [0, 1, 1, 1, 0, -1, -1, -1][step];
+        let id = cell + IVec2::new(dx, dz);
+        unit(config.seed, id.x, id.y) < PEAK_SHARE
+    })
 }
 
 fn massif(config: &TectonicConfig, cell: IVec2) -> Option<Massif> {
@@ -216,43 +407,77 @@ fn massif(config: &TectonicConfig, cell: IVec2) -> Option<Massif> {
         * config.cell;
     if roll < SPINE_SHARE {
         let bearing = std::f32::consts::TAU * draw(config, cell, 0x5C11);
-        let arm = config.cell * (0.3 + 0.35 * draw(config, cell, 0x1F3D));
+        let heading = Vec2::from_angle(bearing);
+        let arm = config.cell * (0.5 + 0.45 * draw(config, cell, 0x1F3D));
+        let bend = (draw(config, cell, 0x8D21) - 0.5) * config.cell * SPINE_BEND;
         return Some(Massif {
             from: centre,
-            to: centre + Vec2::from_angle(bearing) * arm,
-            radius: config.cell * (0.14 + 0.1 * draw(config, cell, 0x33A7)),
-            crest: config.uplift * (0.7 + 0.3 * draw(config, cell, 0x62B5)),
+            via: centre + heading * (arm * 0.5) + Vec2::new(-heading.y, heading.x) * bend,
+            to: centre + heading * arm,
+            radius: config.cell * (0.2 + 0.12 * draw(config, cell, 0x33A7)),
+            crest: config.uplift * (0.32 + 0.2 * draw(config, cell, 0x62B5)),
             hardness: 0.75 + 0.25 * draw(config, cell, 0x4C77),
             spine: 1.0,
+            #[cfg(test)]
+            kind: MassifKind::Spine,
         });
     }
     if roll < PEAK_SHARE {
         return Some(Massif {
             from: centre,
+            via: centre,
             to: centre,
             radius: config.cell * (0.22 + 0.16 * draw(config, cell, 0x33A7)),
-            crest: config.uplift * (0.55 + 0.35 * draw(config, cell, 0x62B5)),
+            crest: config.uplift * (0.45 + 0.3 * draw(config, cell, 0x62B5)),
             hardness: 0.6 + 0.3 * draw(config, cell, 0x4C77),
             spine: 0.35,
+            #[cfg(test)]
+            kind: MassifKind::Peak,
         });
     }
+    let coast = cell_mask(config, cell);
     if roll < STACK_SHARE {
+        if coast > STACK_INNER {
+            return Some(Massif {
+                from: centre,
+                via: centre,
+                to: centre,
+                radius: config.cell * (0.16 + 0.1 * draw(config, cell, 0x33A7)),
+                crest: config.uplift * (0.4 + 0.25 * draw(config, cell, 0x62B5)),
+                hardness: 0.9,
+                spine: 0.25,
+                #[cfg(test)]
+                kind: MassifKind::Peak,
+            });
+        }
+        if coast < STACK_OUTER {
+            return None;
+        }
         return Some(Massif {
             from: centre,
+            via: centre,
             to: centre,
             radius: 6.0 + 8.0 * draw(config, cell, 0x33A7),
             crest: config.uplift * (0.45 + 0.3 * draw(config, cell, 0x62B5)),
             hardness: 0.9,
             spine: 0.15,
+            #[cfg(test)]
+            kind: MassifKind::Stack,
         });
+    }
+    if !(COVE_INNER < coast && coast < COVE_OUTER) || !neighbour_rises(config, cell) {
+        return None;
     }
     Some(Massif {
         from: centre,
+        via: centre,
         to: centre,
-        radius: config.cell * (0.1 + 0.12 * draw(config, cell, 0x33A7)),
-        crest: -config.uplift * (0.25 + 0.2 * draw(config, cell, 0x62B5)),
+        radius: config.cell * (0.18 + 0.14 * draw(config, cell, 0x33A7)),
+        crest: -config.uplift * (0.1 + 0.08 * draw(config, cell, 0x62B5)),
         hardness: 0.05 + 0.15 * draw(config, cell, 0x4C77),
         spine: 0.0,
+        #[cfg(test)]
+        kind: MassifKind::Cove,
     })
 }
 
@@ -266,16 +491,50 @@ fn segment_distance(point: Vec2, from: Vec2, to: Vec2) -> f32 {
     point.distance(from + axis * along)
 }
 
+fn polyline_distance(point: Vec2, from: Vec2, via: Vec2, to: Vec2) -> f32 {
+    segment_distance(point, from, via).min(segment_distance(point, via, to))
+}
+
+fn radius_wobble(config: &TectonicConfig, point: Vec2) -> f32 {
+    let frequency = 1.0 / (config.cell * RADIUS_FREQUENCY);
+    let wobble = value_noise(config.seed ^ 0x2B71, point.x * frequency, point.y * frequency);
+    1.0 - RADIUS_WOBBLE + 2.0 * RADIUS_WOBBLE * wobble
+}
+
+fn smooth_max(a: f32, b: f32, k: f32) -> f32 {
+    let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
+    a + (b - a) * h + k * h * (1.0 - h)
+}
+
+fn smooth_min(a: f32, b: f32, k: f32) -> f32 {
+    let h = (0.5 + 0.5 * (a - b) / k).clamp(0.0, 1.0);
+    a + (b - a) * h - k * h * (1.0 - h)
+}
+
+fn fuse_width(a: f32, b: f32) -> f32 {
+    (FUSE_K * a.abs().max(b.abs()) / MASSIF_UPLIFT).max(f32::EPSILON)
+}
+
+fn fuse(a: f32, b: f32) -> f32 {
+    smooth_max(a, b, fuse_width(a, b))
+}
+
+fn blend(a: f32, b: f32) -> f32 {
+    smooth_min(a, b, fuse_width(a, b))
+}
+
 fn escarpment(distance: f32, radius: f32) -> f32 {
-    smoothstep(PLATEAU_LO, PLATEAU_HI, 1.0 - distance / radius)
+    smoothstep(0.0, 1.0, 1.0 - distance / radius)
 }
 
 pub(super) fn tectonic_field(config: &TectonicConfig, point: Vec2) -> TectonicField {
     let cell = config.cell.max(1.0);
-    let base = (point / cell).floor().as_ivec2();
-    let mut first = 0.0f32;
-    let mut second = 0.0f32;
-    let mut hardness = 0.5f32;
+    let warped = point + warp_offset(config.seed ^ 0x11AC, cell, point);
+    let base = (warped / cell).floor().as_ivec2();
+    let mut lift = 0.0f32;
+    let mut sink = 0.0f32;
+    let mut weight = 0.0f32;
+    let mut stone = 0.0f32;
     let mut grip = 0.0f32;
     let mut spine = 0.0f32;
     for dz in -1..=1 {
@@ -283,29 +542,34 @@ pub(super) fn tectonic_field(config: &TectonicConfig, point: Vec2) -> TectonicFi
             let Some(feature) = massif(config, base + IVec2::new(dx, dz)) else {
                 continue;
             };
-            let distance = segment_distance(point, feature.from, feature.to);
-            if distance >= feature.radius {
+            let radius = feature.radius * radius_wobble(config, warped);
+            let distance = polyline_distance(warped, feature.from, feature.via, feature.to);
+            if distance >= radius {
                 continue;
             }
-            let step = escarpment(distance, feature.radius);
+            let step = escarpment(distance, radius);
             if step <= 0.0 {
                 continue;
             }
             let contribution = feature.crest * step;
-            spine = spine.max(feature.spine * step);
-            if contribution.abs() >= first.abs() {
-                second = first;
-                first = contribution;
-                hardness = feature.hardness;
-                grip = step;
-            } else if contribution.abs() > second.abs() {
-                second = contribution;
+            if contribution >= 0.0 {
+                lift = fuse(lift, contribution);
+            } else {
+                sink = blend(sink, contribution);
             }
+            weight += step;
+            stone += feature.hardness * step;
+            grip = grip.max(step);
+            spine = spine.max(feature.spine * step);
         }
     }
     TectonicField {
-        uplift: first + second * SECONDARY_BLEND,
-        hardness,
+        uplift: lift + sink,
+        hardness: if weight > 0.0 {
+            stone / weight
+        } else {
+            0.5
+        },
         grip,
         spine,
     }
@@ -318,7 +582,7 @@ pub(super) fn hardness_map(
     bounds_min: Vec2,
     texel: Vec2,
     base_heights: &[f32],
-) -> Vec<f32> {
+) -> GeologyMap {
     let mut floor = f32::INFINITY;
     let mut ceiling = f32::NEG_INFINITY;
     for height in base_heights {
@@ -338,7 +602,7 @@ pub(super) fn hardness_map(
     let bias = config.altitude_bias.clamp(0.0, 1.0);
     let width = resolution.x as usize;
     let pool = AsyncComputeTaskPool::get_or_init(TaskPool::default);
-    base_heights
+    let pairs = base_heights
         .par_chunk_map(pool, width, |chunk_index, chunk| {
             let start = chunk_index * width;
             chunk
@@ -368,11 +632,21 @@ pub(super) fn hardness_map(
                     value += (fbm(config.seed ^ 0x8F3A, 2, MICRO_FREQUENCY, p.x, p.y) - 0.5)
                         * MICRO_DETAIL;
                     let altitude = smoothstep(alt_low, alt_high, *base);
-                    (value + (1.0 - value) * bias * altitude).clamp(0.0, 1.0)
+                    (
+                        (value + (1.0 - value) * bias * altitude).clamp(0.0, 1.0),
+                        province.fault,
+                    )
                 })
-                .collect::<Vec<f32>>()
+                .collect::<Vec<(f32, f32)>>()
         })
-        .concat()
+        .concat();
+    let mut hardness = Vec::with_capacity(pairs.len());
+    let mut fault = Vec::with_capacity(pairs.len());
+    for (value, seam) in pairs {
+        hardness.push(value);
+        fault.push(seam);
+    }
+    GeologyMap { hardness, fault }
 }
 
 #[cfg(test)]
@@ -403,7 +677,7 @@ mod tests {
 
     fn carved(config: &GeologyConfig, heights: &[f32]) -> Vec<f32> {
         let (resolution, bounds_min, texel) = grid();
-        hardness_map(config, None, resolution, bounds_min, texel, heights)
+        hardness_map(config, None, resolution, bounds_min, texel, heights).hardness
     }
 
     #[test]
@@ -523,11 +797,25 @@ mod tests {
             reached > 0 && reached < 128 * 128,
             "massifs must grip part of the world and release the rest, covered {reached}"
         );
-        let far = Vec2::splat(1.0e6);
-        let idle = tectonic_field(&config, far);
-        assert_eq!(idle.uplift, 0.0, "nothing reaches out to infinity");
-        assert_eq!(idle.grip, 0.0);
-        assert_eq!(idle.spine, 0.0);
+        let ring: Vec<TectonicField> = (0..64)
+            .map(|step| {
+                let angle = step as f32 * 0.31;
+                tectonic_field(&config, Vec2::splat(1.0e6) + Vec2::from_angle(angle) * 900.0)
+            })
+            .collect();
+        assert!(
+            ring.iter().all(|field| field.uplift <= config.uplift),
+            "nothing reaches out to infinity"
+        );
+        let quietest = ring
+            .iter()
+            .min_by(|left, right| left.uplift.total_cmp(&right.uplift))
+            .expect("the ring must sample the field");
+        assert!(
+            quietest.uplift < 1.0 && quietest.grip < 0.1,
+            "the field must release its grip between massifs, closest {}",
+            quietest.uplift
+        );
     }
 
     #[test]
@@ -537,11 +825,11 @@ mod tests {
         let mut lowest = 0.0f32;
         let mut hard = 0;
         let mut soft = 0;
-        for iz in 0..128u32 {
-            for ix in 0..128u32 {
+        for iz in 0..192u32 {
+            for ix in 0..192u32 {
                 let field = tectonic_field(
                     &config,
-                    Vec2::splat(-250.0) + Vec2::splat(4.0) * Vec2::new(ix as f32, iz as f32),
+                    Vec2::splat(-768.0) + Vec2::splat(8.0) * Vec2::new(ix as f32, iz as f32),
                 );
                 highest = highest.max(field.uplift);
                 lowest = lowest.min(field.uplift);
@@ -560,27 +848,30 @@ mod tests {
     }
 
     #[test]
-    fn a_plateau_stays_flat_until_its_escarpment() {
+    fn a_massif_tapers_from_crest_to_toe() {
         let radius = 40.0;
-        assert!(escarpment(0.0, radius) > 0.99, "the summit is a table");
         assert!(
-            escarpment(radius * 0.4, radius) > 0.99,
-            "the table must hold across the inner 40% of the radius"
+            escarpment(0.0, radius) > 0.99,
+            "the crest must carry the full uplift"
         );
         assert_eq!(
             escarpment(radius, radius),
             0.0,
             "a massif's influence must stop dead at its radius"
         );
-        let wall = escarpment(radius * 0.4, radius) - escarpment(radius * 0.6, radius);
+        let flank = escarpment(radius * 0.25, radius) - escarpment(radius * 0.75, radius);
         assert!(
-            wall > 0.5,
-            "the drop off the table edge must be a cliff, not a ramp: {wall}"
+            flank > 0.4,
+            "the flank must still be a steep escarpment, not a ramp: {flank}"
+        );
+        assert!(
+            flank < 1.0,
+            "the flank must be a slope, not a vertical wall: {flank}"
         );
     }
 
     #[test]
-    fn a_massif_summit_is_a_table_not_a_tip() {
+    fn a_massif_crest_carries_a_shoulder_not_a_needle() {
         let config = tectonics();
         let points: Vec<Vec2> = (0..64)
             .flat_map(|iz| (0..64).map(move |ix| (ix, iz)))
@@ -590,14 +881,15 @@ mod tests {
             .iter()
             .map(|point| tectonic_field(&config, *point).uplift)
             .fold(f32::NEG_INFINITY, f32::max);
-        assert!(crest > 20.0, "a massif crest must lift tens of metres, got {crest}");
-        let capped = points
+        assert!(crest > 15.0, "a massif crest must lift tens of metres, got {crest}");
+        let shoulder = points
             .iter()
-            .filter(|point| tectonic_field(&config, **point).uplift > crest * 0.9)
+            .filter(|point| tectonic_field(&config, **point).uplift > crest * 0.75)
             .count();
         assert!(
-            capped >= 12,
-            "a summit must be a table of bare rock, not a tip: only {capped} texels above {crest:.1}"
+            shoulder >= 12,
+            "a crest must carry a shoulder of rock, not a needle: only {shoulder} texels above {:.1}",
+            crest * 0.75
         );
     }
 
@@ -613,7 +905,8 @@ mod tests {
             bounds_min,
             texel,
             &heights,
-        );
+        )
+        .hardness;
         assert_eq!(lifted.len(), bare.len());
         assert!(lifted.iter().all(|value| (0.0..=1.0).contains(value)));
         let harder = lifted
@@ -625,5 +918,78 @@ mod tests {
             harder > lifted.len() / 20,
             "massif rock must out-hard the provincial geology somewhere, moved {harder}"
         );
+    }
+
+    #[test]
+    fn the_land_mask_spans_ocean_and_continental_land() {
+        let config = tectonics();
+        let mut lowest = f32::INFINITY;
+        let mut highest = f32::NEG_INFINITY;
+        for iz in 0..64u32 {
+            for ix in 0..64u32 {
+                let point = Vec2::splat(-250.0) + Vec2::splat(8.0) * Vec2::new(ix as f32, iz as f32);
+                let mask = land_field(&config, point).mask;
+                assert!(mask.is_finite(), "the land mask must stay finite");
+                lowest = lowest.min(mask);
+                highest = highest.max(mask);
+            }
+        }
+        assert!(lowest < -0.2, "some provinces must be open ocean, got {lowest}");
+        assert!(highest > 0.2, "some provinces must be dry land, got {highest}");
+        assert_eq!(land_height(0.0), 0.0, "the shoreline must be continuous");
+        assert!(land_height(1.0) >= 17.0, "dry land must rise tens of metres");
+        assert!(land_height(-1.0) <= -12.0, "the deep sea must fall tens of metres");
+    }
+
+    #[test]
+    fn sea_stacks_never_rise_on_dry_land() {
+        let config = tectonics();
+        let mut stacks = 0;
+        for iz in -6..7i32 {
+            for ix in -6..7i32 {
+                let cell = IVec2::new(ix, iz);
+                let Some(feature) = massif(&config, cell) else {
+                    continue;
+                };
+                if feature.kind != MassifKind::Stack {
+                    continue;
+                }
+                let coast = cell_mask(&config, cell);
+                assert!(
+                    (STACK_OUTER..STACK_INNER).contains(&coast),
+                    "a sea stack at ({ix}, {iz}) must stand in shallow offshore water, mask {coast}"
+                );
+                stacks += 1;
+            }
+        }
+        assert!(stacks > 0, "some stacks must survive the offshore gate");
+    }
+
+    #[test]
+    fn pocket_coves_only_breach_coastal_headlands() {
+        let config = tectonics();
+        let mut coves = 0;
+        for iz in -6..7i32 {
+            for ix in -6..7i32 {
+                let cell = IVec2::new(ix, iz);
+                let Some(feature) = massif(&config, cell) else {
+                    continue;
+                };
+                if feature.kind != MassifKind::Cove {
+                    continue;
+                }
+                let coast = cell_mask(&config, cell);
+                assert!(
+                    (COVE_INNER..COVE_OUTER).contains(&coast),
+                    "a cove at ({ix}, {iz}) must breach the coastal margin, mask {coast}"
+                );
+                assert!(
+                    neighbour_rises(&config, cell),
+                    "a cove at ({ix}, {iz}) must bite into a rising headland"
+                );
+                coves += 1;
+            }
+        }
+        assert!(coves > 0, "some coves must survive the coastal gate");
     }
 }

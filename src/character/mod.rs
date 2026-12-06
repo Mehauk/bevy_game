@@ -18,6 +18,7 @@ use commands::{
 };
 use ground::{
     GROUND_PROBE_MAX_DISTANCE, GROUND_PROBE_OFFSET_Y, GROUND_PROBE_RADIUS, character_ground_check,
+    reseat_on_new_spawn_ground,
 };
 use locomotion::character_physics_move;
 use presentation::{character_rotate_body, sync_body_visibility};
@@ -43,7 +44,11 @@ impl Plugin for CharacterPlugin {
         app.add_systems(Startup, setup_character)
             .add_systems(
                 FixedUpdate,
-                (character_ground_check, character_physics_move)
+                (
+                    reseat_on_new_spawn_ground,
+                    character_ground_check,
+                    character_physics_move,
+                )
                     .chain()
                     .in_set(CharacterSystems::Playing),
             )

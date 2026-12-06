@@ -196,7 +196,7 @@ impl HeightGrid {
             altitude_bias: config.erosion.altitude_hardness_bias,
         };
         let tectonics = config.generator.tectonics(config.world);
-        let hardness = super::geology::hardness_map(
+        let geology_map = super::geology::hardness_map(
             &geology,
             tectonics.as_ref(),
             resolution,
@@ -204,6 +204,8 @@ impl HeightGrid {
             texel,
             &heights,
         );
+        let hardness = geology_map.hardness;
+        let fault = geology_map.fault;
         let beach_water_high = config.sea_level + SWASH_MARGIN;
         let ocean_reservoir: Vec<bool> = pre_spill
             .iter()
@@ -213,6 +215,7 @@ impl HeightGrid {
         splines::stamp_reservoirs(&config.splines, &mut reservoir, resolution, bounds_min, texel);
         let inputs = ErosionInputs {
             hardness: &hardness,
+            fault: &fault,
             reservoir: &reservoir,
             ocean_reservoir: &ocean_reservoir,
             sea_level: config.sea_level,
@@ -885,6 +888,7 @@ mod tests {
         let hardness = vec![0.3f32; count];
         let inputs = ErosionInputs {
             hardness: &hardness,
+            fault: &[],
             reservoir: &ocean,
             ocean_reservoir: &ocean,
             sea_level: 0.0,

@@ -93,12 +93,22 @@ mod tests {
             splines: Arc::new(vec![river()]),
             ..default()
         });
-        let before = plain.sample_ground_height(0.0, 0.0);
-        let after = carved.sample_ground_height(0.0, 0.0);
-        assert!(
-            after < before - 3.0,
-            "the bed should sit below the plain: {after} vs {before}"
-        );
+        let mut dry = 0;
+        for step in -12..=12 {
+            let x = step as f32 * 10.0;
+            let z = x / 6.0;
+            let before = plain.sample_ground_height(x, z);
+            if before <= 3.0 {
+                continue;
+            }
+            dry += 1;
+            let after = carved.sample_ground_height(x, z);
+            assert!(
+                after < before - 3.0,
+                "the bed at ({x}, {z}) should sit below the plain: {after} vs {before}"
+            );
+        }
+        assert!(dry > 0, "the river must cross dry ground to carve it");
     }
 
     #[test]

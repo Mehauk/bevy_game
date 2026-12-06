@@ -10,11 +10,11 @@ use bevy::{
     prelude::*,
 };
 
-use crate::utils::math::{ease, lerp};
+use crate::utils::math::{ease, lerp, smoothstep};
 use crate::utils::registry::commands::{CommandArgs, CommandOutput};
 
 use super::erosion::ErosionConfig;
-use super::geology::{TectonicConfig, tectonic_field};
+use super::geology::{TectonicConfig, land_field, land_height, tectonic_field};
 use super::grid::HeightGrid;
 use super::splines::TerrainSplineFeature;
 
@@ -31,9 +31,15 @@ const NOISE_MAX_OCTAVES: u32 = 16;
 const DEFAULT_OCTAVES: u32 = 4;
 const DEFAULT_NOISE_SCALE: f32 = 0.01;
 const DIAGONAL_GRADIENT: f32 = FRAC_1_SQRT_2;
-const MASSIF_EDGE_DEPTH: f32 = -12.0;
+const MASSIF_EDGE_DEPTH: f32 = -14.0;
 const SPINE_RELIEF: f32 = 12.0;
 const SPINE_FREQUENCY: f32 = 2.0;
+const STRATA_STEP: f32 = 6.0;
+const STRATA_BLEND: f32 = 0.6;
+const FRACTURE_RELIEF: f32 = 10.0;
+const FRACTURE_FREQUENCY: f32 = 3.0;
+const SEABED_DAMP: f32 = 0.25;
+const LOD_RING_SCALE: f32 = 1.75;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Generator {
@@ -199,17 +205,36 @@ fn ridged_fbm(seed: u32, octaves: u32, scale: f32, x: f32, z: f32) -> f32 {
     sum / norm
 }
 
+fn terrace(height: f32, step: f32, amount: f32) -> f32 {
+    let ledge = (height / step).round() * step;
+    lerp(height, ledge, amount)
+}
+
 fn massif_height(world: Vec2, seed: u32, octaves: u32, scale: f32, x: f32, z: f32) -> f32 {
     if octaves == 0 || !(scale > 0.0) {
         return 0.0;
     }
-    let tectonic = tectonic_field(&TectonicConfig::for_seed(seed, world), Vec2::new(x, z));
-    let rolling = fbm(seed, octaves, scale, x, z) * NOISE_AMPLITUDE;
+    let tectonic = TectonicConfig::for_seed(seed, world);
+    let point = Vec2::new(x, z);
+    let land = land_field(&tectonic, point);
+    let base = land_height(land.mask);
+    let field = tectonic_field(&tectonic, point);
+    let shore = smoothstep(-1.0, 3.0, base);
+    let rolling =
+        fbm(seed, octaves, scale, x, z) * NOISE_AMPLITUDE * lerp(SEABED_DAMP, 1.0, shore);
     let crests = (ridged_fbm(seed ^ 0x5A17, octaves, scale * SPINE_FREQUENCY, x, z) - 0.5)
         * SPINE_RELIEF
-        * tectonic.spine;
+        * field.spine;
+    let fracture = (ridged_fbm(seed ^ 0x77E3, octaves, scale * FRACTURE_FREQUENCY, x, z) - 0.5)
+        * FRACTURE_RELIEF
+        * land.ridge;
+    let uplift = if field.uplift > 0.0 {
+        terrace(field.uplift, STRATA_STEP, land.plateau * STRATA_BLEND)
+    } else {
+        field.uplift
+    };
     shelf(
-        tectonic.uplift + rolling + crests,
+        uplift + base + rolling + crests + fracture,
         world,
         x,
         z,
@@ -348,7 +373,7 @@ impl Terrain {
     }
 
     pub fn lod_ring(&self) -> f32 {
-        self.chunk_extent().x.max(self.chunk_extent().y)
+        self.chunk_extent().x.max(self.chunk_extent().y) * LOD_RING_SCALE
     }
 
     pub fn raw_lod(&self, distance: f32) -> u8 {
@@ -1130,6 +1155,19 @@ mod tests {
                 scale,
             };
             assert_eq!(degenerate.sample(world, 100.0, 200.0), 0.0);
+        }
+    }
+
+    #[test]
+    fn the_coastal_world_is_dry_where_the_character_spawns() {
+        let config = TerrainConfig::default();
+        for seed in 1..=12 {
+            let generator = config.generator.reseeded(seed).unwrap();
+            let ground = generator.sample(config.world, 0.0, 0.0);
+            assert!(
+                ground > config.sea_level + 1.0,
+                "the character spawns at the world centre, so seed {seed} must leave it dry, got {ground}"
+            );
         }
     }
 

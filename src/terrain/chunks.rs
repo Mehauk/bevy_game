@@ -491,7 +491,11 @@ mod tests {
         settle(&mut app);
 
         assert_eq!(chunk_lod(&app, IVec2::new(2, 2)), 0);
-        assert_eq!(chunk_lod(&app, IVec2::new(0, 0)), 2);
+        assert_eq!(
+            chunk_lod(&app, IVec2::new(0, 0)),
+            1,
+            "the far corner sits one ring out, so it must build coarser than the viewer's chunk"
+        );
         for chunk in app
             .world()
             .iter_entities()

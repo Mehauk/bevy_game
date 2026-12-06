@@ -5,13 +5,14 @@ import package::shaders::debug::surface_debug::surface_debug_overlay;
 import package::shaders::math::field2d::{WorldField, field2d_load_rgba, field2d_min_g, field2d_sample_r, field2d_sample_rg, field2d_sample_rgba};
 import package::shaders::math::triplanar::cliff_coords;
 import package::shaders::noise::hash::hash21;
-import package::shaders::surface::detail::{detail_fill, grain_fade, surface_normal};
+import package::shaders::surface::cliff::cliff_basalt::cliff_basalt;
+import package::shaders::surface::cliff::cliff_limestone::cliff_limestone;
+import package::shaders::surface::detail::{detail_fill, detail_mix, grain_fade, surface_normal};
 import package::shaders::surface::grass_turf::grass_turf;
 import package::shaders::surface::moss::moss_sheet::moss_sheet;
 import package::shaders::surface::mud_silt::mud_silt;
 import package::shaders::surface::palette::{TerrainPalettes, apply_palette, blend_surfaces, height_blend_factor};
 import package::shaders::surface::rock_score::{cliff_strata, rock_score};
-import package::shaders::surface::rocks::rocks_mixed::rocks_mixed;
 import package::shaders::surface::soil::soil_loamy::soil_loamy;
 import package::shaders::surface::transition::multi_stop_sand;
 import package::shaders::wet::wetness::{WetSurface, apply_wetness, wetness_amount};
@@ -115,7 +116,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let spill = field2d_min_g(terrain_map, terrain_field, world);
     let analysis = field2d_load_rgba(analysis_map, analysis_field, world);
 
-    let slope = clamp(1.0 - pbr_input.N.y, 0.0, 1.0);
+    let slope = acos(clamp(pbr_input.N.y, 0.0, 1.0)) * (1.0 / 1.5707963);
     let connected = 1.0 - smoothstep(surface.beach.y, surface.beach.y + 0.5, spill);
     let shore = (1.0 - smoothstep(
         surface.beach.y,
@@ -136,11 +137,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
 
     let grass = grass_turf(world * 2.0);
     let cliff = cliff_coords(pbr_input.world_position.xyz, pbr_input.N);
-    var rock = rocks_mixed(cliff, surface.land.z);
+    var rock = cliff_limestone(pbr_input.world_position.xyz, pbr_input.N);
+    rock = detail_mix(rock, cliff_basalt(pbr_input.world_position.xyz, pbr_input.N), smoothstep(0.62, 0.9, hardness));
     rock = rock_score(cliff, rock, hardness, drainage, flow, surface.tuning.w);
     rock = cliff_strata(cliff, world_y, rock, hardness, slope);
-    let steep = smoothstep(0.35, 0.6, slope * max(surface.land.w, 0.01));
-    let stone = smoothstep(surface.land.x, surface.land.y, hardness);
+    let steep = smoothstep(0.36, 0.55, slope * max(surface.land.w, 0.01));
+    let stone = smoothstep(surface.land.x, surface.land.y, hardness) * smoothstep(0.12, 0.3, slope);
     let rock_mask = max(steep, stone * mix(surface.strata.w, 1.0, steep));
 
     let land = blend_surfaces(

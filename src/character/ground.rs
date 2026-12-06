@@ -1,7 +1,9 @@
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use super::types::{CAPSULE_HEIGHT, CAPSULE_RADIUS, Character, GroundState};
+use super::spawn_translation;
+use super::types::{CAPSULE_HEIGHT, CAPSULE_RADIUS, Character, GroundState, MovementState};
+use crate::utils::spawn::SpawnGroundHeight;
 
 pub(crate) const GROUND_PROBE_RADIUS: f32 = 0.35;
 pub(crate) const GROUND_PROBE_OFFSET_Y: f32 = -(CAPSULE_HEIGHT * 0.5);
@@ -78,6 +80,51 @@ pub(crate) fn character_ground_check(
     }
 }
 
+pub(crate) fn stand_on_the_ground(
+    height: f32,
+    character: &Character,
+    transform: &mut Transform,
+    velocity: &mut LinearVelocity,
+    ground: &mut GroundState,
+    gravity: &mut GravityScale,
+    movement_state: &mut MovementState,
+) {
+    transform.translation = spawn_translation(height);
+    velocity.0 = Vec3::ZERO;
+    *ground = GroundState::default();
+    *movement_state = MovementState::default();
+    gravity.0 = character.base_gravity;
+}
+
+pub(crate) fn reseat_on_new_spawn_ground(
+    spawn_ground: Res<SpawnGroundHeight>,
+    mut query: Query<(
+        &Character,
+        &mut Transform,
+        &mut LinearVelocity,
+        &mut GroundState,
+        &mut GravityScale,
+        &mut MovementState,
+    )>,
+) {
+    if !spawn_ground.is_changed() {
+        return;
+    }
+    for (character, mut transform, mut velocity, mut ground, mut gravity, mut movement_state) in
+        &mut query
+    {
+        stand_on_the_ground(
+            spawn_ground.0,
+            character,
+            &mut transform,
+            &mut velocity,
+            &mut ground,
+            &mut gravity,
+            &mut movement_state,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +180,73 @@ mod tests {
             slope_snap_speed(100.0),
             SLOPE_SNAP_MAX_SPEED,
             "must cap, or steps slam"
+        );
+    }
+
+    fn a_world_with_a_settled_spawn(ground_height: f32) -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SpawnGroundHeight(ground_height));
+        let character = app
+            .world_mut()
+            .spawn((
+                Character::default(),
+                Transform::default(),
+                LinearVelocity::ZERO,
+                GroundState::default(),
+                GravityScale(1.0),
+                MovementState::default(),
+            ))
+            .id();
+        (app, character)
+    }
+
+    fn fall_into_the_void(app: &mut App, character: Entity) {
+        let mut entity = app.world_mut().entity_mut(character);
+        entity.get_mut::<Transform>().unwrap().translation = Vec3::new(0.0, -500.0, 0.0);
+        *entity.get_mut::<LinearVelocity>().unwrap() = LinearVelocity(Vec3::new(0.0, -90.0, 0.0));
+        *entity.get_mut::<MovementState>().unwrap() = MovementState::Falling;
+    }
+
+    #[test]
+    fn a_regenerated_world_puts_the_character_back_on_its_feet() {
+        use crate::character::types::CHARACTER_SPAWN_OFFSET_Y;
+
+        let (mut app, character) = a_world_with_a_settled_spawn(0.0);
+        let reseat = app.world_mut().register_system(reseat_on_new_spawn_ground);
+        app.world_mut().run_system(reseat).unwrap();
+        fall_into_the_void(&mut app, character);
+        app.world_mut().insert_resource(SpawnGroundHeight(12.0));
+        app.world_mut().run_system(reseat).unwrap();
+
+        let transform = app.world().get::<Transform>(character).unwrap();
+        assert_eq!(
+            transform.translation.y,
+            12.0 + CHARACTER_SPAWN_OFFSET_Y,
+            "the character stands on the new spawn ground, not in the void below it"
+        );
+        let velocity = app.world().get::<LinearVelocity>(character).unwrap();
+        assert_eq!(velocity.0, Vec3::ZERO, "the fall is cancelled");
+        let movement_state = app.world().get::<MovementState>(character).unwrap();
+        assert_eq!(
+            *movement_state,
+            MovementState::default(),
+            "the character is back on its feet"
+        );
+    }
+
+    #[test]
+    fn an_unchanged_world_leaves_the_character_alone() {
+        let (mut app, character) = a_world_with_a_settled_spawn(0.0);
+        let reseat = app.world_mut().register_system(reseat_on_new_spawn_ground);
+        app.world_mut().run_system(reseat).unwrap();
+        fall_into_the_void(&mut app, character);
+        app.world_mut().run_system(reseat).unwrap();
+
+        let transform = app.world().get::<Transform>(character).unwrap();
+        assert!(
+            transform.translation.y < -400.0,
+            "a steady world never teleports the character"
         );
     }
 }

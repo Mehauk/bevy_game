@@ -16,15 +16,17 @@ const BEACH_GRADE: f32 = 0.09;
 const CLIFF_GRADE: f32 = 2.2;
 const CLIFF_REACH: f32 = 26.0;
 const CLIFF_HARDNESS: f32 = 0.55;
-const BERM_SOFT_BELOW: f32 = 0.55;
-const BERM_STONY_ABOVE: f32 = 0.85;
+const CLIFF_TOE: f32 = 8.0;
+const BERM_SOFT_BELOW: f32 = 0.35;
+const BERM_STONY_ABOVE: f32 = 0.65;
 const SOFT_INCISION: f32 = 0.25;
+const FAULT_BIAS: f32 = 2.0;
 const PLANATION_HARDNESS: f32 = 0.45;
 const COAST_REACH: f32 = 150.0;
 const SWASH_REACH: f32 = 2.0;
 const THERMAL_PASSES: u32 = 8;
 const MIN_CHANNEL_CELLS: f32 = 24.0;
-const MAX_INCISION: f32 = 0.5;
+const MAX_INCISION: f32 = 2.5;
 const FILL_EPSILON: f32 = 1.0e-6;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,6 +78,7 @@ impl Default for ErosionConfig {
 
 pub(super) struct ErosionInputs<'a> {
     pub hardness: &'a [f32],
+    pub fault: &'a [f32],
     pub reservoir: &'a [bool],
     pub ocean_reservoir: &'a [bool],
     pub sea_level: f32,
@@ -156,7 +159,7 @@ pub(super) fn apply(
             *flow = *toward_water;
         }
     }
-    incise(config, inputs.hardness, &filled, &order, &accumulation, heights, resolution, bounds_min, texel);
+    incise(config, inputs.hardness, inputs.fault, &filled, &order, &accumulation, heights, resolution, bounds_min, texel);
     thermal(config, inputs.hardness, heights, resolution, texel);
     let mut sediment = vec![0.0f32; heights.len()];
     let spec = WorldGridSpec::new(resolution, bounds_min, resolution.as_vec2() * texel);
@@ -359,6 +362,7 @@ fn drain(
 fn incise(
     config: &ErosionConfig,
     hardness: &[f32],
+    fault: &[f32],
     filled: &[f32],
     order: &[u32],
     accumulation: &[f32],
@@ -404,7 +408,9 @@ fn incise(
         let span = here_pos.distance(there_pos).max(1.0e-3);
         let slope = ((filled[here] - filled[best]) / span).max(0.0);
         let area = accumulation[here] / 1000.0;
-        let erodibility = lerp(1.0, SOFT_INCISION, hardness[here]);
+        let seam = fault.get(here).copied().unwrap_or(0.0);
+        let erodibility =
+            lerp(1.0, SOFT_INCISION, hardness[here]) * (1.0 + FAULT_BIAS * seam);
         let cut = (config.stream_power * area.sqrt() * slope * erodibility).min(MAX_INCISION);
         heights[here] -= cut;
     }
@@ -693,6 +699,9 @@ fn wave_cliffs(
             if stone <= 0.0 {
                 continue;
             }
+            if heights[here] > reservoir.height[here] + CLIFF_TOE {
+                continue;
+            }
             let target = reservoir.height[here] + CLIFF_GRADE * dist;
             if heights[here] <= target {
                 continue;
@@ -947,6 +956,7 @@ mod tests {
         incise(
             &config,
             &hardness,
+            &[],
             &filled,
             &order,
             &accumulation,
@@ -962,6 +972,57 @@ mod tests {
             .count();
         assert!(carved > 0, "concentrated flow must cut the bed down");
         assert!(heights.iter().all(|height| height.is_finite()));
+    }
+
+    #[test]
+    fn fault_seams_focus_the_incision() {
+        let resolution = 32u32;
+        let count = (resolution * resolution) as usize;
+        let config = ErosionConfig {
+            enabled: true,
+            stream_power: 2.0,
+            ..default()
+        };
+        let hardness = vec![0.5f32; count];
+        let width = resolution as usize;
+        let base = (0..count)
+            .map(|index| (width - (index % width)) as f32 * 0.5)
+            .collect::<Vec<f32>>();
+        let (filled, order) = priority_flood(&base, UVec2::splat(resolution));
+        let (accumulation, _) = drain(
+            &filled,
+            &order,
+            UVec2::splat(resolution),
+            Vec2::splat(-16.0),
+            Vec2::splat(1.0),
+        );
+        let cut_by = |fault: &[f32]| {
+            let mut heights = base.clone();
+            incise(
+                &config,
+                &hardness,
+                fault,
+                &filled,
+                &order,
+                &accumulation,
+                &mut heights,
+                UVec2::splat(resolution),
+                Vec2::splat(-16.0),
+                Vec2::splat(1.0),
+            );
+            heights
+                .iter()
+                .zip(&base)
+                .map(|(after, was)| was - after)
+                .fold(0.0f32, |acc, cut| acc + cut)
+        };
+        let plain = cut_by(&[]);
+        let seam = cut_by(&vec![1.0; count]);
+        assert!(plain > 0.0, "the ramp must drain and cut at all");
+        assert!(
+            seam > plain,
+            "a fault seam must guide deeper gullies, plain {plain}, seam {seam}"
+        );
     }
 
     #[test]
@@ -1023,6 +1084,7 @@ mod tests {
         }
         let inputs = ErosionInputs {
             hardness: &hardness,
+            fault: &[],
             reservoir: &seeds,
             ocean_reservoir: &seeds,
             sea_level: 0.4,
@@ -1053,6 +1115,7 @@ mod tests {
         let before = heights[8 * resolution as usize + 20];
         let hardened = ErosionInputs {
             hardness: &hardness,
+            fault: &[],
             reservoir: &seeds,
             ocean_reservoir: &seeds,
             sea_level: 0.4,
@@ -1089,6 +1152,7 @@ mod tests {
         let seeds = vec![false; (resolution * resolution) as usize];
         let inputs = ErosionInputs {
             hardness: &hardness,
+            fault: &[],
             reservoir: &seeds,
             ocean_reservoir: &seeds,
             sea_level: 0.0,
@@ -1131,6 +1195,7 @@ mod tests {
         let seeds = vec![false; (resolution * resolution) as usize];
         let inputs = ErosionInputs {
             hardness: &hardness,
+            fault: &[],
             reservoir: &seeds,
             ocean_reservoir: &seeds,
             sea_level: 0.0,
@@ -1167,6 +1232,7 @@ mod tests {
     fn coast_inputs<'a>(hardness: &'a [f32], ocean: &'a [bool]) -> ErosionInputs<'a> {
         ErosionInputs {
             hardness,
+            fault: &[],
             reservoir: ocean,
             ocean_reservoir: ocean,
             sea_level: 0.0,
@@ -1233,6 +1299,7 @@ mod tests {
         let hardness = vec![0.3f32; (resolution * resolution) as usize];
         let inputs = ErosionInputs {
             hardness: &hardness,
+            fault: &[],
             reservoir: &reservoir,
             ocean_reservoir: &ocean,
             sea_level: 0.0,
@@ -1307,6 +1374,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_rocky_cove_forfeits_its_sand_berm() {
+        let resolution = 48u32;
+        let config = ErosionConfig::default();
+        let (mut heights, ocean) = coast_grid(resolution);
+        let before = heights.clone();
+        let hardness = vec![0.7f32; (resolution * resolution) as usize];
+        let inputs = coast_inputs(&hardness, &ocean);
+        coastal_barrier(
+            &config,
+            &inputs,
+            &mut heights,
+            UVec2::splat(resolution),
+            Vec2::splat(-24.0),
+            Vec2::splat(1.0),
+        );
+        assert_eq!(
+            heights, before,
+            "a stony cove must not be walled off by a sand dike"
+        );
+    }
+
     fn shelf_coast(resolution: u32) -> (Vec<f32>, Vec<bool>) {
         let count = (resolution * resolution) as usize;
         let mut heights = vec![40.0f32; count];
@@ -1355,24 +1444,67 @@ mod tests {
     }
 
     #[test]
-    fn wave_cliffs_cut_a_steep_face_into_hard_shores() {
+    fn wave_cliffs_leave_tall_cliff_bodies_intact() {
         let resolution = 48u32;
-        let carved = carved_coast(resolution, 0.95);
-        let row = resolution / 2;
-        let shore = resolution / 6 + 1;
-        assert!(
-            carved[(row * resolution + shore) as usize] < 20.0,
-            "the cliff foot must fall toward the sea, got {}",
-            carved[(row * resolution + shore) as usize]
+        let (heights, _) = shelf_coast(resolution);
+        assert_eq!(
+            carved_coast(resolution, 0.95),
+            heights,
+            "the surf may shave a toe, never the crest of a cliff"
         );
-        let steepest = steepest_step(&carved, resolution, resolution / 6, resolution / 6 + 20);
+    }
+
+    #[test]
+    fn wave_cliffs_undercut_a_low_hard_toe() {
+        let resolution = 48u32;
+        let count = (resolution * resolution) as usize;
+        let mut heights = vec![0.0f32; count];
+        let mut ocean = vec![false; count];
+        for iz in 0..resolution {
+            for ix in 0..resolution {
+                let index = (iz * resolution + ix) as usize;
+                if ix < resolution / 6 {
+                    heights[index] = -1.0;
+                    ocean[index] = true;
+                } else {
+                    heights[index] = (ix - resolution / 6) as f32 * 5.0;
+                }
+            }
+        }
+        let config = ErosionConfig::default();
+        let rocks = vec![0.95f32; count];
+        let inputs = coast_inputs(&rocks, &ocean);
+        let reservoir = reservoir_fields(
+            &ocean,
+            &heights,
+            UVec2::splat(resolution),
+            Vec2::splat(-24.0),
+            Vec2::splat(1.0),
+        );
+        let mut carved = heights.clone();
+        wave_cliffs(
+            &config,
+            &inputs,
+            &reservoir,
+            &mut carved,
+            UVec2::splat(resolution),
+        );
+        let row = resolution / 2;
+        let toe = (row * resolution + resolution / 6 + 1) as usize;
+        assert!(
+            carved[toe] < heights[toe],
+            "a low hard toe must be planed toward the surf envelope, got {}",
+            carved[toe]
+        );
+        let crest = (row * resolution + resolution / 6 + 12) as usize;
+        assert_eq!(
+            carved[crest], heights[crest],
+            "the ridge above the toe must stand untouched"
+        );
+        let steepest = steepest_step(&carved, resolution, resolution / 6, resolution / 6 + 6);
         assert!(
             steepest > (50.0f32).to_radians().tan(),
-            "a hard coast must be cut into a cliff face, got a slope of {steepest}"
-        );
-        assert!(
-            carved[(row * resolution + resolution - 1) as usize] > 39.0,
-            "the tableland behind the cliff keeps its height"
+            "the undercut must leave a cliff face, got a slope of {steepest}"
         );
     }
 

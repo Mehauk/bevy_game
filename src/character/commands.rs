@@ -1,7 +1,7 @@
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use crate::character::spawn_translation;
+use crate::character::ground::stand_on_the_ground;
 use crate::character::types::{
     Character, GroundState, MovementState, SubmersionState, horizontal_speed,
 };
@@ -28,11 +28,15 @@ pub(crate) fn respawn_character(
         output.set("error: no character found");
         return;
     };
-    transform.translation = spawn_translation(spawn_ground.0);
-    velocity.0 = Vec3::ZERO;
-    *ground = GroundState::default();
-    *movement_state = MovementState::default();
-    gravity.0 = character.base_gravity;
+    stand_on_the_ground(
+        spawn_ground.0,
+        character,
+        &mut transform,
+        &mut velocity,
+        &mut ground,
+        &mut gravity,
+        &mut movement_state,
+    );
 }
 
 pub(crate) fn debug_movement_state(

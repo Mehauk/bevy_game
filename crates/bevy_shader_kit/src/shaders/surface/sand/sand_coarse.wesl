@@ -28,8 +28,10 @@ fn sand_coarse(p: vec2<f32>, ridges: f32) -> SurfaceDetail {
     d.normal = slope_from_heights(h, hx, hz, delta) * clump_fade;
     d.height = mix(0.5, h, blend_fade(p, 11.0));
     d.ao = mix(1.0, 1.0 - 0.55 * smoothstep(0.35, 0.95, grit.f1), grain);
-    d.tone = mix(0.5, mix(grit.cell_hash, pow(hash21(floor(p * 40.0)), 5.0), 0.25), grain);
-    d.mask = mix(0.0, pow(hash21(floor(p * 40.0)), 6.0), grain);
+    let sparkle = hash21(floor(p * 40.0));
+    let glint = pow(sparkle, 5.0);
+    d.tone = mix(0.5, mix(grit.cell_hash, glint, 0.25), grain);
+    d.mask = mix(0.0, glint * sparkle, grain);
     d.roughness = 0.86;
     d.sparkle = 0.3;
     d.porosity = 0.55;

@@ -34,12 +34,13 @@ fn rocks_small(p: vec2<f32>, density: f32) -> SurfaceDetail {
     let hx = small_height(p + vec2<f32>(delta, 0.0), density, grit_fade);
     let hz = small_height(p + vec2<f32>(0.0, delta), density, grit_fade);
     let c = cellular_2d(p * SMALL_STONE);
+    let present = small_present(c, density);
     var d: SurfaceDetail;
     d.normal = vec2<f32>(hx - h, hz - h) / delta * blend_fade(p, SMALL_STONE);
     d.height = mix(0.5, h, blend_fade(p, SMALL_STONE));
-    d.ao = mix(1.0, 1.0 - 0.45 * small_present(c, density) * smoothstep(0.3, 0.8, c.f1), stone_fade);
+    d.ao = mix(1.0, 1.0 - 0.45 * present * smoothstep(0.3, 0.8, c.f1), stone_fade);
     d.tone = mix(0.5, stone_tone(p, c.cell, SMALL_STONE, 0.4), stone_fade);
-    d.mask = mix(0.0, small_present(c, density) * stone_footprint(c.f1, stone_radius(c.cell, 0.35, 0.25)), stone_fade);
+    d.mask = mix(0.0, present * stone_footprint(c.f1, stone_radius(c.cell, 0.35, 0.25)), stone_fade);
     d.roughness = 0.72;
     d.sparkle = 0.04;
     d.porosity = 0.45;

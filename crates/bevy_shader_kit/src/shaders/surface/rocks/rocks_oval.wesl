@@ -30,12 +30,13 @@ fn rocks_oval(p: vec2<f32>, density: f32) -> SurfaceDetail {
     let hx = oval_height(p + vec2<f32>(delta, 0.0), density, wear_fade);
     let hz = oval_height(p + vec2<f32>(0.0, delta), density, wear_fade);
     let c = cellular_aniso_2d(p * OVAL_COBBLE, 1.9, 0.4);
+    let present = oval_present(c, density);
     var d: SurfaceDetail;
     d.normal = slope_from_heights(h, hx, hz, delta) * blend_fade(p, OVAL_COBBLE);
     d.height = mix(0.5, h, blend_fade(p, OVAL_COBBLE));
-    d.ao = mix(1.0, 1.0 - 0.5 * oval_present(c, density) * smoothstep(0.4, 0.95, c.f1), cobble_fade);
+    d.ao = mix(1.0, 1.0 - 0.5 * present * smoothstep(0.4, 0.95, c.f1), cobble_fade);
     d.tone = mix(0.5, stone_tone(p, c.cell, OVAL_COBBLE, 0.5), cobble_fade);
-    d.mask = mix(0.0, oval_present(c, density) * stone_footprint(c.f1, stone_radius(c.cell, 0.4, 0.22)), cobble_fade);
+    d.mask = mix(0.0, present * stone_footprint(c.f1, stone_radius(c.cell, 0.4, 0.22)), cobble_fade);
     d.roughness = 0.62;
     d.sparkle = 0.05;
     d.porosity = 0.35;

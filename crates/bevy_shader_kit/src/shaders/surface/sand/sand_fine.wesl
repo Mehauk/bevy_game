@@ -38,8 +38,9 @@ fn sand_fine(p: vec2<f32>, ridges: f32) -> SurfaceDetail {
     d.normal = slope_from_heights(h, hx, hz, delta) * ripple;
     d.height = mix(0.5, h, blend_fade(p, 0.55));
     d.ao = mix(1.0, 1.0 - (1.0 - smoothstep(0.15, 0.75, h)) * 0.18, ripple);
-    d.tone = mix(0.5, mix(value_noise_2d(p * 0.35), shell_speck(p), 0.5), grain);
-    d.mask = mix(0.0, shell_speck(p), grain);
+    let speck = shell_speck(p);
+    d.tone = mix(0.5, mix(value_noise_2d(p * 0.35), speck, 0.5), grain);
+    d.mask = mix(0.0, speck, grain);
     d.roughness = 0.88;
     d.sparkle = 0.5;
     d.porosity = 0.6;

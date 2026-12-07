@@ -39,12 +39,13 @@ fn rocks_sharp(p: vec2<f32>, density: f32) -> SurfaceDetail {
     let hx = sharp_height(p + vec2<f32>(delta, 0.0), density, chip_fade);
     let hz = sharp_height(p + vec2<f32>(0.0, delta), density, chip_fade);
     let c = cellular_2d(p * SHARP_FACET);
+    let present = sharp_present(c, density);
     var d: SurfaceDetail;
     d.normal = slope_from_heights(h, hx, hz, delta) * blend_fade(p, SHARP_FACET);
     d.height = mix(0.5, h, blend_fade(p, SHARP_FACET));
-    d.ao = mix(1.0, 1.0 - 0.6 * sharp_present(c, density) * smoothstep(0.0, 0.24, c.f2 - c.f1), facet_fade);
+    d.ao = mix(1.0, 1.0 - 0.6 * present * smoothstep(0.0, 0.24, c.f2 - c.f1), facet_fade);
     d.tone = mix(0.5, stone_tone(p, c.cell, SHARP_FACET, 0.45), facet_fade);
-    d.mask = mix(0.0, sharp_present(c, density), facet_fade);
+    d.mask = mix(0.0, present, facet_fade);
     d.roughness = 0.76;
     d.sparkle = 0.06;
     d.porosity = 0.3;

@@ -1,0 +1,4 @@
+im currently using claude to /loop using the material viewer, inspect and fix shaders. Compare shader results with photos of real objects of results of other shaders and update goldens. Maintain and extend single file single responsibility while you work.
+
+when that is done, i want to rework the terrain generator to create really robust worlds with a lot of variety. 
+can you list out terrain features? everything between large mountain ranges, different types of mountains, plains, various beaches, underwater biomes like kelp forests and coral reefs, sheer Quartz-Sandstone pillars, canyons, ravines, 

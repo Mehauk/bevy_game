@@ -14,6 +14,10 @@ fn stone_radius(cell: vec2<f32>, smallest: f32, widest: f32) -> f32 {
     return smallest + hash21(cell + vec2<f32>(3.1, 5.7)) * widest;
 }
 
+fn stone_present(cell: vec2<f32>, density: f32, seed: f32) -> f32 {
+    return step(hash21(cell * seed), clamp(density, 0.0, 1.0));
+}
+
 fn stone_footprint(f1: f32, radius: f32) -> f32 {
     return 1.0 - smoothstep(radius * 0.86, radius, f1);
 }

@@ -1,16 +1,15 @@
-import package::shaders::noise::hash::hash21;
 import package::shaders::noise::value2d::value_noise_2d;
 import package::shaders::noise::cellular2d::{Cellular, cellular_2d};
 import package::shaders::surface::detail::{SurfaceDetail, grain_fade, blend_fade};
 import package::shaders::surface::rocks::rocks_stone::{
-    stone_delta, stone_footprint, stone_radius, stone_relief, stone_tone,
+    stone_delta, stone_footprint, stone_present, stone_radius, stone_relief, stone_tone,
 };
 
 const SMOOTH_STONE: f32 = 2.5;
 const WOBBLE_FREQ: f32 = 2.0;
 
 fn smooth_present(c: Cellular, density: f32) -> f32 {
-    return step(hash21(c.cell * 1.7), clamp(density, 0.0, 1.0));
+    return stone_present(c.cell, density, 1.7);
 }
 
 fn smooth_height(p: vec2<f32>, density: f32, wobble_fade: f32) -> f32 {

@@ -2,10 +2,10 @@ import package::shaders::noise::cellular2d::{Cellular, cellular_2d, cellular_sea
 import package::shaders::noise::hash::hash21;
 import package::shaders::noise::value2d::value_noise_2d;
 import package::shaders::surface::detail::rot2;
+import package::shaders::surface::grain::grain_noise;
 
 fn soil_grains(p: vec2<f32>, scale: f32) -> f32 {
-    let q = rot2(p, 0.7) * scale;
-    return value_noise_2d(q) * 0.6 + value_noise_2d(q * 3.7 + vec2<f32>(4.1, 8.3)) * 0.4;
+    return grain_noise(p, scale);
 }
 
 fn soil_crumb_field(p: vec2<f32>, scale: f32) -> Cellular {

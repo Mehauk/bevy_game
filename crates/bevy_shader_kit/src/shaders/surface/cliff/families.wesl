@@ -51,11 +51,13 @@ fn cliff_bedding(p: vec2<f32>, freq: f32, warp: f32, octaves: i32) -> f32 {
 }
 
 fn cliff_cross_beds(p: vec2<f32>, freq: f32, warp: f32) -> f32 {
-    let cells = cellular_2d(p * freq * 0.25);
-    let tilt = (cells.cell_hash - 0.5) * 1.2;
-    let along = dot(p, vec2<f32>(cos(tilt), sin(tilt)));
-    let bed = sin(along * freq * 3.14159) * 0.5 + 0.5;
-    return bed * (1.0 - smoothstep(0.35, 0.6, cells.f1)) + warped_fbm_2d(p * 0.3, 0.6, warp) * 0.15;
+    let sets = cellular_2d(p * freq * 0.3);
+    let dip = (sets.cell_hash - 0.5) * 1.3;
+    let bend = warped_fbm_2d(p * 0.4, 0.5, warp) - 0.5;
+    let dir = vec2<f32>(cos(dip), sin(dip));
+    let along = dot(p, dir) + bend * 1.5;
+    let laminae = sin(along * freq * 5.0) * 0.5 + 0.5;
+    return laminae * 0.85 + warped_fbm_2d(p * 0.6, 0.5, warp) * 0.15;
 }
 
 fn cliff_foliation(p: vec2<f32>, freq: f32, warp: f32, streak: f32) -> f32 {

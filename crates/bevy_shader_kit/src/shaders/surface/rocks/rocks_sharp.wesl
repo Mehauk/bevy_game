@@ -2,13 +2,13 @@ import package::shaders::noise::cellular2d::{Cellular, cellular_2d};
 import package::shaders::noise::hash::hash21;
 import package::shaders::noise::value2d::value_noise_2d;
 import package::shaders::surface::detail::{SurfaceDetail, aa_delta, blend_fade, grain_fade, slope_from_heights};
-import package::shaders::surface::rocks::rocks_stone::{stone_delta, stone_relief, stone_tone};
+import package::shaders::surface::rocks::rocks_stone::{stone_delta, stone_present, stone_relief, stone_tone};
 
 const SHARP_FACET: f32 = 4.5;
 const SHARP_CHIP: f32 = 7.5;
 
 fn sharp_present(c: Cellular, density: f32) -> f32 {
-    return step(hash21(c.cell * 1.3), clamp(density, 0.0, 1.0));
+    return stone_present(c.cell, density, 1.3);
 }
 
 fn sharp_tilt(c: Cellular) -> vec2<f32> {

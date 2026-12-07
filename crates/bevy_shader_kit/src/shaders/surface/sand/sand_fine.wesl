@@ -1,6 +1,7 @@
 import package::shaders::noise::hash::hash21;
 import package::shaders::noise::value2d::value_noise_2d;
 import package::shaders::surface::detail::{SurfaceDetail, rot2, grain_fade, blend_fade, slope_from_heights};
+import package::shaders::surface::grain::grain_noise;
 
 const FINE_GRAIN: f32 = 26.0;
 
@@ -14,13 +15,8 @@ fn fine_ripples(p: vec2<f32>) -> f32 {
     return primary * 0.7 + secondary * 0.3;
 }
 
-fn fine_grain(p: vec2<f32>) -> f32 {
-    let q = rot2(p, 0.7) * FINE_GRAIN;
-    return value_noise_2d(q) * 0.6 + value_noise_2d(q * 3.7 + vec2<f32>(4.1, 8.3)) * 0.4;
-}
-
 fn fine_height(p: vec2<f32>, ridges: f32, grain: f32) -> f32 {
-    return fine_ripples(p) * ridges + fine_grain(p) * 0.06 * grain;
+    return fine_ripples(p) * ridges + grain_noise(p, FINE_GRAIN) * 0.06 * grain;
 }
 
 fn shell_speck(p: vec2<f32>) -> f32 {

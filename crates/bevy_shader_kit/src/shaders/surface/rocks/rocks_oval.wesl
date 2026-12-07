@@ -1,16 +1,15 @@
 import package::shaders::noise::cellular2d::{CellularAniso, cellular_aniso_2d};
-import package::shaders::noise::hash::hash21;
 import package::shaders::noise::value2d::value_noise_2d;
 import package::shaders::surface::detail::{SurfaceDetail, aa_delta, blend_fade, grain_fade, slope_from_heights};
 import package::shaders::surface::rocks::rocks_stone::{
-    stone_delta, stone_footprint, stone_radius, stone_relief, stone_tone,
+    stone_delta, stone_footprint, stone_present, stone_radius, stone_relief, stone_tone,
 };
 
 const OVAL_COBBLE: f32 = 3.0;
 const OVAL_WEAR: f32 = 6.0;
 
 fn oval_present(c: CellularAniso, density: f32) -> f32 {
-    return step(hash21(c.cell * 2.7), clamp(density, 0.0, 1.0));
+    return stone_present(c.cell, density, 2.7);
 }
 
 fn oval_height(p: vec2<f32>, density: f32, wear_fade: f32) -> f32 {

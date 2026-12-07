@@ -4,7 +4,7 @@ import package::shaders::surface::detail::{SurfaceDetail, aa_delta, detail_mix, 
 import package::shaders::math::triplanar::cliff_projection;
 
 fn conglomerate_height(p: vec2<f32>, fine: f32) -> f32 {
-    let clasts = cliff_clasts(p, 1.6, 0.35, 1.0);
+    let clasts = cliff_clasts(p, 1.6, 0.35, 1.0, 0.36);
     let matrix = fbm_2d(p * 12.0, 4);
     return clasts * 0.55 + matrix * 0.15 * fine + 0.2;
 }
@@ -16,8 +16,8 @@ fn conglomerate_surface(p: vec2<f32>) -> SurfaceDetail {
     let hx = conglomerate_height(p + vec2<f32>(delta, 0.0), fine);
     let hz = conglomerate_height(p + vec2<f32>(0.0, delta), fine);
     var d = cliff_base(h, hx, hz, delta);
-    d.tone = mix(0.5, cliff_clasts(p, 1.6, 0.35, 1.0), 0.8);
-    d.mask = cliff_clasts(p, 1.6, 0.35, 1.0);
+    d.tone = mix(0.5, cliff_clasts(p, 1.6, 0.35, 1.0, 0.36), 0.8);
+    d.mask = cliff_clasts(p, 1.6, 0.35, 1.0, 0.36);
     d.roughness = 0.8;
     d.sparkle = 0.1 * fine;
     d.porosity = 0.5;

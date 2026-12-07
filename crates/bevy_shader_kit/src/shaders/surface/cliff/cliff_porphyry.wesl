@@ -5,7 +5,7 @@ import package::shaders::math::triplanar::cliff_projection;
 
 fn porphyry_height(p: vec2<f32>, fine: f32) -> f32 {
     let ground = fbm_2d(p * 18.0, 3);
-    let phenos = cliff_clasts(p, 2.6, 0.82, 0.8);
+    let phenos = cliff_clasts(p, 3.2, 0.72, 0.8, 0.34);
     return ground * 0.18 * fine + phenos * 0.5 + 0.2;
 }
 
@@ -16,8 +16,8 @@ fn porphyry_surface(p: vec2<f32>) -> SurfaceDetail {
     let hx = porphyry_height(p + vec2<f32>(delta, 0.0), fine);
     let hz = porphyry_height(p + vec2<f32>(0.0, delta), fine);
     var d = cliff_base(h, hx, hz, delta);
-    d.tone = mix(0.5, cliff_clasts(p, 2.6, 0.82, 0.8), 0.8);
-    d.mask = cliff_clasts(p, 2.6, 0.82, 0.8);
+    d.tone = mix(0.5, cliff_clasts(p, 3.2, 0.72, 0.8, 0.34), 0.8) + (fbm_2d(p * 42.0, 2) - 0.5) * 0.16;
+    d.mask = cliff_clasts(p, 3.2, 0.72, 0.8, 0.34);
     d.roughness = 0.6;
     d.sparkle = 0.2 * fine;
     d.porosity = 0.2;

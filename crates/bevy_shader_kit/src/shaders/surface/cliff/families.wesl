@@ -77,12 +77,12 @@ fn cliff_column_joints(p: vec2<f32>, scale: f32, width: f32) -> f32 {
     return 1.0 - smoothstep(0.0, max(width, 1.0e-3), c.f2 - c.f1);
 }
 
-fn cliff_clasts(p: vec2<f32>, scale: f32, threshold: f32, roundness: f32) -> f32 {
+fn cliff_clasts(p: vec2<f32>, scale: f32, threshold: f32, roundness: f32, radius: f32) -> f32 {
     let q = p * scale;
     let c = cellular_2d(q);
     let present = step(threshold, hash21(c.cell + vec2<f32>(2.7, 5.3)));
     let local = rot2(q - c.point, (c.cell_hash - 0.5) * 3.14159);
     let radial = mix(max(abs(local.x), abs(local.y)), c.f1, clamp(roundness, 0.0, 1.0));
-    let radius = 0.26 + hash21(c.cell * 1.7) * 0.2;
-    return present * (1.0 - smoothstep(0.0, radius, radial));
+    let reach = radius * (0.7 + hash21(c.cell * 1.7) * 0.6);
+    return present * (1.0 - smoothstep(reach * 0.55, reach, radial));
 }

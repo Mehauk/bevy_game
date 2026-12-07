@@ -328,11 +328,8 @@ impl Runner {
         );
         if let Some(dir) = &self.source_dir {
             fs::create_dir_all(dir).expect("the source dump directory is creatable");
-            fs::write(
-                dir.join("composed.wesl"),
-                composed.source.clone(),
-            )
-            .expect("the composed source is writable");
+            fs::write(dir.join("composed.wesl"), composed.source.clone())
+                .expect("the composed source is writable");
         }
         let mut shaders = self.app.world_mut().resource_mut::<Assets<Shader>>();
         let shader = install_shader_override(
@@ -541,7 +538,7 @@ fn material_viewer_sweep() {
                             Some(stats) if stats.passes() => {}
                             Some(stats) => {
                                 let failure_dir = out_root
-                                    .join("failures")
+                                    .join(".failures")
                                     .join(preset.name)
                                     .join(view.mode.file_name());
                                 write_png(&failure_dir.join("actual.png"), size, size, &pixels);

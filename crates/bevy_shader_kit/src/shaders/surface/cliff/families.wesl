@@ -52,16 +52,16 @@ fn cliff_bedding(p: vec2<f32>, freq: f32, warp: f32, octaves: i32) -> f32 {
 
 fn cliff_cross_beds(p: vec2<f32>, freq: f32, warp: f32) -> f32 {
     let sets = cellular_2d(p * freq * 0.3);
-    let dip = (sets.cell_hash - 0.5) * 1.3;
+    let dip = (sets.cell_hash - 0.5) * 0.6;
     let bend = warped_fbm_2d(p * 0.4, 0.5, warp) - 0.5;
-    let dir = vec2<f32>(cos(dip), sin(dip));
-    let along = dot(p, dir) + bend * 1.5;
-    let laminae = sin(along * freq * 5.0) * 0.5 + 0.5;
+    let across = p.y + p.x * dip + bend * 1.5;
+    let laminae = sin(across * freq * 5.0) * 0.5 + 0.5;
     return laminae * 0.85 + warped_fbm_2d(p * 0.6, 0.5, warp) * 0.15;
 }
 
 fn cliff_foliation(p: vec2<f32>, freq: f32, warp: f32, streak: f32) -> f32 {
-    let q = rot2(p, warp);
+    let tilt = (value_noise_2d(p * 0.4) - 0.5) * warp;
+    let q = rot2(p, tilt);
     let bands = sin(q.y * freq * 3.14159) * 0.5 + 0.5;
     let streaks = value_noise_2d(vec2<f32>(q.x * streak, q.y * streak * 0.15));
     return mix(bands, streaks, 0.4);

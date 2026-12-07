@@ -447,7 +447,7 @@ impl SurfaceKind {
             Vec4::new(0.022, 0.022, 0.024, 1.0),
             Vec4::new(0.060, 0.060, 0.064, 1.0),
             0.6,
-            0.40,
+            0.10,
         )),
         kind!("sandstone", SurfaceLayer::Rock, "surface::cliff::cliff_sandstone", "cliff_sandstone(pbr_input.world_position.xyz, pbr_input.N)", SurfacePalette::new(
             Vec4::new(0.21, 0.15, 0.09, 1.0),
@@ -616,7 +616,7 @@ const PALETTE_PROOFS: [(&str, &str, SurfacePalette); 3] = [
             Vec4::new(0.10, 0.014, 0.010, 1.0),
             Vec4::new(0.40, 0.070, 0.045, 1.0),
             0.6,
-            0.40,
+            0.10,
         ),
     ),
     (

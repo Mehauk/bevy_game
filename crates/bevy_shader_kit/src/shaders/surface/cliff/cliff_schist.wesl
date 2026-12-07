@@ -26,7 +26,9 @@ fn schist_surface(p: vec2<f32>) -> SurfaceDetail {
 
 fn cliff_schist(pos: vec3<f32>, normal: vec3<f32>) -> SurfaceDetail {
     let projection = cliff_projection(pos, normal, 4.0);
-    let flat = schist_surface(projection.flat);
-    let side = schist_surface(projection.side);
-    return detail_mix(flat, side, projection.side_weight);
+    let xz = schist_surface(projection.xz);
+    let xy = schist_surface(projection.xy);
+    let zy = schist_surface(projection.zy);
+    let side = detail_mix(xy, zy, projection.weight_zy / max(projection.weight_xy + projection.weight_zy, 1.0e-5));
+    return detail_mix(xz, side, 1.0 - projection.weight_xz);
 }

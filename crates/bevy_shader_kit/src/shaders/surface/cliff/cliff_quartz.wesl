@@ -25,7 +25,9 @@ fn quartz_surface(p: vec2<f32>) -> SurfaceDetail {
 
 fn cliff_quartz(pos: vec3<f32>, normal: vec3<f32>) -> SurfaceDetail {
     let projection = cliff_projection(pos, normal, 4.0);
-    let flat = quartz_surface(projection.flat);
-    let side = quartz_surface(projection.side);
-    return detail_mix(flat, side, projection.side_weight);
+    let xz = quartz_surface(projection.xz);
+    let xy = quartz_surface(projection.xy);
+    let zy = quartz_surface(projection.zy);
+    let side = detail_mix(xy, zy, projection.weight_zy / max(projection.weight_xy + projection.weight_zy, 1.0e-5));
+    return detail_mix(xz, side, 1.0 - projection.weight_xz);
 }

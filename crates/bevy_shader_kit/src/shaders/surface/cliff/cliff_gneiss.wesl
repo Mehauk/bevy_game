@@ -27,7 +27,9 @@ fn gneiss_surface(p: vec2<f32>) -> SurfaceDetail {
 
 fn cliff_gneiss(pos: vec3<f32>, normal: vec3<f32>) -> SurfaceDetail {
     let projection = cliff_projection(pos, normal, 4.0);
-    let flat = gneiss_surface(projection.flat);
-    let side = gneiss_surface(projection.side);
-    return detail_mix(flat, side, projection.side_weight);
+    let xz = gneiss_surface(projection.xz);
+    let xy = gneiss_surface(projection.xy);
+    let zy = gneiss_surface(projection.zy);
+    let side = detail_mix(xy, zy, projection.weight_zy / max(projection.weight_xy + projection.weight_zy, 1.0e-5));
+    return detail_mix(xz, side, 1.0 - projection.weight_xz);
 }

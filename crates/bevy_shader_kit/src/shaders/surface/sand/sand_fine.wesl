@@ -15,9 +15,8 @@ fn fine_ripples(p: vec2<f32>) -> f32 {
 }
 
 fn fine_grain(p: vec2<f32>) -> f32 {
-    let a = value_noise_2d(rot2(p, 0.7) * FINE_GRAIN);
-    let b = value_noise_2d(rot2(p, -0.9) * FINE_GRAIN * 1.17);
-    return mix(a, b, 0.5);
+    let q = rot2(p, 0.7) * FINE_GRAIN;
+    return value_noise_2d(q) * 0.6 + value_noise_2d(q * 3.7 + vec2<f32>(4.1, 8.3)) * 0.4;
 }
 
 fn fine_height(p: vec2<f32>, ridges: f32, grain: f32) -> f32 {

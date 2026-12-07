@@ -6,7 +6,7 @@ import package::shaders::math::triplanar::cliff_projection;
 fn sandstone_height(p: vec2<f32>, fine: f32) -> f32 {
     let beds = cliff_cross_beds(p, 3.0, 0.5);
     let grain = fbm_2d(p * 20.0, 3);
-    return beds * 0.4 + grain * 0.15 * fine + 0.2;
+    return beds * 0.22 + grain * 0.15 * fine + 0.2;
 }
 
 fn sandstone_surface(p: vec2<f32>) -> SurfaceDetail {

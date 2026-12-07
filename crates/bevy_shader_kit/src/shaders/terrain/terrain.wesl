@@ -3,7 +3,7 @@ import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 import bevy_pbr::render::pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing};
 import package::shaders::debug::surface_debug::surface_debug_overlay;
 import package::shaders::math::field2d::{WorldField, field2d_load_rgba, field2d_min_g, field2d_sample_r, field2d_sample_rg, field2d_sample_rgba};
-import package::shaders::math::triplanar::cliff_projection;
+import package::shaders::math::triplanar::{cliff_projection, triplanar_blend};
 import package::shaders::noise::hash::hash21;
 import package::shaders::surface::cliff::cliff_basalt::cliff_basalt;
 import package::shaders::surface::cliff::cliff_limestone::cliff_limestone;
@@ -139,25 +139,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let projection = cliff_projection(pbr_input.world_position.xyz, pbr_input.N, 4.0);
     var rock = cliff_limestone(pbr_input.world_position.xyz, pbr_input.N);
     rock = detail_mix(rock, cliff_basalt(pbr_input.world_position.xyz, pbr_input.N), smoothstep(0.62, 0.9, hardness));
-    let side_score = detail_mix(
+    rock = triplanar_blend(
+        projection,
+        rock_score(projection.xz, rock, hardness, drainage, flow, surface.tuning.w),
         rock_score(projection.xy, rock, hardness, drainage, flow, surface.tuning.w),
         rock_score(projection.zy, rock, hardness, drainage, flow, surface.tuning.w),
-        projection.weight_zy / max(projection.weight_xy + projection.weight_zy, 1.0e-5),
     );
-    rock = detail_mix(
-        rock_score(projection.xz, rock, hardness, drainage, flow, surface.tuning.w),
-        side_score,
-        1.0 - projection.weight_xz,
-    );
-    let side_strata = detail_mix(
+    rock = triplanar_blend(
+        projection,
+        cliff_strata(projection.xz, world_y, rock, hardness, slope),
         cliff_strata(projection.xy, world_y, rock, hardness, slope),
         cliff_strata(projection.zy, world_y, rock, hardness, slope),
-        projection.weight_zy / max(projection.weight_xy + projection.weight_zy, 1.0e-5),
-    );
-    rock = detail_mix(
-        cliff_strata(projection.xz, world_y, rock, hardness, slope),
-        side_strata,
-        1.0 - projection.weight_xz,
     );
     let steep = smoothstep(0.36, 0.55, slope * max(surface.land.w, 0.01));
     let stone = smoothstep(surface.land.x, surface.land.y, hardness) * smoothstep(0.12, 0.3, slope);

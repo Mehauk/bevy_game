@@ -1,6 +1,6 @@
 import package::shaders::noise::value2d::value_noise_2d;
 import package::shaders::noise::cellular2d::{Cellular, cellular_2d};
-import package::shaders::surface::detail::{SurfaceDetail, grain_fade, blend_fade};
+import package::shaders::surface::detail::{SurfaceDetail, aa_delta, grain_fade, blend_fade};
 import package::shaders::surface::rocks::rocks_stone::{
     stone_delta, stone_footprint, stone_present, stone_radius, stone_relief, stone_tone,
 };
@@ -22,7 +22,7 @@ fn smooth_height(p: vec2<f32>, density: f32, wobble_fade: f32) -> f32 {
 }
 
 fn rocks_smooth(p: vec2<f32>, density: f32) -> SurfaceDetail {
-    let delta = max(stone_delta(SMOOTH_STONE), fwidth(p.x) + fwidth(p.y));
+    let delta = aa_delta(p, stone_delta(SMOOTH_STONE));
     let stone_fade = grain_fade(p, SMOOTH_STONE);
     let wobble_fade = grain_fade(p, WOBBLE_FREQ);
     let h = smooth_height(p, density, wobble_fade);

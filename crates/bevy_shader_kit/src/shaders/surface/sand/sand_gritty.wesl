@@ -1,6 +1,6 @@
 import package::shaders::noise::hash::hash21;
 import package::shaders::noise::cellular2d::cellular_2d;
-import package::shaders::surface::detail::{SurfaceDetail, grain_fade, blend_fade, slope_from_heights};
+import package::shaders::surface::detail::{SurfaceDetail, aa_delta, grain_fade, blend_fade, slope_from_heights};
 
 const GRITTY_FACET: f32 = 22.0;
 
@@ -16,7 +16,7 @@ fn gritty_height(p: vec2<f32>, fade: f32, crease_fade: f32) -> f32 {
 }
 
 fn sand_gritty(p: vec2<f32>) -> SurfaceDetail {
-    let delta = max(0.02, fwidth(p.x) + fwidth(p.y));
+    let delta = aa_delta(p, 0.02);
     let fade = grain_fade(p, GRITTY_FACET);
     let crease_fade = blend_fade(p, GRITTY_FACET * 6.0);
     let h = gritty_height(p, fade, crease_fade);

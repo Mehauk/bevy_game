@@ -1,6 +1,6 @@
 import package::shaders::noise::value2d::value_noise_2d;
 import package::shaders::noise::cellular2d::cellular_2d;
-import package::shaders::surface::detail::{SurfaceDetail, rot2, grain_fade, blend_fade, slope_from_heights};
+import package::shaders::surface::detail::{SurfaceDetail, aa_delta, rot2, grain_fade, blend_fade, slope_from_heights};
 
 const TURF_CLUMP: f32 = 3.2;
 const TURF_BLADE: f32 = 22.0;
@@ -14,7 +14,7 @@ fn turf_height(p: vec2<f32>, blade_fade: f32) -> f32 {
 }
 
 fn grass_turf(p: vec2<f32>) -> SurfaceDetail {
-    let delta = max(0.05, fwidth(p.x) + fwidth(p.y));
+    let delta = aa_delta(p, 0.05);
     let blade_fade = grain_fade(p, TURF_BLADE);
     let clump_fade = grain_fade(p, TURF_CLUMP);
     let h = turf_height(p, blade_fade);

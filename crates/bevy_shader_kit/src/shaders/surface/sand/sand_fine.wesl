@@ -1,6 +1,6 @@
 import package::shaders::noise::hash::hash21;
 import package::shaders::noise::value2d::value_noise_2d;
-import package::shaders::surface::detail::{SurfaceDetail, rot2, grain_fade, blend_fade, slope_from_heights};
+import package::shaders::surface::detail::{SurfaceDetail, aa_delta, rot2, grain_fade, blend_fade, slope_from_heights};
 import package::shaders::surface::grain::grain_noise;
 
 const FINE_GRAIN: f32 = 26.0;
@@ -28,7 +28,7 @@ fn shell_speck(p: vec2<f32>) -> f32 {
 }
 
 fn sand_fine(p: vec2<f32>, ridges: f32) -> SurfaceDetail {
-    let delta = max(0.05, fwidth(p.x) + fwidth(p.y));
+    let delta = aa_delta(p, 0.05);
     let grain = grain_fade(p, FINE_GRAIN);
     let ripple = grain_fade(p, 0.55);
     let h = fine_height(p, ridges, grain);

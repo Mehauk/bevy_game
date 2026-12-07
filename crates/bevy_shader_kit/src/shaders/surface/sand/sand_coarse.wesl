@@ -1,7 +1,7 @@
 import package::shaders::noise::hash::hash21;
 import package::shaders::noise::value2d::value_noise_2d;
 import package::shaders::noise::cellular2d::cellular_2d;
-import package::shaders::surface::detail::{SurfaceDetail, rot2, grain_fade, blend_fade, slope_from_heights};
+import package::shaders::surface::detail::{SurfaceDetail, aa_delta, rot2, grain_fade, blend_fade, slope_from_heights};
 
 const COARSE_GRAIN: f32 = 26.0;
 
@@ -17,7 +17,7 @@ fn coarse_height(p: vec2<f32>, ridges: f32, grain: f32) -> f32 {
 }
 
 fn sand_coarse(p: vec2<f32>, ridges: f32) -> SurfaceDetail {
-    let delta = max(0.03, fwidth(p.x) + fwidth(p.y));
+    let delta = aa_delta(p, 0.03);
     let grain = grain_fade(p, COARSE_GRAIN);
     let clump_fade = blend_fade(p, 11.0);
     let h = coarse_height(p, ridges, grain);

@@ -1,6 +1,6 @@
 import package::shaders::noise::hash::hash21;
 import package::shaders::noise::value2d::value_noise_2d;
-import package::shaders::surface::detail::{SurfaceDetail, rot2, grain_fade, blend_fade};
+import package::shaders::surface::detail::{SurfaceDetail, aa_delta, rot2, grain_fade, blend_fade};
 
 const PIT_FREQ: f32 = 3.0;
 
@@ -13,7 +13,7 @@ fn mud_height(p: vec2<f32>) -> f32 {
 }
 
 fn mud_silt(p: vec2<f32>) -> SurfaceDetail {
-    let delta = max(0.08, fwidth(p.x) + fwidth(p.y));
+    let delta = aa_delta(p, 0.08);
     let fade = grain_fade(p, PIT_FREQ);
     let h = mud_height(p);
     let hx = mud_height(p + vec2<f32>(delta, 0.0));

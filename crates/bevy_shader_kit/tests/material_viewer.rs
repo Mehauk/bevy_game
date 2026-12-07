@@ -27,7 +27,7 @@ use bevy::{
 };
 use bevy_shader_kit::{
     ShaderKitPlugin, SurfacePreset, ViewerMaterial, ViewerMode, compose_wesl,
-    neighbor_modification, subject_modification,
+    install_shader_override, neighbor_modification, subject_modification,
     viewer::golden::{amplified_diff, compare},
     viewer::scenes::{
         ViewSpec, ball_mesh, cliff_mesh, floor_mesh, neighbor_for, plinth_mesh, view_specs,
@@ -114,6 +114,35 @@ fn read_png(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
     Some((info.width, info.height, pixels))
 }
 
+fn manifest_key(line: &str) -> &str {
+    line.split_whitespace().next().unwrap_or_default()
+}
+
+fn merge_manifest(path: &Path, fresh: &[String]) -> Vec<String> {
+    let kept = fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    let mut merged: Vec<String> = Vec::new();
+    for line in kept {
+        let replacement = fresh
+            .iter()
+            .find(|updated| manifest_key(updated) == manifest_key(&line));
+        merged.push(replacement.cloned().unwrap_or(line));
+    }
+    for line in fresh {
+        if !merged
+            .iter()
+            .any(|kept| manifest_key(kept) == manifest_key(line))
+        {
+            merged.push(line.clone());
+        }
+    }
+    merged
+}
+
 fn stack_horizontal(views: [&[u8]; 3], size: u32) -> Vec<u8> {
     let row_bytes = size as usize * 4;
     let mut sheet = vec![0u8; row_bytes * 3 * size as usize];
@@ -137,6 +166,7 @@ struct Runner {
     material: Handle<ViewerMaterial>,
     camera: Entity,
     captured: Arc<Mutex<Option<Image>>>,
+    source_dir: Option<PathBuf>,
 }
 
 impl Runner {
@@ -195,7 +225,7 @@ impl Runner {
                 depth_or_array_layers: 1,
             },
             TextureDimension::D2,
-            &[255, 255, 255, 255],
+            &[0, 0, 0, 0],
             TextureFormat::Rgba8UnormSrgb,
             RenderAssetUsages::RENDER_WORLD,
         ));
@@ -284,6 +314,7 @@ impl Runner {
             material,
             camera,
             captured,
+            source_dir: None,
         }
     }
 
@@ -295,15 +326,20 @@ impl Runner {
                 neighbor_modification(neighbor),
             ],
         );
-        let shader = Shader::from_wesl(
+        if let Some(dir) = &self.source_dir {
+            fs::create_dir_all(dir).expect("the source dump directory is creatable");
+            fs::write(
+                dir.join("composed.wesl"),
+                composed.source.clone(),
+            )
+            .expect("the composed source is writable");
+        }
+        let mut shaders = self.app.world_mut().resource_mut::<Assets<Shader>>();
+        let shader = install_shader_override(
+            &mut shaders,
             composed.source,
             format!("viewer_composed/{}.wesl", subject.name),
         );
-        let shader = self
-            .app
-            .world_mut()
-            .resource_mut::<Assets<Shader>>()
-            .add(shader);
         let handle = self.material.clone();
         let mut assets = self
             .app
@@ -318,6 +354,48 @@ impl Runner {
         material.extension.palette_a = subject.palette;
         material.extension.palette_b = neighbor.palette;
         material.extension.override_shader = Some(shader);
+    }
+
+    fn capture_frame(&mut self) -> Image {
+        *self.captured.lock().unwrap() = None;
+        self.app
+            .world_mut()
+            .spawn(Screenshot::image(self.target.clone()));
+        for _ in 0..240 {
+            self.app.update();
+            if self.captured.lock().unwrap().is_some() {
+                break;
+            }
+        }
+        let image = self
+            .captured
+            .lock()
+            .unwrap()
+            .take()
+            .expect("the headless renderer captured a frame");
+        assert_eq!(
+            image.width(),
+            self.size,
+            "captured width matches the target"
+        );
+        assert_eq!(
+            image.height(),
+            self.size,
+            "captured height matches the target"
+        );
+        image
+    }
+
+    fn capture_stable(&mut self) -> Vec<u8> {
+        let mut previous = self.capture_frame();
+        for _ in 0..8 {
+            let next = self.capture_frame();
+            if next.data == previous.data {
+                return next.data.clone().expect("captured frames carry pixels");
+            }
+            previous = next;
+        }
+        panic!("the viewer never settled on a repeatable frame");
     }
 
     fn render_view(&mut self, view: &ViewSpec) -> Vec<u8> {
@@ -369,34 +447,7 @@ impl Runner {
             .insert(plinth_visibility);
         self.app.update();
         self.app.update();
-
-        *self.captured.lock().unwrap() = None;
-        self.app
-            .world_mut()
-            .spawn(Screenshot::image(self.target.clone()));
-        for _ in 0..240 {
-            self.app.update();
-            if self.captured.lock().unwrap().is_some() {
-                break;
-            }
-        }
-        let image = self
-            .captured
-            .lock()
-            .unwrap()
-            .take()
-            .expect("the headless renderer captured a frame");
-        assert_eq!(
-            image.width(),
-            self.size,
-            "captured width matches the target"
-        );
-        assert_eq!(
-            image.height(),
-            self.size,
-            "captured height matches the target"
-        );
-        image.data.clone().expect("captured frames carry pixels")
+        self.capture_stable()
     }
 }
 
@@ -433,6 +484,7 @@ fn material_viewer_sweep() {
     assert!(!presets.is_empty(), "VIEWER_FILTER matched no presets");
 
     let mut runner = Runner::new(size);
+    runner.source_dir = debug_out.then(|| out_root.clone());
     let mut failures: Vec<FailureRow> = Vec::new();
     let mut manifest: Vec<String> = Vec::new();
     let mut index: Vec<String> = Vec::new();
@@ -532,7 +584,10 @@ fn material_viewer_sweep() {
         fs::create_dir_all(&golden_root).expect("create golden directory");
         fs::write(
             golden_root.join("manifest.txt"),
-            format!("{}\n", manifest.join("\n")),
+            format!(
+                "{}\n",
+                merge_manifest(&golden_root.join("manifest.txt"), &manifest).join("\n")
+            ),
         )
         .expect("write golden manifest");
     }

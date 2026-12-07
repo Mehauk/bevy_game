@@ -29,7 +29,11 @@ fn cliff_patches(p: vec2<f32>, scale: f32) -> f32 {
 }
 
 fn cliff_flecks(p: vec2<f32>, scale: f32, threshold: f32) -> f32 {
-    return step(threshold, hash21(floor(p * scale) + vec2<f32>(4.1, 7.7)));
+    let cell = floor(p * scale);
+    let present = step(threshold, hash21(cell + vec2<f32>(4.1, 7.7)));
+    let centre = vec2<f32>(hash21(cell + vec2<f32>(1.7, 6.3)), hash21(cell + vec2<f32>(8.9, 2.4)));
+    let reach = 0.16 + hash21(cell + vec2<f32>(5.5, 3.1)) * 0.16;
+    return present * (1.0 - smoothstep(reach * 0.5, reach, length(fract(p * scale) - centre)));
 }
 
 fn cliff_veins(p: vec2<f32>, scale: f32, width: f32) -> f32 {

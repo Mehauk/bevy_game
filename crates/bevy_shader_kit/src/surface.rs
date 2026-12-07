@@ -1,5 +1,5 @@
 use bevy::{
-    asset::{AssetId, uuid::Uuid},
+    asset::uuid::Uuid,
     pbr::{
         ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
         StandardMaterial,
@@ -13,6 +13,7 @@ use bevy::{
 
 use crate::compose::{SURFACE_LAYER_HOOK, ShaderHook, ShaderHookPoint, ShaderModification};
 use crate::debug::SurfaceDebug;
+use crate::shader_override::shader_override_uuid;
 use crate::water::WorldField;
 use crate::wet::Wetness;
 
@@ -215,10 +216,10 @@ macro_rules! kind {
 }
 
 const ROCK_TONES: SurfacePalette = SurfacePalette::new(
-    Vec4::new(0.16, 0.155, 0.15, 1.0),
-    Vec4::new(0.44, 0.43, 0.41, 1.0),
-    Vec4::new(0.09, 0.09, 0.09, 1.0),
-    Vec4::new(0.26, 0.25, 0.24, 1.0),
+    Vec4::new(0.045, 0.042, 0.04, 1.0),
+    Vec4::new(0.14, 0.135, 0.13, 1.0),
+    Vec4::new(0.13, 0.13, 0.135, 1.0),
+    Vec4::new(0.36, 0.35, 0.33, 1.0),
     0.4,
     0.14,
 );
@@ -284,35 +285,35 @@ impl SurfaceKind {
             "rocks-smooth",
             SurfaceLayer::Land,
             "surface::rocks::rocks_smooth",
-            "rocks_smooth(world, 0.6)",
+            "rocks_smooth(world, 0.85)",
             ROCK_TONES
         ),
         kind!(
             "rocks-oval",
             SurfaceLayer::Land,
             "surface::rocks::rocks_oval",
-            "rocks_oval(world, 0.6)",
+            "rocks_oval(world, 0.85)",
             ROCK_TONES
         ),
         kind!(
             "rocks-sharp",
             SurfaceLayer::Land,
             "surface::rocks::rocks_sharp",
-            "rocks_sharp(world, 0.6)",
+            "rocks_sharp(world, 0.85)",
             ROCK_TONES
         ),
         kind!(
             "rocks-small",
             SurfaceLayer::Land,
             "surface::rocks::rocks_small",
-            "rocks_small(world, 0.6)",
+            "rocks_small(world, 0.85)",
             ROCK_TONES
         ),
         kind!(
             "rocks-mixed",
             SurfaceLayer::Land,
             "surface::rocks::rocks_mixed",
-            "rocks_mixed(world, 0.6)",
+            "rocks_mixed(world, 0.85)",
             ROCK_TONES
         ),
         kind!(
@@ -361,8 +362,8 @@ impl SurfaceKind {
         kind!("soil-sandy", SurfaceLayer::Soil, "surface::soil::soil_sandy", "soil_sandy(world * 1.4)", SurfacePalette::new(
             Vec4::new(0.22, 0.16, 0.09, 1.0),
             Vec4::new(0.54, 0.42, 0.25, 1.0),
-            Vec4::new(0.11, 0.08, 0.04, 1.0),
-            Vec4::new(0.28, 0.21, 0.12, 1.0),
+            Vec4::new(0.30, 0.23, 0.14, 1.0),
+            Vec4::new(0.62, 0.50, 0.32, 1.0),
             0.4,
             0.08,
         )),
@@ -682,10 +683,7 @@ pub struct SurfaceMaterialKey {
 impl From<&SurfaceExt> for SurfaceMaterialKey {
     fn from(ext: &SurfaceExt) -> Self {
         Self {
-            override_shader: ext.override_shader.as_ref().and_then(|shader| match shader.id() {
-                AssetId::Uuid { uuid } => Some(uuid),
-                AssetId::Index { .. } => None,
-            }),
+            override_shader: ext.override_shader.as_ref().and_then(shader_override_uuid),
         }
     }
 }

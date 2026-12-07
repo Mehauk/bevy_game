@@ -1,5 +1,5 @@
 use bevy::{
-    asset::{AssetId, uuid::Uuid},
+    asset::uuid::Uuid,
     pbr::{
         ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
         StandardMaterial,
@@ -14,6 +14,7 @@ use bevy::{
 use crate::compose::{
     NEIGHBOR_LAYER_HOOK, SUBJECT_LAYER_HOOK, ShaderHook, ShaderHookPoint, ShaderModification,
 };
+use crate::shader_override::shader_override_uuid;
 use crate::surface::{SurfacePalette, SurfacePreset};
 use crate::water::WorldField;
 use crate::wet::Wetness;
@@ -84,10 +85,7 @@ pub struct ViewerMaterialKey {
 impl From<&ViewerExt> for ViewerMaterialKey {
     fn from(ext: &ViewerExt) -> Self {
         Self {
-            override_shader: ext.override_shader.as_ref().and_then(|shader| match shader.id() {
-                AssetId::Uuid { uuid } => Some(uuid),
-                AssetId::Index { .. } => None,
-            }),
+            override_shader: ext.override_shader.as_ref().and_then(shader_override_uuid),
         }
     }
 }
@@ -195,7 +193,8 @@ pub fn viewer_material(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compose::{HookMode, viewer_blueprint};
+    use bevy::asset::AssetId;
+    use crate::compose::{HookMode, compose_wesl, viewer_blueprint};
 
     #[test]
     fn the_viewer_params_uniform_stays_std140_aligned() {
@@ -252,6 +251,31 @@ mod tests {
         };
         assert_eq!(key.override_shader, Some(uuid));
         assert_eq!(ViewerMaterialKey::from(&ViewerExt::default()).override_shader, None);
+    }
+
+    #[test]
+    fn composing_a_pair_replaces_both_default_layers() {
+        let granite = SurfacePreset::find("granite").expect("granite exists");
+        let moss = SurfacePreset::find("moss-sheet").expect("moss sheet exists");
+        let composed = compose_wesl(
+            &viewer_blueprint(),
+            &[subject_modification(&granite), neighbor_modification(&moss)],
+        );
+        assert!(
+            composed.source.contains("let detail_a = cliff_granite("),
+            "the subject layer kept the blueprint default:\n{}",
+            composed.source
+        );
+        assert!(
+            composed.source.contains("let detail_b = moss_sheet("),
+            "the neighbor layer kept the blueprint default:\n{}",
+            composed.source
+        );
+        assert!(
+            !composed.source.contains("soil_loamy(") && !composed.source.contains("grass_turf("),
+            "both default generators must be gone:\n{}",
+            composed.source
+        );
     }
 
     #[test]

@@ -20,7 +20,8 @@ fn soil_crumb(c: Cellular, threshold: f32) -> f32 {
 }
 
 fn soil_cracks(p: vec2<f32>, scale: f32, width: f32) -> f32 {
-    return cellular_seams_2d(p * scale, max(width, 1.0e-3));
+    let footprint = (fwidth(p.x) + fwidth(p.y)) * scale;
+    return cellular_seams_2d(p * scale, max(width + footprint * 0.7, 1.0e-3));
 }
 
 fn soil_fibres(p: vec2<f32>, scale: f32, angle: f32) -> f32 {

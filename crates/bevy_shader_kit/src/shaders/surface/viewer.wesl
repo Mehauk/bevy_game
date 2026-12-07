@@ -87,7 +87,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
 
     let sample_a = apply_palette(detail_a, palette_a);
     let sample_b = apply_palette(detail_b, palette_b);
-    var t: f32 = height_blend_factor(sample_a.detail.height, sample_b.detail.height, mask, params.blend_contrast);
+    let edge = 1.0 - abs(mask - 0.5) * 2.0;
+    var t: f32 = height_blend_factor(
+        sample_a.detail.height,
+        sample_b.detail.height,
+        mask,
+        params.blend_contrast * edge,
+    );
     if (params.mode == 2u) {
         t = 0.0;
     }

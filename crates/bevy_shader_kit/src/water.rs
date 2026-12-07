@@ -1,7 +1,7 @@
 use std::f32::consts::TAU;
 
 use bevy::{
-    asset::{AssetId, uuid::Uuid},
+    asset::uuid::Uuid,
     mesh::MeshVertexBufferLayoutRef,
     pbr::{
         ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
@@ -17,6 +17,7 @@ use bevy::{
 use crate::field::SdfVolume;
 use crate::math::{lerp, smoothstep};
 use crate::params::DynamicParamBuffer;
+use crate::shader_override::shader_override_uuid;
 use crate::fft::{
     CHOP_FADE, CHOP_LOOP_PERIOD, CHOP_TILE_SIZE, FFT_FRAMES, SWELL_FADE, SWELL_LOOP_PERIOD,
     SWELL_TILE_SIZE,
@@ -478,10 +479,7 @@ impl From<&WaterMaterialExt> for WaterMaterialKey {
             refract: ext.refract,
             fft: ext.fft,
             coast: ext.coast,
-            override_shader: ext.override_shader.as_ref().and_then(|shader| match shader.id() {
-                AssetId::Uuid { uuid } => Some(uuid),
-                AssetId::Index { .. } => None,
-            }),
+            override_shader: ext.override_shader.as_ref().and_then(shader_override_uuid),
         }
     }
 }

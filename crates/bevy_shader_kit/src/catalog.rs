@@ -4,6 +4,7 @@ use bevy::{asset::AssetEvent, prelude::*};
 
 use crate::compose::{DynamicShaderRegistry, ShaderHook, ShaderHookPoint, ShaderModification};
 use crate::discovery::{hook_names, is_entry_point, split_imports};
+use crate::shader_override::install_shader_override;
 use crate::water::WaterMaterialExt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,9 +97,13 @@ impl DiscoveredShader {
         Some(modification)
     }
 
-    pub fn apply_to(&self, extension: &mut WaterMaterialExt) {
+    pub fn apply_to(&self, extension: &mut WaterMaterialExt, shaders: &mut Assets<Shader>) {
         if self.kind == ShaderKind::EntryPoint {
-            extension.override_shader = Some(self.handle.clone());
+            extension.override_shader = Some(install_shader_override(
+                shaders,
+                self.inlined_source(),
+                self.asset_path.clone(),
+            ));
         }
     }
 }

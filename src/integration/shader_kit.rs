@@ -65,6 +65,7 @@ fn use_shader(
     catalog: Res<ShaderCatalog>,
     mut registry: ResMut<DynamicShaderRegistry>,
     mut materials: ResMut<Assets<WaterMaterial>>,
+    mut shaders: ResMut<Assets<Shader>>,
     mut output: ResMut<CommandOutput>,
 ) {
     let Some(name) = args.args.first() else {
@@ -87,7 +88,7 @@ fn use_shader(
     if let Some(shader) = catalog.find(name) {
         match shader.kind {
             ShaderKind::EntryPoint => {
-                shader.apply_to(&mut material.extension);
+                shader.apply_to(&mut material.extension, &mut shaders);
                 output.set(format!("shader: {name}"));
             }
             ShaderKind::Library => {

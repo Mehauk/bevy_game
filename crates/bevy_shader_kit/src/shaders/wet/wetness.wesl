@@ -17,7 +17,8 @@ fn wetness_amount(world_pos: vec3<f32>, wetness: Wetness, map_wet: f32) -> f32 {
 }
 
 fn wet_film(height: f32, wet: f32) -> f32 {
-    return smoothstep(height - 0.15, height + 0.05, wet);
+    let level = wet * 1.25 - 0.15;
+    return smoothstep(height - 0.15, height + 0.05, level);
 }
 
 fn apply_wetness(sample: SurfaceSample, wet: f32, wetness: Wetness) -> WetSurface {

@@ -1,7 +1,7 @@
 import package::shaders::surface::cliff::families::{cliff_base, cliff_foliation};
 import package::shaders::noise::fbm2d::fbm_2d;
-import package::shaders::surface::detail::{SurfaceDetail, aa_delta, grain_fade};
-import package::shaders::math::triplanar::cliff_coords;
+import package::shaders::surface::detail::{SurfaceDetail, aa_delta, detail_mix, grain_fade};
+import package::shaders::math::triplanar::cliff_projection;
 
 fn talc_schist_height(p: vec2<f32>, fine: f32) -> f32 {
     let soapy = cliff_foliation(p, 6.0, 1.2, 5.0);
@@ -9,8 +9,7 @@ fn talc_schist_height(p: vec2<f32>, fine: f32) -> f32 {
     return soapy * 0.22 + silky * 0.1 * fine + 0.4;
 }
 
-fn cliff_talc_schist(pos: vec3<f32>, normal: vec3<f32>) -> SurfaceDetail {
-    let p = cliff_coords(pos, normal);
+fn talc_schist_surface(p: vec2<f32>) -> SurfaceDetail {
     let delta = aa_delta(p, 0.04);
     let fine = grain_fade(p, 12.0);
     let h = talc_schist_height(p, fine);
@@ -23,4 +22,11 @@ fn cliff_talc_schist(pos: vec3<f32>, normal: vec3<f32>) -> SurfaceDetail {
     d.sparkle = 0.25 * fine;
     d.porosity = 0.45;
     return d;
+}
+
+fn cliff_talc_schist(pos: vec3<f32>, normal: vec3<f32>) -> SurfaceDetail {
+    let projection = cliff_projection(pos, normal, 4.0);
+    let flat = talc_schist_surface(projection.flat);
+    let side = talc_schist_surface(projection.side);
+    return detail_mix(flat, side, projection.side_weight);
 }

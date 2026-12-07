@@ -1,5 +1,5 @@
 use bevy::{
-    asset::{AssetId, uuid::Uuid},
+    asset::uuid::Uuid,
     mesh::MeshVertexBufferLayoutRef,
     pbr::{
         ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
@@ -14,6 +14,7 @@ use bevy::{
 
 use crate::{
     debug::SurfaceDebug,
+    shader_override::shader_override_uuid,
     surface::TerrainPalettes,
     water::WorldField,
 };
@@ -73,10 +74,7 @@ pub struct TerrainSurfaceKey {
 impl From<&WetSandExt> for TerrainSurfaceKey {
     fn from(ext: &WetSandExt) -> Self {
         Self {
-            override_shader: ext.override_shader.as_ref().and_then(|shader| match shader.id() {
-                AssetId::Uuid { uuid } => Some(uuid),
-                AssetId::Index { .. } => None,
-            }),
+            override_shader: ext.override_shader.as_ref().and_then(shader_override_uuid),
         }
     }
 }

@@ -1,7 +1,7 @@
 import package::shaders::surface::cliff::families::{cliff_base, cliff_clasts};
 import package::shaders::noise::fbm2d::fbm_2d;
-import package::shaders::surface::detail::{SurfaceDetail, aa_delta, grain_fade};
-import package::shaders::math::triplanar::cliff_coords;
+import package::shaders::surface::detail::{SurfaceDetail, aa_delta, detail_mix, grain_fade};
+import package::shaders::math::triplanar::cliff_projection;
 
 fn conglomerate_height(p: vec2<f32>, fine: f32) -> f32 {
     let clasts = cliff_clasts(p, 1.6, 0.35, 1.0);
@@ -9,8 +9,7 @@ fn conglomerate_height(p: vec2<f32>, fine: f32) -> f32 {
     return clasts * 0.55 + matrix * 0.15 * fine + 0.2;
 }
 
-fn cliff_conglomerate(pos: vec3<f32>, normal: vec3<f32>) -> SurfaceDetail {
-    let p = cliff_coords(pos, normal);
+fn conglomerate_surface(p: vec2<f32>) -> SurfaceDetail {
     let delta = aa_delta(p, 0.05);
     let fine = grain_fade(p, 12.0);
     let h = conglomerate_height(p, fine);
@@ -23,4 +22,11 @@ fn cliff_conglomerate(pos: vec3<f32>, normal: vec3<f32>) -> SurfaceDetail {
     d.sparkle = 0.1 * fine;
     d.porosity = 0.5;
     return d;
+}
+
+fn cliff_conglomerate(pos: vec3<f32>, normal: vec3<f32>) -> SurfaceDetail {
+    let projection = cliff_projection(pos, normal, 4.0);
+    let flat = conglomerate_surface(projection.flat);
+    let side = conglomerate_surface(projection.side);
+    return detail_mix(flat, side, projection.side_weight);
 }

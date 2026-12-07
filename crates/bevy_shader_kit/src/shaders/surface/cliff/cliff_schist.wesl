@@ -1,7 +1,7 @@
 import package::shaders::surface::cliff::families::{cliff_base, cliff_foliation};
 import package::shaders::noise::fbm2d::ridged_fbm_2d;
-import package::shaders::surface::detail::{SurfaceDetail, aa_delta, grain_fade};
-import package::shaders::math::triplanar::cliff_coords;
+import package::shaders::surface::detail::{SurfaceDetail, aa_delta, detail_mix, grain_fade};
+import package::shaders::math::triplanar::cliff_projection;
 
 fn schist_height(p: vec2<f32>, fine: f32) -> f32 {
     let platy = cliff_foliation(p, 8.0, 0.5, 9.0);
@@ -9,8 +9,7 @@ fn schist_height(p: vec2<f32>, fine: f32) -> f32 {
     return platy * 0.3 + wrinkle * 0.2 + 0.35;
 }
 
-fn cliff_schist(pos: vec3<f32>, normal: vec3<f32>) -> SurfaceDetail {
-    let p = cliff_coords(pos, normal);
+fn schist_surface(p: vec2<f32>) -> SurfaceDetail {
     let delta = aa_delta(p, 0.04);
     let fine = grain_fade(p, 9.0);
     let h = schist_height(p, fine);
@@ -23,4 +22,11 @@ fn cliff_schist(pos: vec3<f32>, normal: vec3<f32>) -> SurfaceDetail {
     d.sparkle = 0.5 * fine;
     d.porosity = 0.4;
     return d;
+}
+
+fn cliff_schist(pos: vec3<f32>, normal: vec3<f32>) -> SurfaceDetail {
+    let projection = cliff_projection(pos, normal, 4.0);
+    let flat = schist_surface(projection.flat);
+    let side = schist_surface(projection.side);
+    return detail_mix(flat, side, projection.side_weight);
 }

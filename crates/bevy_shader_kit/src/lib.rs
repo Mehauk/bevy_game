@@ -17,6 +17,7 @@ pub mod params;
 pub mod fft;
 pub mod field;
 pub mod post_process;
+pub mod shader_override;
 pub mod sky;
 pub mod surface;
 pub mod underwater;
@@ -41,6 +42,7 @@ pub use debug::{
     region_color,
 };
 pub use post_process::{PostProcessEffect, PostProcessPlugin};
+pub use shader_override::{install_shader_override, shader_override_uuid};
 pub use sky::{SkyAtmosphere, SkyExt, SkyMaterial};
 pub use underwater::UnderwaterPostProcess;
 pub use surface::{

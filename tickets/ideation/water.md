@@ -7,4 +7,5 @@
 - [ ] ripples for player instead? (per step?0) unles submerged more than half way?
 - [ ] waves and wakes should affect objects (including player) in the way
 - [ ] voronoi is good for foam but its static the voronoi centers should move around
-- [ ] transpaernt for longer
+- [ ] water should be transparent for longer
+- [ ] black/dark blueish artifacts when viewing water at some angles

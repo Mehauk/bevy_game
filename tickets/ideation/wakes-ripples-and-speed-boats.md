@@ -1,1 +1,2 @@
 - [ ] speed boats should tilt upwards as they speed?
+- [ ] wake disappears immediately if i go underwater even briefly. both start and end of wakes should be gradual

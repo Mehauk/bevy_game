@@ -17,8 +17,9 @@ fn gneiss_surface(p: vec2<f32>) -> SurfaceDetail {
     let hx = gneiss_height(p + vec2<f32>(delta, 0.0), fine);
     let hz = gneiss_height(p + vec2<f32>(0.0, delta), fine);
     var d = cliff_base(h, hx, hz, delta);
-    d.tone = mix(0.5, cliff_foliation(p, 3.0, 0.7, 4.0), 0.75);
-    d.mask = 1.0 - cliff_foliation(p, 3.0, 0.7, 4.0);
+    let bands = cliff_foliation(p, 3.0, 0.7, 4.0);
+    d.tone = mix(0.5, bands, 0.75);
+    d.mask = 1.0 - bands;
     d.roughness = 0.6;
     d.sparkle = 0.3 * fine;
     d.porosity = 0.2;

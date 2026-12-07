@@ -16,8 +16,9 @@ fn sandstone_surface(p: vec2<f32>) -> SurfaceDetail {
     let hx = sandstone_height(p + vec2<f32>(delta, 0.0), fine);
     let hz = sandstone_height(p + vec2<f32>(0.0, delta), fine);
     var d = cliff_base(h, hx, hz, delta);
-    d.tone = mix(0.5, cliff_cross_beds(p, 3.0, 0.5), 0.7);
-    d.mask = 1.0 - smoothstep(0.2, 0.7, cliff_cross_beds(p, 3.0, 0.5));
+    let beds = cliff_cross_beds(p, 3.0, 0.5);
+    d.tone = mix(0.5, beds, 0.7);
+    d.mask = 1.0 - smoothstep(0.2, 0.7, beds);
     d.roughness = 0.85;
     d.sparkle = 0.15 * fine;
     d.porosity = 0.55;

@@ -16,8 +16,9 @@ fn conglomerate_surface(p: vec2<f32>) -> SurfaceDetail {
     let hx = conglomerate_height(p + vec2<f32>(delta, 0.0), fine);
     let hz = conglomerate_height(p + vec2<f32>(0.0, delta), fine);
     var d = cliff_base(h, hx, hz, delta);
-    d.tone = mix(0.5, cliff_clasts(p, 1.6, 0.35, 1.0, 0.36), 0.8);
-    d.mask = cliff_clasts(p, 1.6, 0.35, 1.0, 0.36);
+    let clasts = cliff_clasts(p, 1.6, 0.35, 1.0, 0.36);
+    d.tone = mix(0.5, clasts, 0.8);
+    d.mask = clasts;
     d.roughness = 0.8;
     d.sparkle = 0.1 * fine;
     d.porosity = 0.5;

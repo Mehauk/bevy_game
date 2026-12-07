@@ -16,8 +16,9 @@ fn talc_schist_surface(p: vec2<f32>) -> SurfaceDetail {
     let hx = talc_schist_height(p + vec2<f32>(delta, 0.0), fine);
     let hz = talc_schist_height(p + vec2<f32>(0.0, delta), fine);
     var d = cliff_base(h, hx, hz, delta);
-    d.tone = mix(0.5, cliff_foliation(p, 6.0, 1.2, 5.0), 0.7);
-    d.mask = cliff_foliation(p, 6.0, 1.2, 5.0);
+    let soapy = cliff_foliation(p, 6.0, 1.2, 5.0);
+    d.tone = mix(0.5, soapy, 0.7);
+    d.mask = soapy;
     d.roughness = 0.4;
     d.sparkle = 0.25 * fine;
     d.porosity = 0.45;

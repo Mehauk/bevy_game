@@ -16,8 +16,9 @@ fn breccia_surface(p: vec2<f32>) -> SurfaceDetail {
     let hx = breccia_height(p + vec2<f32>(delta, 0.0), fine);
     let hz = breccia_height(p + vec2<f32>(0.0, delta), fine);
     var d = cliff_base(h, hx, hz, delta);
-    d.tone = mix(0.4, 0.6, cliff_clasts(p, 2.0, 0.15, 0.15, 0.52));
-    d.mask = cliff_clasts(p, 2.0, 0.15, 0.15, 0.52);
+    let shards = cliff_clasts(p, 2.0, 0.15, 0.15, 0.52);
+    d.tone = mix(0.4, 0.6, shards);
+    d.mask = shards;
     d.roughness = 0.78;
     d.sparkle = 0.08 * fine;
     d.porosity = 0.45;

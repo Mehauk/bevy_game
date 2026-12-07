@@ -16,8 +16,9 @@ fn porphyry_surface(p: vec2<f32>) -> SurfaceDetail {
     let hx = porphyry_height(p + vec2<f32>(delta, 0.0), fine);
     let hz = porphyry_height(p + vec2<f32>(0.0, delta), fine);
     var d = cliff_base(h, hx, hz, delta);
-    d.tone = mix(0.5, cliff_clasts(p, 3.2, 0.72, 0.8, 0.34), 0.8) + (fbm_2d(p * 42.0, 2) - 0.5) * 0.16;
-    d.mask = cliff_clasts(p, 3.2, 0.72, 0.8, 0.34);
+    let phenos = cliff_clasts(p, 3.2, 0.72, 0.8, 0.34);
+    d.tone = mix(0.5, phenos, 0.8) + (fbm_2d(p * 42.0, 2) - 0.5) * 0.16;
+    d.mask = phenos;
     d.roughness = 0.6;
     d.sparkle = 0.2 * fine;
     d.porosity = 0.2;

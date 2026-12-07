@@ -17,8 +17,9 @@ fn banded_gneiss_surface(p: vec2<f32>) -> SurfaceDetail {
     let hx = banded_gneiss_height(p + vec2<f32>(delta, 0.0), fine);
     let hz = banded_gneiss_height(p + vec2<f32>(0.0, delta), fine);
     var d = cliff_base(h, hx, hz, delta);
-    d.tone = sin((p.y * 4.0 + (warped_fbm_2d(p * 0.45, 0.7, 1.3) - 0.5) * 2.5) * 3.14159) * 0.5 + 0.5;
-    d.mask = step(0.0, sin((p.y * 4.0 + (warped_fbm_2d(p * 0.45, 0.7, 1.3) - 0.5) * 2.5) * 3.14159));
+    let band = sin((p.y * 4.0 + (warped_fbm_2d(p * 0.45, 0.7, 1.3) - 0.5) * 2.5) * 3.14159);
+    d.tone = band * 0.5 + 0.5;
+    d.mask = step(0.0, band);
     d.roughness = 0.5;
     d.sparkle = 0.35 * fine;
     d.porosity = 0.15;

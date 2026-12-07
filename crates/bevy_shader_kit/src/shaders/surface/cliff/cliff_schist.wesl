@@ -16,8 +16,9 @@ fn schist_surface(p: vec2<f32>) -> SurfaceDetail {
     let hx = schist_height(p + vec2<f32>(delta, 0.0), fine);
     let hz = schist_height(p + vec2<f32>(0.0, delta), fine);
     var d = cliff_base(h, hx, hz, delta);
-    d.tone = mix(0.5, cliff_foliation(p, 8.0, 0.5, 9.0), 0.8);
-    d.mask = cliff_foliation(p, 8.0, 0.5, 9.0);
+    let platy = cliff_foliation(p, 8.0, 0.5, 9.0);
+    d.tone = mix(0.5, platy, 0.8);
+    d.mask = platy;
     d.roughness = 0.65;
     d.sparkle = 0.5 * fine;
     d.porosity = 0.4;

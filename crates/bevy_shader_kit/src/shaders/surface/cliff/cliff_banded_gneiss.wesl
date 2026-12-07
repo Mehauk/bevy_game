@@ -1,5 +1,5 @@
-import package::shaders::surface::cliff::families::{cliff_base};
-import package::shaders::noise::fbm2d::{fbm_2d, warped_fbm_2d};
+import package::shaders::surface::cliff::families::{cliff_base, cliff_grain};
+import package::shaders::noise::fbm2d::warped_fbm_2d;
 import package::shaders::surface::detail::{SurfaceDetail, aa_delta, grain_fade};
 import package::shaders::math::triplanar::{cliff_projection, triplanar_blend};
 
@@ -7,7 +7,7 @@ fn banded_gneiss_height(p: vec2<f32>, fine: f32) -> f32 {
     let bent = warped_fbm_2d(p * 0.45, 0.7, 1.3);
     let band = sin((p.y * 4.0 + (bent - 0.5) * 2.5) * 3.14159);
     let sharp = pow(abs(band), 0.4);
-    return sharp * 0.35 + fbm_2d(p * 14.0, 3) * 0.1 * fine + 0.35;
+    return sharp * 0.35 + cliff_grain(p, 14.0) * 0.1 * fine + 0.35;
 }
 
 fn banded_gneiss_surface(p: vec2<f32>) -> SurfaceDetail {

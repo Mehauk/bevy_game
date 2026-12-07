@@ -17,6 +17,10 @@ fn cliff_base(h: f32, hx: f32, hz: f32, delta: f32) -> SurfaceDetail {
     return d;
 }
 
+fn cliff_grain(p: vec2<f32>, scale: f32) -> f32 {
+    return fbm_2d(p * scale, 3);
+}
+
 fn cliff_crystals(p: vec2<f32>, scale: f32, stretch: f32, angle: f32) -> f32 {
     let c = cellular_aniso_2d(p * scale, stretch, angle);
     let facet = 1.0 - smoothstep(0.0, 0.42, c.f1);

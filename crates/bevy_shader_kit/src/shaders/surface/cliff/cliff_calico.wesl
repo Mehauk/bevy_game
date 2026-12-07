@@ -1,12 +1,11 @@
-import package::shaders::surface::cliff::families::{cliff_base, cliff_crystals, cliff_flecks, cliff_patches};
-import package::shaders::noise::fbm2d::fbm_2d;
+import package::shaders::surface::cliff::families::{cliff_base, cliff_crystals, cliff_flecks, cliff_grain, cliff_patches};
 import package::shaders::surface::detail::{SurfaceDetail, aa_delta, grain_fade};
 import package::shaders::math::triplanar::{cliff_projection, triplanar_blend};
 
 fn calico_height(p: vec2<f32>, fine: f32) -> f32 {
     let patches = cliff_crystals(p, 3.4, 1.6, 0.2);
     let crystals = cliff_crystals(p, 9.0, 1.25, 0.6);
-    let grain = fbm_2d(p * 16.0, 3);
+    let grain = cliff_grain(p, 16.0);
     return patches * 0.22 + crystals * 0.22 + grain * 0.1 * fine + 0.3;
 }
 

@@ -1,10 +1,10 @@
-import package::shaders::surface::cliff::families::{cliff_base, cliff_clasts};
+import package::shaders::surface::cliff::families::{cliff_base, cliff_clasts, cliff_grain};
 import package::shaders::noise::fbm2d::fbm_2d;
 import package::shaders::surface::detail::{SurfaceDetail, aa_delta, grain_fade};
 import package::shaders::math::triplanar::{cliff_projection, triplanar_blend};
 
 fn porphyry_height(p: vec2<f32>, fine: f32) -> f32 {
-    let ground = fbm_2d(p * 18.0, 3);
+    let ground = cliff_grain(p, 18.0);
     let phenos = cliff_clasts(p, 3.2, 0.72, 0.8, 0.34);
     return ground * 0.18 * fine + phenos * 0.5 + 0.2;
 }

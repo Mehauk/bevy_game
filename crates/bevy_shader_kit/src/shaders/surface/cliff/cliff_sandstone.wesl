@@ -1,11 +1,10 @@
-import package::shaders::surface::cliff::families::{cliff_base, cliff_cross_beds};
-import package::shaders::noise::fbm2d::fbm_2d;
+import package::shaders::surface::cliff::families::{cliff_base, cliff_cross_beds, cliff_grain};
 import package::shaders::surface::detail::{SurfaceDetail, aa_delta, grain_fade};
 import package::shaders::math::triplanar::{cliff_projection, triplanar_blend};
 
 fn sandstone_height(p: vec2<f32>, fine: f32) -> f32 {
     let beds = cliff_cross_beds(p, 3.0, 0.5);
-    let grain = fbm_2d(p * 20.0, 3);
+    let grain = cliff_grain(p, 20.0);
     return beds * 0.22 + grain * 0.15 * fine + 0.2;
 }
 

@@ -1,5 +1,5 @@
-import package::shaders::surface::cliff::families::{cliff_base, cliff_veins};
-import package::shaders::noise::fbm2d::{fbm_2d, warped_fbm_2d};
+import package::shaders::surface::cliff::families::{cliff_base, cliff_grain, cliff_veins};
+import package::shaders::noise::fbm2d::warped_fbm_2d;
 import package::shaders::surface::detail::{SurfaceDetail, aa_delta, grain_fade};
 import package::shaders::math::triplanar::{cliff_projection, triplanar_blend};
 
@@ -14,7 +14,7 @@ fn marble_veins(p: vec2<f32>) -> f32 {
 fn marble_height(p: vec2<f32>, fine: f32) -> f32 {
     let folded = warped_fbm_2d(p * 0.7, 0.6, 1.1);
     let veins = marble_veins(p);
-    let sugar = fbm_2d(p * 24.0, 3);
+    let sugar = cliff_grain(p, 24.0);
     return folded * 0.3 + sugar * 0.015 * fine + veins * 0.08 + 0.35;
 }
 

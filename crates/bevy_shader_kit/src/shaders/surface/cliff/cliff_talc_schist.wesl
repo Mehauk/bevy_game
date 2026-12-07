@@ -1,11 +1,10 @@
-import package::shaders::surface::cliff::families::{cliff_base, cliff_foliation};
-import package::shaders::noise::fbm2d::fbm_2d;
+import package::shaders::surface::cliff::families::{cliff_base, cliff_foliation, cliff_grain};
 import package::shaders::surface::detail::{SurfaceDetail, aa_delta, grain_fade};
 import package::shaders::math::triplanar::{cliff_projection, triplanar_blend};
 
 fn talc_schist_height(p: vec2<f32>, fine: f32) -> f32 {
     let soapy = cliff_foliation(p, 6.0, 1.2, 5.0);
-    let silky = fbm_2d(p * 12.0, 3);
+    let silky = cliff_grain(p, 12.0);
     return soapy * 0.22 + silky * 0.1 * fine + 0.4;
 }
 

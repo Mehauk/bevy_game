@@ -1,11 +1,10 @@
-import package::shaders::surface::cliff::families::{cliff_base, cliff_clasts};
-import package::shaders::noise::fbm2d::fbm_2d;
+import package::shaders::surface::cliff::families::{cliff_base, cliff_clasts, cliff_grain};
 import package::shaders::surface::detail::{SurfaceDetail, aa_delta, grain_fade};
 import package::shaders::math::triplanar::{cliff_projection, triplanar_blend};
 
 fn breccia_height(p: vec2<f32>, fine: f32) -> f32 {
     let shards = cliff_clasts(p, 2.0, 0.15, 0.15, 0.52);
-    let matrix = fbm_2d(p * 14.0, 3);
+    let matrix = cliff_grain(p, 14.0);
     return shards * 0.25 + matrix * 0.15 * fine + 0.3;
 }
 

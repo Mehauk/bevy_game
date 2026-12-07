@@ -1,7 +1,7 @@
 import package::shaders::surface::cliff::families::{cliff_base, cliff_foliation};
 import package::shaders::noise::fbm2d::fbm_2d;
-import package::shaders::surface::detail::{SurfaceDetail, aa_delta, detail_mix, grain_fade};
-import package::shaders::math::triplanar::cliff_projection;
+import package::shaders::surface::detail::{SurfaceDetail, aa_delta, grain_fade};
+import package::shaders::math::triplanar::{cliff_projection, triplanar_blend};
 
 fn talc_schist_height(p: vec2<f32>, fine: f32) -> f32 {
     let soapy = cliff_foliation(p, 6.0, 1.2, 5.0);
@@ -27,9 +27,5 @@ fn talc_schist_surface(p: vec2<f32>) -> SurfaceDetail {
 
 fn cliff_talc_schist(pos: vec3<f32>, normal: vec3<f32>) -> SurfaceDetail {
     let projection = cliff_projection(pos, normal, 4.0);
-    let xz = talc_schist_surface(projection.xz);
-    let xy = talc_schist_surface(projection.xy);
-    let zy = talc_schist_surface(projection.zy);
-    let side = detail_mix(xy, zy, projection.weight_zy / max(projection.weight_xy + projection.weight_zy, 1.0e-5));
-    return detail_mix(xz, side, 1.0 - projection.weight_xz);
+    return triplanar_blend(projection, talc_schist_surface(projection.xz), talc_schist_surface(projection.xy), talc_schist_surface(projection.zy));
 }

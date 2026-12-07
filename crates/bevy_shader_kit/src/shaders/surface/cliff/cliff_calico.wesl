@@ -1,7 +1,7 @@
 import package::shaders::surface::cliff::families::{cliff_base, cliff_crystals, cliff_patches};
 import package::shaders::noise::fbm2d::fbm_2d;
-import package::shaders::surface::detail::{SurfaceDetail, aa_delta, detail_mix, grain_fade};
-import package::shaders::math::triplanar::cliff_projection;
+import package::shaders::surface::detail::{SurfaceDetail, aa_delta, grain_fade};
+import package::shaders::math::triplanar::{cliff_projection, triplanar_blend};
 
 fn calico_height(p: vec2<f32>, fine: f32) -> f32 {
     let patches = cliff_crystals(p, 3.4, 1.6, 0.2);
@@ -26,9 +26,5 @@ fn calico_surface(p: vec2<f32>) -> SurfaceDetail {
 
 fn cliff_calico(pos: vec3<f32>, normal: vec3<f32>) -> SurfaceDetail {
     let projection = cliff_projection(pos, normal, 4.0);
-    let xz = calico_surface(projection.xz);
-    let xy = calico_surface(projection.xy);
-    let zy = calico_surface(projection.zy);
-    let side = detail_mix(xy, zy, projection.weight_zy / max(projection.weight_xy + projection.weight_zy, 1.0e-5));
-    return detail_mix(xz, side, 1.0 - projection.weight_xz);
+    return triplanar_blend(projection, calico_surface(projection.xz), calico_surface(projection.xy), calico_surface(projection.zy));
 }

@@ -1,7 +1,7 @@
 import package::shaders::surface::cliff::families::{cliff_base, cliff_clasts};
 import package::shaders::noise::fbm2d::fbm_2d;
-import package::shaders::surface::detail::{SurfaceDetail, aa_delta, detail_mix, grain_fade};
-import package::shaders::math::triplanar::cliff_projection;
+import package::shaders::surface::detail::{SurfaceDetail, aa_delta, grain_fade};
+import package::shaders::math::triplanar::{cliff_projection, triplanar_blend};
 
 fn porphyry_height(p: vec2<f32>, fine: f32) -> f32 {
     let ground = fbm_2d(p * 18.0, 3);
@@ -27,9 +27,5 @@ fn porphyry_surface(p: vec2<f32>) -> SurfaceDetail {
 
 fn cliff_porphyry(pos: vec3<f32>, normal: vec3<f32>) -> SurfaceDetail {
     let projection = cliff_projection(pos, normal, 4.0);
-    let xz = porphyry_surface(projection.xz);
-    let xy = porphyry_surface(projection.xy);
-    let zy = porphyry_surface(projection.zy);
-    let side = detail_mix(xy, zy, projection.weight_zy / max(projection.weight_xy + projection.weight_zy, 1.0e-5));
-    return detail_mix(xz, side, 1.0 - projection.weight_xz);
+    return triplanar_blend(projection, porphyry_surface(projection.xz), porphyry_surface(projection.xy), porphyry_surface(projection.zy));
 }

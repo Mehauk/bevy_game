@@ -1,6 +1,8 @@
+const PHASE_SPHERE_INTEGRAL: f32 = 12.566370614359172;
+
 fn schlick_phase(g: f32, cos_theta: f32) -> f32 {
     let d = max(1.0 + g * g - 2.0 * g * cos_theta, 1.0e-4);
-    return (1.0 - g * g) / pow(d, 1.5);
+    return (1.0 - g * g) / (PHASE_SPHERE_INTEGRAL * pow(d, 1.5));
 }
 
 fn beer_lambert_in_scatter(

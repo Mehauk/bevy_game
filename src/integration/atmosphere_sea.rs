@@ -7,7 +7,7 @@ use bevy_shader_kit::WaterOptics;
 use crate::terrain::{SkyColors, SkyGloom, TerrainSystems};
 use crate::weather::{Weather, WeatherSystems};
 
-const SEA_AMBIENT_GAIN: f32 = 0.9;
+const SEA_AMBIENT_GAIN: f32 = 0.6;
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(

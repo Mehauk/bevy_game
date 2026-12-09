@@ -22,7 +22,7 @@ fn water_volume_in_scatter(
     phase_g: f32,
 ) -> vec3<f32> {
     let under_dir = snell_refract(view_dir, normal, 1.0 / WATER_IOR);
-    let phase_value = schlick_phase(phase_g, dot(-sun_direction, under_dir));
+    let phase_value = schlick_phase(phase_g, dot(sun_direction, under_dir));
     let ndv = max(dot(normal, view_dir), 0.0);
     let fresnel = fresnel_schlick(WATER_F0, ndv);
     return beer_lambert_in_scatter(
@@ -52,7 +52,7 @@ fn water_internal_fresnel(ndv: f32, cos_t: f32) -> f32 {
 
 fn underwater_reflection(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -> vec3<f32> {
     let ray = reflect(-view_dir, normal);
-    let phase_value = schlick_phase(optics.phase_g, dot(-optics.sun_direction, ray));
+    let phase_value = schlick_phase(optics.phase_g, dot(optics.sun_direction, ray));
     let scatter = beer_lambert_in_scatter(
         optics.scattering,
         optics.absorption,

@@ -105,13 +105,15 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     let extinction = settings.optics.scattering + settings.optics.absorption;
     let transmittance = exp(-extinction * span);
-    let phase_value = schlick_phase(settings.optics.phase_g, dot(-settings.optics.sun_direction, ray));
+    let phase_value = schlick_phase(settings.optics.phase_g, dot(settings.optics.sun_direction, ray));
+    let scatter_depth = max(settings.water_height - (origin.y + ray.y * span * 0.5), 0.0);
+    let downwelling = exp(-extinction * scatter_depth);
     let in_scatter = beer_lambert_in_scatter(
         settings.optics.scattering,
         settings.optics.absorption,
         span,
-        settings.optics.sun_illuminance,
-        settings.optics.ambient_illuminance,
+        settings.optics.sun_illuminance * downwelling,
+        settings.optics.ambient_illuminance * downwelling,
         phase_value,
         0.0,
     );

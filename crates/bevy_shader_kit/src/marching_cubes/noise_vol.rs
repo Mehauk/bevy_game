@@ -119,17 +119,8 @@ pub fn create_noise_volumes(seed: u64, images: &mut Assets<Image>) -> NoiseVolum
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::marching_cubes::wesl_probe::{NOISE3D, constant, matrix, octaves};
     use crate::math::f16_value;
-
-    const NOISE_WESL: &str = include_str!("../shaders/voxel/noise3d.wesl");
-
-    struct ParsedOctave {
-        volume: usize,
-        position: String,
-        amplitude: f32,
-        frequency: f32,
-        channel: usize,
-    }
 
     fn decoded(seed: u64, volume: usize) -> Vec<f32> {
         noise_volume_texels(seed, volume)
@@ -140,76 +131,6 @@ mod tests {
                 })
             })
             .collect()
-    }
-
-    fn wesl_octaves(function: &str) -> Vec<ParsedOctave> {
-        let start = NOISE_WESL
-            .lines()
-            .position(|line| line.contains(&format!("fn {function}")))
-            .unwrap_or_else(|| panic!("{function} is missing from noise3d.wesl"));
-        let mut octaves = Vec::new();
-        for line in NOISE_WESL.lines().skip(start) {
-            if line.trim() == "}" {
-                break;
-            }
-            let Some((lead, call)) = line.split_once("fbm_octave(") else {
-                continue;
-            };
-            let (args, _) = call.split_once(')').expect("a closed call");
-            let mut parts = args.split(',').map(str::trim);
-            octaves.push(ParsedOctave {
-                volume: parts.next().expect("a volume")[1..].parse().unwrap(),
-                position: parts.next().expect("a position").to_string(),
-                amplitude: lead
-                    .split_whitespace()
-                    .rfind(|token| *token != "*")
-                    .expect("an amplitude")
-                    .trim_end_matches('*')
-                    .parse()
-                    .unwrap(),
-                frequency: parts.next().expect("a frequency").parse().unwrap(),
-                channel: parts.next().expect("a channel").parse().unwrap(),
-            });
-        }
-        octaves
-    }
-
-    fn wesl_matrix(name: &str) -> [[f32; 3]; 3] {
-        let head = NOISE_WESL
-            .find(name)
-            .unwrap_or_else(|| panic!("{name} is missing from noise3d.wesl"));
-        let open = NOISE_WESL[head..]
-            .find("mat3x3<f32>(")
-            .expect("a matrix constructor")
-            + head
-            + "mat3x3<f32>(".len();
-        let close = open + NOISE_WESL[open..].find(')').expect("a closed matrix");
-        let entries: Vec<f32> = NOISE_WESL[open..close]
-            .split(',')
-            .map(str::trim)
-            .filter(|token| !token.is_empty())
-            .map(|token| token.parse().expect("a matrix entry"))
-            .collect();
-        assert_eq!(entries.len(), 9, "{name} must hold nine scalars");
-        [
-            [entries[0], entries[1], entries[2]],
-            [entries[3], entries[4], entries[5]],
-            [entries[6], entries[7], entries[8]],
-        ]
-    }
-
-    fn wesl_constant(name: &str) -> f32 {
-        NOISE_WESL
-            .lines()
-            .find(|line| line.contains(name))
-            .unwrap_or_else(|| panic!("{name} is missing from noise3d.wesl"))
-            .split('=')
-            .nth(1)
-            .expect("an assignment")
-            .trim()
-            .trim_end_matches(';')
-            .parse()
-            .expect("a numeric constant")
     }
 
     fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -292,7 +213,7 @@ mod tests {
 
     #[test]
     fn the_shader_declares_the_same_volume_size_as_the_cpu() {
-        let declared: i32 = wesl_constant("NOISE_VOLUME_TEXELS") as i32;
+        let declared = constant(NOISE3D, "NOISE_VOLUME_TEXELS") as i32;
         assert_eq!(declared as u32, NOISE_VOLUME_SIZE);
     }
 
@@ -325,7 +246,7 @@ mod tests {
 
     #[test]
     fn the_shader_octaves_match_the_rust_table() {
-        let nine = wesl_octaves("fbm_9_octaves");
+        let nine = octaves(NOISE3D, "fbm_9_octaves");
         assert_eq!(nine.len(), NOISE_OCTAVES);
         for (octave, parsed) in nine.iter().enumerate() {
             assert_eq!(parsed.volume, noise_octave_volume(octave), "octave {octave} volume");
@@ -344,7 +265,7 @@ mod tests {
                 "octave {octave} rotation"
             );
         }
-        let six = wesl_octaves("fbm_6_octaves");
+        let six = octaves(NOISE3D, "fbm_6_octaves");
         assert_eq!(six.len(), NOISE_LIGHT_OCTAVES);
         for (octave, parsed) in six.iter().enumerate() {
             assert!(!parsed.position.contains("ROT"), "the light fbm stops before the rotations");
@@ -357,8 +278,8 @@ mod tests {
 
     #[test]
     fn the_shader_normalizes_by_the_amplitude_sum() {
-        let nine = wesl_constant("FBM_NINE_WEIGHT_SUM");
-        let six = wesl_constant("FBM_SIX_WEIGHT_SUM");
+        let nine = constant(NOISE3D, "FBM_NINE_WEIGHT_SUM");
+        let six = constant(NOISE3D, "FBM_SIX_WEIGHT_SUM");
         assert!((nine - noise_weight_sum(NOISE_OCTAVES)).abs() < 1e-9);
         assert!((six - noise_weight_sum(NOISE_LIGHT_OCTAVES)).abs() < 1e-9);
     }
@@ -366,7 +287,7 @@ mod tests {
     #[test]
     fn the_low_octave_rotations_are_orthonormal() {
         for name in ["LOW_OCTAVE_ROT_0", "LOW_OCTAVE_ROT_1"] {
-            let m = wesl_matrix(name);
+            let m = matrix(NOISE3D, name);
             for row in m {
                 assert!((dot(row, row) - 1.0).abs() < 1e-5, "{name} has a non-unit row {row:?}");
             }
@@ -382,6 +303,6 @@ mod tests {
                 determinant(m)
             );
         }
-        assert_ne!(wesl_matrix("LOW_OCTAVE_ROT_0"), wesl_matrix("LOW_OCTAVE_ROT_1"));
+        assert_ne!(matrix(NOISE3D, "LOW_OCTAVE_ROT_0"), matrix(NOISE3D, "LOW_OCTAVE_ROT_1"));
     }
 }

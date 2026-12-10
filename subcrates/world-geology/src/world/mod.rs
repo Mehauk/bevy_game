@@ -70,7 +70,7 @@ impl FlatSpotZone {
 
     pub fn blend_at(&self, x: f32, z: f32) -> f32 {
         let d = Vec2::new(x, z).distance(self.center);
-        bevy_shader_kit::smoothstep(self.outer_radius, self.inner_radius, d) * 0.9
+        bevy_shader_kit::flat_spot_blend(self.inner_radius, self.outer_radius, d)
     }
 }
 

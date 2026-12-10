@@ -1,0 +1,80 @@
+pub(crate) const NOISE3D: &str = include_str!("../shaders/voxel/noise3d.wesl");
+pub(crate) const DENSITY: &str = include_str!("../shaders/voxel/density.wesl");
+
+pub(crate) struct Octave {
+    pub volume: usize,
+    pub position: String,
+    pub amplitude: f32,
+    pub frequency: f32,
+    pub channel: usize,
+}
+
+pub(crate) fn constant(source: &str, name: &str) -> f32 {
+    source
+        .lines()
+        .find(|line| line.contains(name))
+        .unwrap_or_else(|| panic!("{name} is missing from the shader"))
+        .split('=')
+        .nth(1)
+        .expect("an assignment")
+        .trim()
+        .trim_end_matches(';')
+        .parse()
+        .expect("a numeric constant")
+}
+
+pub(crate) fn matrix(source: &str, name: &str) -> [[f32; 3]; 3] {
+    let head = source
+        .find(name)
+        .unwrap_or_else(|| panic!("{name} is missing from the shader"));
+    let open = source[head..]
+        .find("mat3x3<f32>(")
+        .expect("a matrix constructor")
+        + head
+        + "mat3x3<f32>(".len();
+    let close = open + source[open..].find(')').expect("a closed matrix");
+    let entries: Vec<f32> = source[open..close]
+        .split(',')
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .map(|token| token.parse().expect("a matrix entry"))
+        .collect();
+    assert_eq!(entries.len(), 9, "{name} must hold nine scalars");
+    [
+        [entries[0], entries[1], entries[2]],
+        [entries[3], entries[4], entries[5]],
+        [entries[6], entries[7], entries[8]],
+    ]
+}
+
+pub(crate) fn octaves(source: &str, function: &str) -> Vec<Octave> {
+    let start = source
+        .lines()
+        .position(|line| line.contains(&format!("fn {function}")))
+        .unwrap_or_else(|| panic!("{function} is missing from the shader"));
+    let mut octaves = Vec::new();
+    for line in source.lines().skip(start) {
+        if line.trim() == "}" {
+            break;
+        }
+        let Some((lead, call)) = line.split_once("fbm_octave(") else {
+            continue;
+        };
+        let (args, _) = call.split_once(')').expect("a closed call");
+        let mut parts = args.split(',').map(str::trim);
+        octaves.push(Octave {
+            volume: parts.next().expect("a volume")[1..].parse().unwrap(),
+            position: parts.next().expect("a position").to_string(),
+            amplitude: lead
+                .split_whitespace()
+                .rfind(|token| *token != "*")
+                .expect("an amplitude")
+                .trim_end_matches('*')
+                .parse()
+                .unwrap(),
+            frequency: parts.next().expect("a frequency").parse().unwrap(),
+            channel: parts.next().expect("a channel").parse().unwrap(),
+        });
+    }
+    octaves
+}

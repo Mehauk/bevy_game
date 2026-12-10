@@ -14,6 +14,7 @@ pub mod compose;
 pub mod debug;
 pub mod discovery;
 pub mod grid;
+pub mod marching_cubes;
 pub mod params;
 pub mod fft;
 pub mod field;
@@ -38,7 +39,13 @@ pub use clipmap::{
     nested_origin_range, place_clipmap_levels, spawn_clipmap_level,
 };
 pub use grid::WorldGridSpec;
-pub use math::{f16_bits, height_blend_factor, lerp, smoothstep};
+pub use marching_cubes::{
+    NOISE_CHANNELS, NOISE_FREQUENCIES, NOISE_LIGHT_OCTAVES, NOISE_OCTAVES, NOISE_VOLUME_COUNT,
+    NOISE_VOLUME_SIZE, NoiseVolumes, ROTATED_OCTAVES, create_noise_volumes, noise_amplitude,
+    noise_octave_channel, noise_octave_volume, noise_texel_value, noise_volume_image,
+    noise_volume_texels, noise_weight_sum,
+};
+pub use math::{f16_bits, f16_value, height_blend_factor, lerp, smoothstep};
 pub use fft::{
     CHOP_FADE, CHOP_LOOP_PERIOD, CHOP_TILE_SIZE, FftBandConfig, FftBakeReceiver, FftBakedBand,
     FftSwellField, FftWaterTextures, FFT_FRAMES, FFT_RESOLUTION, SWELL_FADE, SWELL_LOOP_PERIOD,

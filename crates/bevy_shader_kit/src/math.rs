@@ -36,6 +36,28 @@ pub fn f16_bits(value: f32) -> u16 {
     sign | (rounded as u16)
 }
 
+pub fn f16_value(bits: u16) -> f32 {
+    let sign = ((bits >> 15) & 1) as u32;
+    let exponent = ((bits >> 10) & 0x1f) as u32;
+    let fraction = (bits & 0x3ff) as u32;
+    let raw = if exponent == 0x1f {
+        (sign << 31) | 0x7f80_0000 | (fraction << 13)
+    } else if exponent != 0 {
+        (sign << 31) | ((exponent + 112) << 23) | (fraction << 13)
+    } else if fraction == 0 {
+        sign << 31
+    } else {
+        let mut normalized = 113i32;
+        let mut mantissa = fraction;
+        while mantissa & 0x400 == 0 {
+            mantissa <<= 1;
+            normalized -= 1;
+        }
+        (sign << 31) | ((normalized as u32) << 23) | ((mantissa & 0x3ff) << 13)
+    };
+    f32::from_bits(raw)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,5 +97,39 @@ mod tests {
         assert_eq!(f16_bits(65504.0), 0x7bff);
         assert_eq!(f16_bits(1.0e-8), 0x0000);
         assert_eq!(f16_bits(f32::INFINITY), 0x7c00);
+    }
+
+    #[test]
+    fn f16_decodes_what_it_encodes() {
+        let exact = [
+            0.0f32,
+            1.0,
+            -1.0,
+            0.5,
+            -2.0,
+            65504.0,
+            0.0009765625,
+            -0.001953125,
+            2f32.powi(-24),
+        ];
+        for value in exact {
+            assert_eq!(f16_value(f16_bits(value)), value, "{value} must survive the round trip");
+        }
+        assert_eq!(f16_value(0x0001), 2f32.powi(-24));
+        assert_eq!(f16_value(0x7c00), f32::INFINITY);
+        assert_eq!(f16_value(0xbc00), -1.0);
+    }
+
+    #[test]
+    fn f16_round_trips_the_unit_interval_to_half_precision() {
+        for step in 0..=2000 {
+            let value = step as f32 / 1000.0 - 1.0;
+            let decoded = f16_value(f16_bits(value));
+            let drift = (decoded - value).abs();
+            assert!(
+                drift <= value.abs() * 6e-4 + 6e-8,
+                "{value} decoded as {decoded}, off by {drift}"
+            );
+        }
     }
 }

@@ -1,8 +1,9 @@
 use bevy::prelude::*;
 use bevy_shader_kit::{
     ClipmapConfig, ClipmapInterior, ClipmapJob, ClipmapLevelParams, ClipmapLevelRoot,
-    ClipmapMaterial, ClipmapMaterialExt, ClipmapProbe, ClipmapUpdateQueue, WorldField,
-    build_clipmap_meshes, create_clipmap_textures, nested_origin_range, spawn_clipmap_level,
+    ClipmapMaterial, ClipmapMaterialExt, ClipmapProbe, ClipmapUpdateQueue, ClimateLut, TerrainPalettes,
+    WorldField, build_clipmap_meshes, create_clipmap_textures, nested_origin_range,
+    spawn_clipmap_level,
 };
 
 use super::GeologyViewer;
@@ -163,6 +164,18 @@ pub fn setup_clipmaps(
         bounds_min: macro_world.spec.bounds_min,
         inv_size: macro_world.spec.inv_size,
     };
+    let palettes = TerrainPalettes::default();
+    let shared = ClipmapMaterialExt {
+        climate: ClimateLut::new(MIN_ELEVATION, MAX_ELEVATION),
+        climate_lut: macro_world.climate.clone(),
+        noise_a: macro_world.noise.textures[0].clone(),
+        noise_b: macro_world.noise.textures[1].clone(),
+        noise_c: macro_world.noise.textures[2].clone(),
+        noise_d: macro_world.noise.textures[3].clone(),
+        land_palette: palettes.land,
+        rock_palette: palettes.rock,
+        ..default()
+    };
     let mut levels = Vec::new();
     let mut handles = Vec::new();
     for level in 0..config.levels {
@@ -175,6 +188,7 @@ pub fn setup_clipmaps(
                 params: level_params(&config, level, Vec2::ZERO, Vec2::ZERO),
                 elevation: textures.elevation[level as usize].clone(),
                 normals: textures.normals[level as usize].clone(),
+                ..shared.clone()
             },
         });
         levels.push(spawn_clipmap_level(

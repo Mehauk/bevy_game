@@ -1,4 +1,4 @@
-use bevy::prelude::Vec2;
+use bevy::{prelude::Vec2, reflect::Reflect, render::render_resource::ShaderType};
 
 pub const CLIMATE_NOISE_OCTAVES: i32 = 3;
 pub const PATCH_WEIGHT: f32 = 0.65;
@@ -8,7 +8,8 @@ pub const RAPID_Y_SEED: f32 = 7.31;
 pub const DEFAULT_NOISE_FREQUENCY: f32 = 0.004;
 pub const DEFAULT_SLOPE_BIAS: f32 = 0.15;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
 pub struct ClimateLut {
     pub elevation_span: Vec2,
     pub noise_frequency: f32,
@@ -22,6 +23,12 @@ impl ClimateLut {
             noise_frequency: DEFAULT_NOISE_FREQUENCY,
             slope_bias: DEFAULT_SLOPE_BIAS,
         }
+    }
+}
+
+impl Default for ClimateLut {
+    fn default() -> Self {
+        Self::new(0.0, 1.0)
     }
 }
 
@@ -171,6 +178,15 @@ mod tests {
         let overhang = climate_blend_u(0.0, 0.0, -1.0, bias);
         assert!(overhang < flat, "an overhang must read lower on the axis than flat ground");
         assert!(overhang >= 0.0, "the axis must clamp rather than wrap");
+    }
+
+    #[test]
+    fn the_uniform_matches_the_shader_struct() {
+        assert_eq!(
+            ClimateLut::min_size().get(),
+            4 * size_of::<f32>() as u64,
+            "the span, frequency and bias must pack into one float4"
+        );
     }
 
     #[test]

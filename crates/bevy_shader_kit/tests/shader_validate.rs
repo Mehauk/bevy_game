@@ -8,6 +8,8 @@ use wesl::error::ResolveError;
 use wesl::syntax::{ModulePath, PathOrigin};
 use wesl::{CompileOptions, Resolver};
 
+const CONSTANTS_STUB: &str = "const MATERIAL_BIND_GROUP: u32 = 1u;\n";
+
 struct KitResolver {
     root: PathBuf,
 }
@@ -30,6 +32,9 @@ impl Resolver for KitResolver {
                 "only the kit package is available to this test".to_string(),
             ));
         };
+        if package.rsplit('/').next().unwrap_or(package) == "constants" {
+            return Ok(Cow::Borrowed(CONSTANTS_STUB));
+        }
         if package.rsplit('/').next().unwrap_or(package) != "bevy_shader_kit" {
             return Err(ResolveError::ModuleNotFound(
                 path.clone(),
@@ -85,6 +90,7 @@ fn validated(libraries: &BTreeMap<String, String>) -> (Vec<String>, Vec<String>)
         imports: true,
         condcomp: true,
         visibility: false,
+        strip: false,
         ..Default::default()
     };
     let mut validator = naga::valid::Validator::new(
@@ -105,14 +111,18 @@ fn validated(libraries: &BTreeMap<String, String>) -> (Vec<String>, Vec<String>)
                 continue;
             }
         };
-        let source = transpiled.to_string();
-        let module = match naga::front::wgsl::parse_str(&source) {
+        let wgsl = transpiled.to_string();
+        let module = match naga::front::wgsl::parse_str(&wgsl) {
             Ok(module) => module,
             Err(error) => {
-                failures.push(format!("{name}\n{}", error.emit_to_string(&source)));
+                failures.push(format!("{name}\n{}", error.emit_to_string(&wgsl)));
                 continue;
             }
         };
+        if source.contains("fn ") && module.functions.is_empty() {
+            failures.push(format!("{name}\nthe transpiled module kept no functions"));
+            continue;
+        }
         if let Err(error) = validator.validate(&module) {
             failures.push(format!("{name}\n{error}"));
         }

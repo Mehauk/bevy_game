@@ -13,6 +13,8 @@ use bevy::{
 
 use crate::clipmap::footprints::{Footprint, interior_fill, ring};
 use crate::clipmap::types::{ClipmapConfig, ClipmapLevelParams};
+use crate::shading::ClimateLut;
+use crate::surface::SurfacePalette;
 
 pub const CLIPMAP_RENDER_SHADER_PATH: &str =
     "embedded://bevy_shader_kit/shaders/clipmap/clipmap_render.wesl";
@@ -26,6 +28,23 @@ pub struct ClipmapMaterialExt {
     #[texture(102)]
     #[sampler(103)]
     pub normals: Handle<Image>,
+    #[uniform(104)]
+    pub climate: ClimateLut,
+    #[texture(105)]
+    #[sampler(106)]
+    pub climate_lut: Handle<Image>,
+    #[texture(107, dimension = "3d")]
+    pub noise_a: Handle<Image>,
+    #[texture(108, dimension = "3d")]
+    pub noise_b: Handle<Image>,
+    #[texture(109, dimension = "3d")]
+    pub noise_c: Handle<Image>,
+    #[texture(110, dimension = "3d")]
+    pub noise_d: Handle<Image>,
+    #[uniform(111)]
+    pub land_palette: SurfacePalette,
+    #[uniform(112)]
+    pub rock_palette: SurfacePalette,
 }
 
 impl Default for ClipmapMaterialExt {
@@ -44,6 +63,14 @@ impl Default for ClipmapMaterialExt {
             },
             elevation: Handle::default(),
             normals: Handle::default(),
+            climate: ClimateLut::default(),
+            climate_lut: Handle::default(),
+            noise_a: Handle::default(),
+            noise_b: Handle::default(),
+            noise_c: Handle::default(),
+            noise_d: Handle::default(),
+            land_palette: SurfacePalette::default(),
+            rock_palette: SurfacePalette::default(),
         }
     }
 }

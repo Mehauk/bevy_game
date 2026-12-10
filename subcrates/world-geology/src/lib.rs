@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use bevy::prelude::*;
-use bevy_shader_kit::WorldGridSpec;
+use bevy_shader_kit::{NoiseVolumes, WorldGridSpec, create_noise_volumes};
 
 pub mod streaming;
 pub mod world;
@@ -23,6 +23,7 @@ pub struct MacroWorld {
     pub control: Handle<Image>,
     pub height: Handle<Image>,
     pub climate: Handle<Image>,
+    pub noise: NoiseVolumes,
     pub spec: WorldGridSpec,
     heights: Arc<Vec<f32>>,
 }
@@ -58,6 +59,7 @@ fn build_macro_world(
         control,
         height,
         climate,
+        noise: create_noise_volumes(config.seeds.control, &mut images),
         spec: control_map::control_spec(CONTROL_RESOLUTION),
         heights: Arc::new(heights),
     });

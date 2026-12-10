@@ -38,7 +38,7 @@ fn noise_wrapped(volume: texture_3d<f32>, index: vec3<i32>, size: i32, channel: 
         noise_mod(index.y, size),
         noise_mod(index.z, size),
     );
-    return noise_channel(textureLoad(volume, vec4<i32>(texel, 0), 0), channel);
+    return noise_channel(textureLoad(volume, texel, 0), channel);
 }
 
 fn sample_noise_3d_exact(volume: texture_3d<f32>, p: vec3<f32>, channel: i32) -> f32 {

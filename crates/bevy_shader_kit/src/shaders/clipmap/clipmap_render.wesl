@@ -8,6 +8,27 @@ import bevy_pbr::render::{
 import package::shaders::clipmap::clipmap_types::{
     ClipmapLevelParams, clipmap_morph_alpha, clipmap_wrap,
 };
+import package::shaders::math::triplanar::{triplanar_coords, triplanar_tangent_bump};
+import package::shaders::shading::climate_lut::{ClimateLut, climate_albedo};
+import package::shaders::shading::rock_detail::{marble_strata, rock_bump, rock_normal_perturbation};
+import package::shaders::surface::cliff::cliff_limestone::cliff_limestone;
+import package::shaders::surface::detail::surface_normal;
+import package::shaders::surface::grass_turf::grass_turf;
+import package::shaders::surface::palette::{SurfacePalette, apply_palette, blend_surfaces};
+
+const CLIPMAP_BUMP_TEXEL_SCALE: f32 = 0.04;
+const CLIPMAP_ROCK_NOISE_SCALE: f32 = 0.004;
+const CLIPMAP_STRATA_SCALE: f32 = 0.02;
+const CLIPMAP_NORMAL_STRENGTH: f32 = 0.22;
+const CLIPMAP_ROCK_SLOPE_LOW: f32 = 0.18;
+const CLIPMAP_ROCK_SLOPE_HIGH: f32 = 0.55;
+const CLIPMAP_SOIL_MIX: f32 = 0.5;
+const CLIPMAP_ROCK_MIX: f32 = 0.85;
+const CLIPMAP_TURF_SCALE: f32 = 2.0;
+const CLIPMAP_STRATA_MIX: f32 = 0.35;
+const CLIPMAP_AO_STRENGTH: f32 = 0.6;
+const CLIPMAP_DETAIL_NEAR: f32 = 120.0;
+const CLIPMAP_DETAIL_FAR: f32 = 900.0;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
 var<uniform> level: ClipmapLevelParams;
@@ -20,6 +41,33 @@ var normal_map: texture_2d<f32>;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(103)
 var normal_sampler: sampler;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(104)
+var<uniform> climate: ClimateLut;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(105)
+var climate_lut: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(106)
+var climate_sampler: sampler;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(107)
+var noise_volume_a: texture_3d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(108)
+var noise_volume_b: texture_3d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(109)
+var noise_volume_c: texture_3d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(110)
+var noise_volume_d: texture_3d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(111)
+var<uniform> land_palette: SurfacePalette;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(112)
+var<uniform> rock_palette: SurfacePalette;
 
 @vertex
 fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
@@ -73,15 +121,47 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let bz = packed.a * 2.0 - 1.0;
     let by = sqrt(max(0.0001, 1.0 - bx * bx - bz * bz));
     let n = normalize(mix(vec3<f32>(fx, fy, fz), vec3<f32>(bx, by, bz), alpha));
-    pbr_input.N = n;
     let slope = 1.0 - n.y;
-    let rock = mix(vec3<f32>(0.34, 0.32, 0.29), vec3<f32>(0.56, 0.53, 0.47), clamp((world.y + 120.0) / 700.0, 0.0, 1.0));
-    let grass = mix(vec3<f32>(0.15, 0.26, 0.11), vec3<f32>(0.34, 0.37, 0.21), clamp(world.y / 420.0, 0.0, 1.0));
-    let snow = vec3<f32>(0.85, 0.87, 0.90);
-    var color = mix(grass, rock, smoothstep(0.12, 0.45, slope));
-    color = mix(color, snow, smoothstep(520.0, 700.0, world.y));
-    color = mix(vec3<f32>(0.20, 0.24, 0.16), color, smoothstep(-8.0, 2.0, world.y));
-    pbr_input.material.base_color = vec4<f32>(color, 1.0);
+    let rock_amount = smoothstep(CLIPMAP_ROCK_SLOPE_LOW, CLIPMAP_ROCK_SLOPE_HIGH, slope);
+    let detail_fade = 1.0 - smoothstep(
+        CLIPMAP_DETAIL_NEAR,
+        CLIPMAP_DETAIL_FAR,
+        length(world.xz - level.viewer_pos),
+    );
+    let coords = triplanar_coords(world, CLIPMAP_BUMP_TEXEL_SCALE);
+    let bump = rock_bump(noise_volume_a, noise_volume_b, noise_volume_c, noise_volume_d, coords);
+    let bumped = mix(n, triplanar_tangent_bump(bump, n), detail_fade);
+    let rock_space = world * CLIPMAP_ROCK_NOISE_SCALE;
+    let strata_space = world * CLIPMAP_STRATA_SCALE;
+    let perturbed = rock_normal_perturbation(
+        noise_volume_a,
+        noise_volume_b,
+        noise_volume_c,
+        noise_volume_d,
+        rock_space,
+        bumped,
+        CLIPMAP_NORMAL_STRENGTH * detail_fade,
+    );
+    let turf = grass_turf(world.xz * CLIPMAP_TURF_SCALE);
+    var stone = cliff_limestone(world, n);
+    stone.tone = mix(
+        stone.tone,
+        marble_strata(noise_volume_a, noise_volume_b, noise_volume_c, noise_volume_d, strata_space),
+        CLIPMAP_STRATA_MIX * detail_fade,
+    );
+    let look = blend_surfaces(
+        apply_palette(turf, land_palette),
+        apply_palette(stone, rock_palette),
+        rock_amount,
+    );
+    pbr_input.N = surface_normal(perturbed, look.detail.normal);
+    let climate_color = climate_albedo(climate_lut, climate_sampler, climate, world, n);
+    pbr_input.material.base_color = vec4<f32>(
+        mix(climate_color, look.albedo, mix(CLIPMAP_SOIL_MIX, CLIPMAP_ROCK_MIX, rock_amount)),
+        1.0,
+    );
+    pbr_input.material.perceptual_roughness = look.roughness;
+    pbr_input.diffuse_occlusion = vec3<f32>(mix(1.0, look.detail.ao, CLIPMAP_AO_STRENGTH));
     out.color = apply_pbr_lighting(pbr_input);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;

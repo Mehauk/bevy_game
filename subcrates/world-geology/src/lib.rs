@@ -25,6 +25,7 @@ pub struct MacroWorld {
     pub climate: Handle<Image>,
     pub noise: NoiseVolumes,
     pub spec: WorldGridSpec,
+    pub control_sampler: streaming::voxel::ControlSampler,
     heights: Arc<Vec<f32>>,
 }
 
@@ -50,7 +51,7 @@ fn build_macro_world(
     config: Res<SkyrimWorldConfig>,
 ) {
     let heights = control_map::build_macro_height(&config, CONTROL_RESOLUTION);
-    let control_texels = control_map::build_control_map(&config, CONTROL_RESOLUTION);
+    let control_texels = Arc::new(control_map::build_control_map(&config, CONTROL_RESOLUTION));
     let climate_texels = control_map::build_climate_lut(&config);
     let height = images.add(control_map::macro_height_image(&heights, CONTROL_RESOLUTION));
     let control = images.add(control_map::control_map_image(&control_texels, CONTROL_RESOLUTION));
@@ -61,6 +62,7 @@ fn build_macro_world(
         climate,
         noise: create_noise_volumes(config.seeds.control, &mut images),
         spec: control_map::control_spec(CONTROL_RESOLUTION),
+        control_sampler: streaming::voxel::control_sampler(Arc::clone(&control_texels)),
         heights: Arc::new(heights),
     });
 }

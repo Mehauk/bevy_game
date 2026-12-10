@@ -11,12 +11,70 @@ use wesl::{CompileOptions, Resolver};
 const CONSTANTS_STUB: &str = "const MATERIAL_BIND_GROUP: u32 = 1u;\n";
 
 const FORWARD_IO_STUB: &str = "\
+struct Vertex {
+    @builtin(instance_index) instance_index: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) uv_b: vec2<f32>,
+    @location(4) tangent: vec4<f32>,
+    @location(5) color: vec4<f32>,
+}
+
+struct UncompressedVertex {
+    @builtin(instance_index) instance_index: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) uv_b: vec2<f32>,
+    @location(4) tangent: vec4<f32>,
+    @location(5) color: vec4<f32>,
+}
+
+fn decompress_vertex(vertex_in: Vertex, instance_index: u32) -> UncompressedVertex {
+    return UncompressedVertex(
+        instance_index,
+        vertex_in.position,
+        vertex_in.normal,
+        vertex_in.uv,
+        vertex_in.uv_b,
+        vertex_in.tangent,
+        vertex_in.color,
+    );
+}
+
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) uv_b: vec2<f32>,
+    @location(4) world_tangent: vec4<f32>,
+    @location(5) color: vec4<f32>,
 }
 
 struct FragmentOutput {
     @location(0) color: vec4<f32>,
+}
+";
+
+const MESH_FUNCTIONS_STUB: &str = "\
+fn get_world_from_local(instance_index: u32) -> mat4x4<f32> {
+    return mat4x4<f32>(vec4<f32>(1.0, 0.0, 0.0, 0.0), vec4<f32>(0.0, 1.0, 0.0, 0.0), vec4<f32>(0.0, 0.0, 1.0, 0.0), vec4<f32>(0.0, 0.0, 0.0, 1.0));
+}
+
+fn mesh_position_local_to_world(model: mat4x4<f32>, position: vec4<f32>) -> vec4<f32> {
+    return model * position;
+}
+";
+
+const VIEW_TRANSFORMATIONS_STUB: &str = "\
+fn position_world_to_clip(world_position: vec3<f32>) -> vec4<f32> {
+    return vec4<f32>(world_position, 1.0);
+}
+
+fn depth_ndc_to_view_z(depth_ndc: f32) -> f32 {
+    return depth_ndc;
 }
 ";
 
@@ -67,14 +125,20 @@ fn main_pass_post_lighting_processing(input: PbrInput, color: vec4<f32>) -> vec4
 }
 ";
 
+const STUBS: [(&str, &str); 6] = [
+    ("constants", CONSTANTS_STUB),
+    ("bevy_pbr::render::forward_io", FORWARD_IO_STUB),
+    ("bevy_pbr::render::mesh_functions", MESH_FUNCTIONS_STUB),
+    ("bevy_pbr::render::view_transformations", VIEW_TRANSFORMATIONS_STUB),
+    ("bevy_pbr::render::pbr_fragment", PBR_FRAGMENT_STUB),
+    ("bevy_pbr::render::pbr_functions", PBR_FUNCTIONS_STUB),
+];
+
 fn stub(module: &str) -> Option<&'static str> {
-    match module {
-        "constants" => Some(CONSTANTS_STUB),
-        "bevy_pbr::render::forward_io" => Some(FORWARD_IO_STUB),
-        "bevy_pbr::render::pbr_fragment" => Some(PBR_FRAGMENT_STUB),
-        "bevy_pbr::render::pbr_functions" => Some(PBR_FUNCTIONS_STUB),
-        _ => None,
-    }
+    STUBS
+        .iter()
+        .find(|(name, _)| *name == module)
+        .map(|(_, source)| *source)
 }
 
 fn canonical(package: &str) -> &str {
@@ -176,23 +240,65 @@ fn library_path(name: &str) -> ModulePath {
     ModulePath::new(PathOrigin::Package("bevy_shader_kit".to_string()), components)
 }
 
-fn stubbable(source: &str) -> bool {
-    source.lines().all(|line| {
-        let line = line.trim();
-        if !line.starts_with("import ") {
-            return true;
+fn stubbed_or_kit(module: &str) -> bool {
+    let module = module.trim_matches(':');
+    module == "constants"
+        || module.starts_with("package::shaders::")
+        || STUBS
+            .iter()
+            .any(|(name, _)| module == *name || module.starts_with(&format!("{name}::")))
+}
+
+fn import_statements(source: &str) -> Vec<String> {
+    source
+        .split(';')
+        .filter_map(|chunk| {
+            let flat = chunk.split_whitespace().collect::<Vec<_>>().join(" ");
+            let at = flat.find("import ")?;
+            Some(flat[at..].to_string())
+        })
+        .collect()
+}
+
+fn top_level_items(group: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut depth = 0i32;
+    let mut current = String::new();
+    for character in group.chars() {
+        match character {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                items.push(std::mem::take(&mut current));
+                continue;
+            }
+            _ => {}
         }
-        let module = line["import ".len()..]
-            .trim()
-            .trim_end_matches(';')
-            .split("::")
-            .take(3)
-            .collect::<Vec<_>>()
-            .join("::");
-        line.starts_with("import package::shaders::")
-            || line.starts_with("import constants::")
-            || stub(&module).is_some()
-    })
+        current.push(character);
+    }
+    if !current.trim().is_empty() {
+        items.push(current);
+    }
+    items
+}
+
+fn import_is_stubbable(statement: &str) -> bool {
+    let body = statement.trim_start_matches("import").trim();
+    let Some((prefix, group)) = body.split_once('{') else {
+        return stubbed_or_kit(body);
+    };
+    let prefix = prefix.trim().trim_end_matches(':');
+    let items_ok = top_level_items(group.trim_end_matches('}')).iter().all(|item| {
+        let head = item.split(['{', ':']).next().unwrap_or_default().trim();
+        stubbed_or_kit(&format!("{prefix}::{head}"))
+    });
+    items_ok || stubbed_or_kit(prefix)
+}
+
+fn stubbable(source: &str) -> bool {
+    import_statements(source)
+        .iter()
+        .all(|statement| import_is_stubbable(statement))
 }
 
 #[test]
@@ -211,17 +317,23 @@ fn every_landside_entry_point_transpiles() {
     };
 
     let mut failures = Vec::new();
-    let mut checked = 0;
+    let mut checked = Vec::new();
     for (name, source) in &files {
         if !is_entry_point(source) || !stubbable(source) {
             continue;
         }
-        checked += 1;
+        checked.push(name.clone());
         if let Err(error) = wesl::compile(&library_path(name), &options, &resolver) {
             failures.push(format!("{name}\n{}", error.diagnostic().render_plain()));
         }
     }
-    assert!(checked > 0, "no entry points were checked");
+    for expected in ["clipmap/clipmap_render", "voxel/voxel_render"] {
+        assert!(
+            checked.iter().any(|name| name == expected),
+            "{expected} was skipped; checked {checked:?}"
+        );
+    }
+    assert!(!checked.is_empty(), "no entry points were checked");
     assert!(
         failures.is_empty(),
         "{} entry points failed to transpile:\n\n{}",

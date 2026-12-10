@@ -8,27 +8,9 @@ import bevy_pbr::render::{
 import package::shaders::clipmap::clipmap_types::{
     ClipmapLevelParams, clipmap_morph_alpha, clipmap_wrap,
 };
-import package::shaders::math::triplanar::{triplanar_coords, triplanar_tangent_bump};
-import package::shaders::shading::climate_lut::{ClimateLut, climate_albedo};
-import package::shaders::shading::rock_detail::{marble_strata, rock_bump, rock_normal_perturbation};
-import package::shaders::surface::cliff::cliff_limestone::cliff_limestone;
-import package::shaders::surface::detail::surface_normal;
-import package::shaders::surface::grass_turf::grass_turf;
-import package::shaders::surface::palette::{SurfacePalette, apply_palette, blend_surfaces};
-
-const CLIPMAP_BUMP_TEXEL_SCALE: f32 = 0.04;
-const CLIPMAP_ROCK_NOISE_SCALE: f32 = 0.004;
-const CLIPMAP_STRATA_SCALE: f32 = 0.02;
-const CLIPMAP_NORMAL_STRENGTH: f32 = 0.22;
-const CLIPMAP_ROCK_SLOPE_LOW: f32 = 0.18;
-const CLIPMAP_ROCK_SLOPE_HIGH: f32 = 0.55;
-const CLIPMAP_SOIL_MIX: f32 = 0.5;
-const CLIPMAP_ROCK_MIX: f32 = 0.85;
-const CLIPMAP_TURF_SCALE: f32 = 2.0;
-const CLIPMAP_STRATA_MIX: f32 = 0.35;
-const CLIPMAP_AO_STRENGTH: f32 = 0.6;
-const CLIPMAP_DETAIL_NEAR: f32 = 120.0;
-const CLIPMAP_DETAIL_FAR: f32 = 900.0;
+import package::shaders::shading::climate_lut::ClimateLut;
+import package::shaders::shading::terrain_shade::{terrain_detail_fade, terrain_surface_shade};
+import package::shaders::surface::palette::SurfacePalette;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
 var<uniform> level: ClipmapLevelParams;
@@ -121,47 +103,26 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let bz = packed.a * 2.0 - 1.0;
     let by = sqrt(max(0.0001, 1.0 - bx * bx - bz * bz));
     let n = normalize(mix(vec3<f32>(fx, fy, fz), vec3<f32>(bx, by, bz), alpha));
-    let slope = 1.0 - n.y;
-    let rock_amount = smoothstep(CLIPMAP_ROCK_SLOPE_LOW, CLIPMAP_ROCK_SLOPE_HIGH, slope);
-    let detail_fade = 1.0 - smoothstep(
-        CLIPMAP_DETAIL_NEAR,
-        CLIPMAP_DETAIL_FAR,
-        length(world.xz - level.viewer_pos),
-    );
-    let coords = triplanar_coords(world, CLIPMAP_BUMP_TEXEL_SCALE);
-    let bump = rock_bump(noise_volume_a, noise_volume_b, noise_volume_c, noise_volume_d, coords);
-    let bumped = mix(n, triplanar_tangent_bump(bump, n), detail_fade);
-    let rock_space = world * CLIPMAP_ROCK_NOISE_SCALE;
-    let strata_space = world * CLIPMAP_STRATA_SCALE;
-    let perturbed = rock_normal_perturbation(
+    let detail_fade = terrain_detail_fade(length(world.xz - level.viewer_pos));
+    let shade = terrain_surface_shade(
         noise_volume_a,
         noise_volume_b,
         noise_volume_c,
         noise_volume_d,
-        rock_space,
-        bumped,
-        CLIPMAP_NORMAL_STRENGTH * detail_fade,
-    );
-    let turf = grass_turf(world.xz * CLIPMAP_TURF_SCALE);
-    var stone = cliff_limestone(world, n);
-    stone.tone = mix(
-        stone.tone,
-        marble_strata(noise_volume_a, noise_volume_b, noise_volume_c, noise_volume_d, strata_space),
-        CLIPMAP_STRATA_MIX * detail_fade,
-    );
-    let look = blend_surfaces(
-        apply_palette(turf, land_palette),
-        apply_palette(stone, rock_palette),
-        rock_amount,
-    );
-    pbr_input.N = surface_normal(perturbed, look.detail.normal);
-    let climate_color = climate_albedo(climate_lut, climate_sampler, climate, world, n);
-    pbr_input.material.base_color = vec4<f32>(
-        mix(climate_color, look.albedo, mix(CLIPMAP_SOIL_MIX, CLIPMAP_ROCK_MIX, rock_amount)),
+        climate,
+        climate_lut,
+        climate_sampler,
+        land_palette,
+        rock_palette,
+        world,
+        n,
+        detail_fade,
         1.0,
     );
-    pbr_input.material.perceptual_roughness = look.roughness;
-    pbr_input.diffuse_occlusion = vec3<f32>(mix(1.0, look.detail.ao, CLIPMAP_AO_STRENGTH));
+    pbr_input.N = shade.normal;
+    pbr_input.material.base_color = vec4<f32>(shade.albedo, 1.0);
+    pbr_input.material.perceptual_roughness = shade.roughness;
+    pbr_input.diffuse_occlusion = vec3<f32>(shade.occlusion);
     out.color = apply_pbr_lighting(pbr_input);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;

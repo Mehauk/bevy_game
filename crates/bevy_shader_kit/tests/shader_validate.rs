@@ -222,6 +222,7 @@ fn every_self_contained_library_validates_as_wgsl() {
         "voxel/density",
         "voxel/ao",
         "voxel/collision",
+        "shading/terrain_shade",
     ] {
         assert!(
             checked.iter().any(|name| name == expected),

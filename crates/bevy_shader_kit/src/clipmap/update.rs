@@ -30,6 +30,10 @@ pub const CLIPMAP_UPSAMPLE_SHADER_PATH: &str =
 pub const CLIPMAP_NORMALS_SHADER_PATH: &str =
     "embedded://bevy_shader_kit/shaders/clipmap/clipmap_normals.wesl";
 
+pub fn kobbelt_midpoint(p0: f32, p1: f32, p2: f32, p3: f32) -> f32 {
+    (-p0 + 9.0 * p1 + 9.0 * p2 - p3) * (1.0 / 16.0)
+}
+
 const WORKGROUP: u32 = 8;
 const MAX_JOBS_PER_FRAME: usize = 48;
 const PROBE_BYTES: u64 = 256;
@@ -39,8 +43,6 @@ const JOB_LIFETIME: u64 = 8;
 #[derive(Clone, Debug)]
 pub struct ClipmapJob {
     pub level: u32,
-    pub grid_origin: IVec2,
-    pub coarse_origin: IVec2,
     pub rect: IVec4,
     pub direct: bool,
     pub spacing: f32,
@@ -348,8 +350,6 @@ fn run_job(
 
     let normal_size = config.n * 2;
     let params = ClipmapUpdateParams {
-        grid_origin: job.grid_origin,
-        coarse_origin: job.coarse_origin,
         rect: job.rect,
         level: job.level,
         direct: job.direct as u32,
@@ -386,10 +386,8 @@ fn run_job(
         [groups_for(job.rect.z as u32), groups_for(job.rect.w as u32)],
     );
 
-    let x0 = (job.rect.x * 2).clamp(0, normal_size as i32);
-    let y0 = (job.rect.y * 2).clamp(0, normal_size as i32);
-    let w = (job.rect.z * 2).min(normal_size as i32 - x0).max(0);
-    let h = (job.rect.w * 2).min(normal_size as i32 - y0).max(0);
+    let w = job.rect.z * 2;
+    let h = job.rect.w * 2;
     if w == 0 || h == 0 {
         keepalive.push((frame, update_buffer));
         return;
@@ -400,9 +398,7 @@ fn run_job(
         job.spacing
     };
     let normal_params = ClipmapNormalParams {
-        grid_origin: job.grid_origin,
-        coarse_origin: job.coarse_origin,
-        rect: IVec4::new(x0, y0, w, h),
+        rect: IVec4::new(job.rect.x * 2, job.rect.y * 2, w, h),
         spacing: job.spacing,
         coarse_spacing,
         normal_size: normal_size as f32,
@@ -596,5 +592,29 @@ impl Plugin for ClipmapUpdatePlugin {
                     .in_set(RenderSystems::PrepareResources)
                     .chain(),
             );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kobbelt_midpoint;
+
+    fn error_for(f: impl Fn(f32) -> f32) -> f32 {
+        kobbelt_midpoint(f(-1.0), f(0.0), f(1.0), f(2.0)) - f(0.5)
+    }
+
+    #[test]
+    fn the_stencil_weights_sum_to_one() {
+        let weights = [-1.0 / 16.0, 9.0 / 16.0, 9.0 / 16.0, -1.0 / 16.0];
+        assert!((weights.iter().sum::<f32>() - 1.0).abs() < 1e-6);
+        assert!((kobbelt_midpoint(2.0, 2.0, 2.0, 2.0) - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_stencil_is_exact_on_ramps_up_to_cubic() {
+        assert!(error_for(|t| 3.0 - 2.0 * t).abs() < 1e-6);
+        assert!(error_for(|t| 1.0 + 2.0 * t - 4.0 * t * t).abs() < 1e-6);
+        assert!(error_for(|t| 0.5 - t + t * t + 3.0 * t * t * t).abs() < 1e-6);
+        assert!(error_for(|t| t * t * t * t).abs() > 0.1);
     }
 }

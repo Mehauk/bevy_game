@@ -23,13 +23,11 @@ pub struct ClipmapLevelParams {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, ShaderType)]
 pub struct ClipmapUpdateParams {
-    pub grid_origin: IVec2,
-    pub coarse_origin: IVec2,
     pub rect: IVec4,
-    pub level: u32,
-    pub direct: u32,
     pub texture_size: u32,
     pub normal_size: u32,
+    pub level: u32,
+    pub direct: u32,
     pub spacing: f32,
     pub residual_gain: f32,
     pub pad: Vec2,
@@ -40,8 +38,6 @@ pub struct ClipmapUpdateParams {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, ShaderType)]
 pub struct ClipmapNormalParams {
-    pub grid_origin: IVec2,
-    pub coarse_origin: IVec2,
     pub rect: IVec4,
     pub spacing: f32,
     pub coarse_spacing: f32,
@@ -104,6 +100,12 @@ mod tests {
     fn the_update_uniform_stays_16_byte_aligned() {
         assert_eq!(ClipmapUpdateParams::min_size().get() % 16, 0);
         assert_eq!(ClipmapNormalParams::min_size().get() % 16, 0);
+    }
+
+    #[test]
+    fn the_uniforms_hold_only_what_absolute_indexing_needs() {
+        assert_eq!(ClipmapUpdateParams::min_size().get(), 80);
+        assert_eq!(ClipmapNormalParams::min_size().get(), 32);
     }
 
     #[test]

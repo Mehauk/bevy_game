@@ -5,6 +5,7 @@ pub mod update;
 
 use bevy::{
     asset::RenderAssetUsages,
+    image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     pbr::MaterialPlugin,
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
@@ -24,7 +25,7 @@ pub use types::{
 };
 pub use update::{
     CLIPMAP_NORMALS_SHADER_PATH, CLIPMAP_UPSAMPLE_SHADER_PATH, ClipmapJob, ClipmapProbe,
-    ClipmapUpdatePlugin, ClipmapUpdateQueue,
+    ClipmapUpdatePlugin, ClipmapUpdateQueue, kobbelt_midpoint,
 };
 
 pub fn elevation_image(config: &ClipmapConfig) -> Image {
@@ -56,6 +57,15 @@ pub fn normals_image(config: &ClipmapConfig) -> Image {
         RenderAssetUsages::RENDER_WORLD,
     );
     image.texture_descriptor.usage |= TextureUsages::STORAGE_BINDING;
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        address_mode_w: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        ..default()
+    });
     image
 }
 
@@ -141,6 +151,16 @@ mod tests {
         assert_eq!(image.texture_descriptor.format, TextureFormat::Rg32Float);
         assert!(!image.texture_descriptor.usage.contains(TextureUsages::STORAGE_BINDING));
         assert!(image.data.expect("the zero fill is materialized").iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn the_normal_texture_wraps_like_the_elevation_grid() {
+        let image = normals_image(&config());
+        let ImageSampler::Descriptor(descriptor) = &image.sampler else {
+            panic!("the normal map is sampled by uv, so it needs an explicit descriptor");
+        };
+        assert_eq!(descriptor.address_mode_u, ImageAddressMode::Repeat);
+        assert_eq!(descriptor.address_mode_v, ImageAddressMode::Repeat);
     }
 
     #[test]

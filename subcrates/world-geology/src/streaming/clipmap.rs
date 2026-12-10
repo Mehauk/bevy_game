@@ -69,32 +69,33 @@ pub fn nested_level_origin(centered: IVec2, coarser: IVec2, n: u32) -> IVec2 {
     )
 }
 
-pub fn axis_strip(delta: i32, n: u32) -> Option<(i32, i32)> {
-    let width = delta.unsigned_abs();
-    if width == 0 {
+pub fn axis_strip(old: i32, new: i32, n: u32) -> Option<(i32, i32)> {
+    let delta = new - old;
+    if delta == 0 {
         return None;
     }
-    if width >= n {
-        return Some((0, n as i32));
+    let width = delta.unsigned_abs() as i32;
+    if width >= n as i32 {
+        return Some((new, n as i32));
     }
     if delta > 0 {
-        Some((n as i32 - width as i32, width as i32))
+        Some((old + n as i32, width))
     } else {
-        Some((0, width as i32))
+        Some((new, width))
     }
 }
 
 pub fn dirty_rects(old: IVec2, new: IVec2, n: u32) -> Vec<IVec4> {
-    let width = n as i32;
-    let x_strip = axis_strip(new.x - old.x, n);
-    let z_strip = axis_strip(new.y - old.y, n);
-    let whole = vec![IVec4::new(0, 0, width, width)];
+    let side = n as i32;
+    let x_strip = axis_strip(old.x, new.x, n);
+    let z_strip = axis_strip(old.y, new.y, n);
+    let whole = vec![IVec4::new(new.x, new.y, side, side)];
     match (x_strip, z_strip) {
         (None, None) => Vec::new(),
-        (Some((x, w)), None) if w < width => vec![IVec4::new(x, 0, w, width)],
-        (None, Some((z, h))) if h < width => vec![IVec4::new(0, z, width, h)],
-        (Some((x, w)), Some((z, h))) if w < width && h < width => {
-            vec![IVec4::new(x, 0, w, width), IVec4::new(0, z, width, h)]
+        (Some((x, w)), None) if w < side => vec![IVec4::new(x, new.y, w, side)],
+        (None, Some((z, h))) if h < side => vec![IVec4::new(new.x, z, side, h)],
+        (Some((x, w)), Some((z, h))) if w < side && h < side => {
+            vec![IVec4::new(x, new.y, w, side), IVec4::new(new.x, z, side, h)]
         }
         _ => whole,
     }
@@ -111,11 +112,12 @@ pub fn level_is_direct(level: u32, levels: u32) -> bool {
     level >= DIRECT_LEVELS_FROM || level + 1 >= levels
 }
 
-pub fn probe_texel(viewer: Vec2, spacing: f32, origin: IVec2, n: u32) -> IVec2 {
+pub fn probe_texel(viewer: Vec2, spacing: f32, n: u32) -> IVec2 {
     let at = (viewer / spacing).round();
+    let side = n as i32;
     IVec2::new(
-        (at.x as i32 - origin.x).rem_euclid(n as i32),
-        (at.y as i32 - origin.y).rem_euclid(n as i32),
+        (at.x as i32).rem_euclid(side),
+        (at.y as i32).rem_euclid(side),
     )
 }
 
@@ -226,18 +228,15 @@ pub fn stream_clipmaps(
             Some(coarse) => nested_level_origin(centered, coarse, n),
             None => centered,
         };
-        let coarse_origin = coarser.unwrap_or(origin);
         coarser = Some(origin);
         let rects = if rig.primed[index] {
             dirty_rects(rig.origins[index], origin, n)
         } else {
-            vec![IVec4::new(0, 0, n as i32, n as i32)]
+            vec![IVec4::new(origin.x, origin.y, n as i32, n as i32)]
         };
         for rect in rects {
             queue.push(ClipmapJob {
                 level,
-                grid_origin: origin,
-                coarse_origin,
                 rect,
                 direct: level_is_direct(level, config.levels),
                 spacing,
@@ -277,8 +276,7 @@ pub fn stream_clipmaps(
         });
     }
     if rig.frame.is_multiple_of(PROBE_INTERVAL) {
-        let level = min_active as usize;
-        let texel = probe_texel(viewer_xz, config.spacing(min_active), rig.origins[level], n);
+        let texel = probe_texel(viewer_xz, config.spacing(min_active), n);
         probe.request_height(min_active, texel);
     }
 }
@@ -287,6 +285,7 @@ pub fn stream_clipmaps(
 mod tests {
     use super::*;
     use bevy_shader_kit::hole_bounds;
+    use std::collections::HashSet;
 
     #[test]
     fn level_origins_are_even_and_centered_on_the_viewer() {
@@ -356,33 +355,64 @@ mod tests {
     #[test]
     fn a_positive_step_dirties_the_far_edge() {
         let rects = dirty_rects(IVec2::new(100, 100), IVec2::new(102, 100), CLIPMAP_N);
-        assert_eq!(rects, vec![IVec4::new(253, 0, 2, 255)]);
+        assert_eq!(rects, vec![IVec4::new(355, 100, 2, 255)]);
     }
 
     #[test]
     fn a_negative_step_dirties_the_near_edge() {
         let rects = dirty_rects(IVec2::new(100, 100), IVec2::new(100, 96), CLIPMAP_N);
-        assert_eq!(rects, vec![IVec4::new(0, 0, 255, 4)]);
+        assert_eq!(rects, vec![IVec4::new(100, 96, 255, 4)]);
     }
 
     #[test]
     fn a_diagonal_step_dirties_an_l_shape() {
-        let rects = dirty_rects(IVec2::new(100, 100), IVec2::new(104, 96), CLIPMAP_N);
-        assert_eq!(rects, vec![IVec4::new(251, 0, 4, 255), IVec4::new(0, 0, 255, 4)]);
-        assert!(
-            rects
-                .iter()
-                .all(|rect| rect.x + rect.z <= 255 && rect.y + rect.w <= 255)
+        let new = IVec2::new(104, 96);
+        let rects = dirty_rects(IVec2::new(100, 100), new, CLIPMAP_N);
+        assert_eq!(
+            rects,
+            vec![IVec4::new(355, 96, 4, 255), IVec4::new(104, 96, 255, 4)]
         );
+        assert!(rects.iter().all(|rect| {
+            rect.x >= new.x
+                && rect.x + rect.z <= new.x + 255
+                && rect.y >= new.y
+                && rect.y + rect.w <= new.y + 255
+        }));
     }
 
     #[test]
     fn a_jump_wider_than_the_window_refills_everything() {
         assert_eq!(
             dirty_rects(IVec2::ZERO, IVec2::new(600, 0), CLIPMAP_N),
-            vec![IVec4::new(0, 0, 255, 255)]
+            vec![IVec4::new(600, 0, 255, 255)]
         );
-        assert_eq!(axis_strip(-1000, CLIPMAP_N), Some((0, 255)));
+        assert_eq!(axis_strip(0, -1000, CLIPMAP_N), Some((-1000, 255)));
+    }
+
+    fn cells(rect: IVec4) -> HashSet<(i32, i32)> {
+        (0..rect.z)
+            .flat_map(|x| (0..rect.w).map(move |z| (rect.x + x, rect.y + z)))
+            .collect()
+    }
+
+    #[test]
+    fn dirty_rects_rewrite_exactly_the_cells_that_enter_the_window() {
+        let mut origin = IVec2::new(-1000, 400);
+        let steps = [(0, 3), (1, -2), (2, 0), (5, 7), (-3, -11), (120, 1), (-1, 0)];
+        let side = CLIPMAP_N as i32;
+        for (dx, dz) in steps.into_iter().cycle().take(40) {
+            let next = IVec2::new(origin.x + dx, origin.y + dz);
+            let needed = cells(IVec4::new(next.x, next.y, side, side))
+                .difference(&cells(IVec4::new(origin.x, origin.y, side, side)))
+                .copied()
+                .collect::<HashSet<_>>();
+            let written = dirty_rects(origin, next, CLIPMAP_N)
+                .iter()
+                .flat_map(|rect| cells(*rect))
+                .collect::<HashSet<_>>();
+            assert_eq!(written, needed, "{origin:?} -> {next:?}");
+            origin = next;
+        }
     }
 
     #[test]
@@ -404,13 +434,14 @@ mod tests {
 
     #[test]
     fn the_probe_texel_wraps_into_the_window() {
+        assert_eq!(probe_texel(Vec2::ZERO, 1.0, CLIPMAP_N), IVec2::ZERO);
         assert_eq!(
-            probe_texel(Vec2::ZERO, 1.0, IVec2::ZERO, CLIPMAP_N),
-            IVec2::ZERO
+            probe_texel(Vec2::new(-1.0, 0.0), 1.0, CLIPMAP_N),
+            IVec2::new(254, 0)
         );
         assert_eq!(
-            probe_texel(Vec2::new(-1.0, 0.0), 1.0, IVec2::ZERO, CLIPMAP_N),
-            IVec2::new(254, 0)
+            probe_texel(Vec2::new(255.0, 510.0), 1.0, CLIPMAP_N),
+            IVec2::ZERO
         );
     }
 }

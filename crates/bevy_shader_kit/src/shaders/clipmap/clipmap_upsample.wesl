@@ -19,7 +19,7 @@ var<uniform> params: ClipmapUpdateParams;
 
 fn coarse_at(cx: i32, cz: i32) -> f32 {
     let n = i32(params.texture_size);
-    let texel = clipmap_wrap(vec2<i32>(cx, cz), params.coarse_origin, n);
+    let texel = clipmap_wrap(vec2<i32>(cx, cz), n);
     return textureLoad(elevation_coarse, texel, 0).r;
 }
 
@@ -41,8 +41,7 @@ fn upsample_clipmap(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= u32(params.rect.z) || gid.y >= u32(params.rect.w)) {
         return;
     }
-    let fine = vec2<i32>(params.rect.x + i32(gid.x), params.rect.y + i32(gid.y));
-    let absolute = params.grid_origin + fine;
+    let absolute = vec2<i32>(params.rect.x + i32(gid.x), params.rect.y + i32(gid.y));
     let world = vec2<f32>(f32(absolute.x), f32(absolute.y)) * params.spacing;
     var zf: f32 = 0.0;
     var zc: f32 = 0.0;
@@ -78,5 +77,6 @@ fn upsample_clipmap(@builtin(global_invocation_id) gid: vec3<u32>) {
         let detail = (value_noise_2d(world / (params.spacing * 4.0)) - 0.5) * 2.0;
         zf = zf + detail * control.g * params.spacing * params.residual_gain;
     }
-    textureStore(elevation_out, vec2<u32>(vec2<i32>(fine.x, fine.y)), vec4<f32>(zf, zc - zf, 0.0, 0.0));
+    let texel = clipmap_wrap(absolute, i32(params.texture_size));
+    textureStore(elevation_out, vec2<u32>(u32(texel.x), u32(texel.y)), vec4<f32>(zf, zc - zf, 0.0, 0.0));
 }

@@ -5,7 +5,9 @@ import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
-import package::shaders::clipmap::clipmap_types::{ClipmapLevelParams, clipmap_morph_alpha};
+import package::shaders::clipmap::clipmap_types::{
+    ClipmapLevelParams, clipmap_morph_alpha, clipmap_wrap,
+};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
 var<uniform> level: ClipmapLevelParams;
@@ -29,7 +31,9 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
         vec4<f32>(vertex.position, 1.0),
     );
     let grid = vec2<i32>(vec2<f32>(round(vertex.position.x), round(vertex.position.z)));
-    let elevation = textureLoad(elevation_map, grid, 0);
+    let origin = vec2<i32>(round(level.scale_factor.zw / vec2<f32>(level.spacing)));
+    let texel = clipmap_wrap(grid + origin, i32(level.texture_size));
+    let elevation = textureLoad(elevation_map, texel, 0);
     let alpha = clipmap_morph_alpha(level, world.xz);
     var y = elevation.r + alpha * elevation.g;
     if (vertex.position.y < 0.0) {
@@ -58,11 +62,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     var pbr_input = pbr_input_from_standard_material(in, front);
     let world = in.world_position.xyz;
     let alpha = clipmap_morph_alpha(level, world.xz);
-    let origin = level.scale_factor.zw;
+    let period = level.spacing * level.texture_size;
     let half_texel = 0.5 / level.normal_size;
-    let uv = (world.xz - origin) / (level.spacing * level.texture_size) + vec2<f32>(half_texel, half_texel);
-    let clamped = clamp(uv, vec2<f32>(half_texel, half_texel), vec2<f32>(1.0 - half_texel, 1.0 - half_texel));
-    let packed = textureSample(normal_map, normal_sampler, clamped);
+    let uv = fract(world.xz / period) + vec2<f32>(half_texel, half_texel);
+    let packed = textureSample(normal_map, normal_sampler, uv);
     let fx = packed.r * 2.0 - 1.0;
     let fz = packed.g * 2.0 - 1.0;
     let fy = sqrt(max(0.0001, 1.0 - fx * fx - fz * fz));

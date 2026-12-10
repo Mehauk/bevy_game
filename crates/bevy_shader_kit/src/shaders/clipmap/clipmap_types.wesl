@@ -13,13 +13,11 @@ struct ClipmapLevelParams {
 }
 
 struct ClipmapUpdateParams {
-    grid_origin: vec2<i32>,
-    coarse_origin: vec2<i32>,
     rect: vec4<i32>,
-    level: u32,
-    direct: u32,
     texture_size: u32,
     normal_size: u32,
+    level: u32,
+    direct: u32,
     spacing: f32,
     residual_gain: f32,
     pad: vec2<f32>,
@@ -28,8 +26,6 @@ struct ClipmapUpdateParams {
 }
 
 struct ClipmapNormalParams {
-    grid_origin: vec2<i32>,
-    coarse_origin: vec2<i32>,
     rect: vec4<i32>,
     spacing: f32,
     coarse_spacing: f32,
@@ -41,11 +37,8 @@ fn clipmap_mod(value: i32, size: i32) -> i32 {
     return ((value % size) + size) % size;
 }
 
-fn clipmap_wrap(index: vec2<i32>, origin: vec2<i32>, size: i32) -> vec2<i32> {
-    return vec2<i32>(
-        clipmap_mod(index.x - origin.x, size),
-        clipmap_mod(index.y - origin.y, size),
-    );
+fn clipmap_wrap(index: vec2<i32>, size: i32) -> vec2<i32> {
+    return vec2<i32>(clipmap_mod(index.x, size), clipmap_mod(index.y, size));
 }
 
 fn clipmap_morph_alpha(params: ClipmapLevelParams, world_xz: vec2<f32>) -> f32 {

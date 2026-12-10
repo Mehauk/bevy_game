@@ -491,6 +491,7 @@ impl IndicesPass {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::marching_cubes::ao::{AO_LONG_SCALE, AO_SHORT_SCALE};
     use crate::marching_cubes::constants::CELLS_PER_AXIS;
     use crate::marching_cubes::pool::THREADS_PER_WORKGROUP;
     use crate::wesl_probe::{
@@ -587,8 +588,18 @@ mod tests {
     fn the_ambient_occlusion_covers_thirty_two_rays() {
         assert!(AO.contains("const AO_SHORT_RAYS: u32 = 16u;"));
         assert!(AO.contains("const AO_LONG_RAYS: u32 = 4u;"));
-        assert!(AO.contains("const AO_SHORT_SCALE: f32 = 8.0;"));
-        assert!(AO.contains("const AO_LONG_SCALE: f32 = 0.5;"));
+        assert!(AO.contains(&format!("const AO_SHORT_SCALE: f32 = {AO_SHORT_SCALE:.1};")));
+        assert!(AO.contains(&format!("const AO_LONG_SCALE: f32 = {AO_LONG_SCALE:.1};")));
         assert!(AO.contains("mc_ray_dir(ray)"));
+    }
+
+    #[test]
+    fn the_ambient_occlusion_is_an_average_of_unit_rays() {
+        assert!(
+            AO.contains("solid_fraction(volume, at) * (1.0 - reach / scale)"),
+            "each sample must weigh the solid fraction by how near it is"
+        );
+        assert!(AO.contains("return total / f32(rays);"));
+        assert!(!AO.contains("total * scale"), "a ray reach is not an occlusion weight");
     }
 }

@@ -1,6 +1,8 @@
+pub mod ao;
 pub mod build_queue;
 pub mod constants;
 pub mod density;
+pub mod draw;
 pub mod density_pass;
 pub mod extract_pass;
 pub mod noise_vol;
@@ -10,6 +12,10 @@ pub mod render;
 pub mod tables;
 pub mod types;
 
+pub use ao::{
+    AO_LONG_RAYS, AO_LONG_SCALE, AO_SAMPLES, AO_SHORT_RAYS, AO_SHORT_SCALE, ambient_occlusion,
+    ray_group, ray_occlusion,
+};
 pub use build_queue::{
     MarchingCubesPlugin, VoxelBuildHealth, VoxelBuildQueue, VoxelDensitySource,
     VoxelScratchImages, block_uniform, block_world_origin,
@@ -21,6 +27,11 @@ pub use constants::{
     MAX_VERTICES_PER_BLOCK, METHOD3_UNIQUE_EDGES, VERTEX_ID_VOLUME, VOXELS_PER_AXIS, density_texel,
     density_world_pos, edge_owner, lod_block_metres, lod_erosion_bias, lod_voxel_metres,
     vertex_id_texel,
+};
+pub use draw::{
+    DrawVoxelIndirect, DrawVoxelIndirectCmd, MAIN_OPAQUE_DRAW, MAIN_TRANSPARENT_DRAW,
+    VoxelDrawFunctions, VoxelDrawCounts, VoxelSlotDraw, VoxelSlotGpus, VoxelSlotTable,
+    extract_voxel_slots, main_pass_entries, retarget_voxel_draw_functions,
 };
 pub use density_pass::{
     BUILD_DENSITIES_SHADER_PATH, DENSITY_FORMAT, DENSITY_WORKGROUP, DensityFields, DensityInputs,

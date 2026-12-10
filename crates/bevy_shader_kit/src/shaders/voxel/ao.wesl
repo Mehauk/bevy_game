@@ -5,7 +5,7 @@ const AO_SAMPLES: u32 = 5u;
 const AO_SHORT_RAYS: u32 = 16u;
 const AO_LONG_RAYS: u32 = 4u;
 const AO_SHORT_SCALE: f32 = 8.0;
-const AO_LONG_SCALE: f32 = 0.5;
+const AO_LONG_SCALE: f32 = 24.0;
 
 fn density_at_voxel(volume: texture_3d<f32>, voxel: vec3<f32>) -> f32 {
     let texel = vec3<i32>(round(voxel)) + vec3<i32>(MARGIN_VOXELS);
@@ -16,6 +16,10 @@ fn density_at_voxel(volume: texture_3d<f32>, voxel: vec3<f32>) -> f32 {
     return textureLoad(volume, texel, 0).r;
 }
 
+fn solid_fraction(volume: texture_3d<f32>, voxel: vec3<f32>) -> f32 {
+    return clamp(density_at_voxel(volume, voxel), 0.0, 1.0);
+}
+
 fn ray_occlusion(
     volume: texture_3d<f32>,
     origin: vec3<f32>,
@@ -23,12 +27,13 @@ fn ray_occlusion(
     ray: u32,
     scale: f32,
 ) -> f32 {
-    let step = scale / f32(AO_SAMPLES - 1u);
+    let step = scale / f32(AO_SAMPLES);
     let direction = mc_ray_dir(ray) + normal;
     var total = 0.0;
     for (var sample: u32 = 0u; sample < AO_SAMPLES; sample = sample + 1u) {
-        let at = origin + direction * (step * (f32(sample) + 0.5));
-        total += density_at_voxel(volume, at);
+        let reach = step * (f32(sample) + 0.5);
+        let at = origin + direction * reach;
+        total += solid_fraction(volume, at) * (1.0 - reach / scale);
     }
     return total / f32(AO_SAMPLES);
 }
@@ -45,7 +50,7 @@ fn ray_group(
     for (var index: u32 = 0u; index < rays; index = index + 1u) {
         total += ray_occlusion(volume, origin, normal, first_ray + index, scale);
     }
-    return total * scale / f32(rays);
+    return total / f32(rays);
 }
 
 fn ambient_occlusion(volume: texture_3d<f32>, origin: vec3<f32>, normal: vec3<f32>) -> f32 {

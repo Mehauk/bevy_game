@@ -2,10 +2,12 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use bevy::{
+    core_pipeline::core_3d::{Opaque3d, Transparent3d},
     pbr::MaterialPlugin,
     prelude::*,
     render::{
         Extract, ExtractSchedule, Render, RenderApp, RenderSystems, render_asset::RenderAssets,
+        render_phase::AddRenderCommand,
         render_resource::{PipelineCache, TextureView},
         renderer::{RenderDevice, RenderQueue},
         texture::GpuImage,
@@ -16,6 +18,10 @@ use crate::marching_cubes::constants::{CELLS_PER_AXIS, DENSITY_TEXELS, lod_voxel
 use crate::marching_cubes::density_pass::{
     BUILD_DENSITIES_SHADER_PATH, DensityFields, DensityInputs, FlatSpotArray,
     density_scratch_image,
+};
+use crate::marching_cubes::draw::{
+    DrawVoxelIndirect, VoxelDrawCounts, VoxelSlotGpus, VoxelSlotTable, extract_voxel_slots,
+    retarget_voxel_draw_functions,
 };
 use crate::marching_cubes::extract_pass::{
     BlockBuild, MC_CELLS_SHADER_PATH, MC_INDICES_SHADER_PATH, MC_PREP_INDIRECT_SHADER_PATH,
@@ -37,6 +43,9 @@ pub struct VoxelBuildHealth {
     pub views_ready: bool,
     pub dispatched: usize,
     pub in_flight: usize,
+    pub wired: u32,
+    pub drawn: u32,
+    pub skipped: u32,
 }
 
 #[derive(Resource, Clone, Default)]
@@ -108,7 +117,6 @@ pub fn block_uniform(key: BlockKey, slot: usize) -> VoxelBlockUniform {
 #[derive(Resource, Default)]
 struct VoxelGpus {
     extract: Option<VoxelExtract>,
-    slots: Option<VoxelSlotBuffers>,
     scratch: Option<VoxelScratch>,
 }
 
@@ -123,6 +131,7 @@ struct VoxelBuildState {
     readbacks: IndexCountReadbacks,
     counts: Option<Arc<Mutex<Vec<IndexCountReport>>>>,
     health: Option<Arc<Mutex<VoxelBuildHealth>>>,
+    last: VoxelBuildHealth,
 }
 
 fn extract_voxel_shaders(
@@ -162,17 +171,29 @@ fn run_voxel_builds(
     queue: Res<RenderQueue>,
     images: Res<RenderAssets<GpuImage>>,
     shaders: Res<VoxelShaders>,
+    mut slot_gpus: ResMut<VoxelSlotGpus>,
     state: ResMut<VoxelBuildState>,
 ) {
     let state = state.into_inner();
+    let counts = slot_gpus.take_counts();
     if state.wanted.is_empty() && state.readbacks.pending_len() == 0 {
+        let last = state.last;
+        publish_health(
+            state,
+            VoxelBuildHealth {
+                pipelines_ready: last.pipelines_ready,
+                views_ready: last.views_ready,
+                ..VoxelBuildHealth::default()
+            },
+            counts,
+        );
         return;
     }
     if state.gpus.extract.is_none() {
         state.gpus.extract = Some(VoxelExtract::new(&pipeline_cache, shaders.into_inner().clone()));
     }
-    if state.gpus.slots.is_none() {
-        state.gpus.slots = Some(VoxelSlotBuffers::new(&device, &queue));
+    if slot_gpus.buffers.is_none() {
+        slot_gpus.buffers = Some(VoxelSlotBuffers::new(&device, &queue));
         state.gpus.scratch = Some(VoxelScratch::new(&device, &queue));
     }
     let completed = state.readbacks.take_completed();
@@ -182,7 +203,26 @@ fn run_voxel_builds(
     {
         reports.extend(completed);
     }
-    let health = build_pending(state, &pipeline_cache, &device, &queue, &images);
+    let health = build_pending(
+        state,
+        slot_gpus.buffers.as_ref(),
+        &pipeline_cache,
+        &device,
+        &queue,
+        &images,
+    );
+    publish_health(state, health, counts);
+}
+
+fn publish_health(
+    state: &mut VoxelBuildState,
+    mut health: VoxelBuildHealth,
+    counts: VoxelDrawCounts,
+) {
+    health.wired = counts.wired;
+    health.drawn = counts.drawn;
+    health.skipped = counts.skipped;
+    state.last = health;
     if let Some(shared) = &state.health
         && let Ok(mut published) = shared.lock()
     {
@@ -204,6 +244,7 @@ fn undispatched(
 
 fn build_pending(
     state: &mut VoxelBuildState,
+    slots: Option<&VoxelSlotBuffers>,
     pipeline_cache: &PipelineCache,
     device: &RenderDevice,
     queue: &RenderQueue,
@@ -224,13 +265,15 @@ fn build_pending(
         ..VoxelBuildHealth::default()
     };
     *requests = undispatched(wanted, dispatched);
-    let (Some(extract), Some(slots), Some(scratch), Some(source), Some(scratch_images)) = (
+    let (Some(extract), Some(scratch), Some(source), Some(scratch_images)) = (
         gpus.extract.as_ref(),
-        gpus.slots.as_ref(),
         gpus.scratch.as_ref(),
         source.as_ref(),
         scratch_images.as_ref(),
     ) else {
+        return health;
+    };
+    let Some(slots) = slots else {
         return health;
     };
     health.pipelines_ready = extract.is_ready(pipeline_cache);
@@ -328,10 +371,25 @@ impl Plugin for MarchingCubesPlugin {
         render_app
             .init_resource::<VoxelBuildState>()
             .init_resource::<VoxelShaders>()
-            .add_systems(ExtractSchedule, (extract_voxel_shaders, extract_voxel_builds))
+            .init_resource::<VoxelSlotTable>()
+            .init_resource::<VoxelSlotGpus>()
+            .add_render_command::<Opaque3d, DrawVoxelIndirect>()
+            .add_render_command::<Transparent3d, DrawVoxelIndirect>()
+            .add_systems(
+                ExtractSchedule,
+                (
+                    extract_voxel_shaders,
+                    extract_voxel_builds,
+                    extract_voxel_slots,
+                ),
+            )
             .add_systems(
                 Render,
                 run_voxel_builds.in_set(RenderSystems::PrepareResources),
+            )
+            .add_systems(
+                Render,
+                retarget_voxel_draw_functions.in_set(RenderSystems::Specialize),
             );
     }
 }
@@ -385,6 +443,9 @@ mod tests {
             views_ready: true,
             dispatched: 3,
             in_flight: 2,
+            wired: 2,
+            drawn: 7,
+            skipped: 1,
         };
         *shared.lock().unwrap() = published;
         assert_eq!(queue.health(), published);

@@ -9,8 +9,8 @@ use bevy_shader_kit::ClimateLut;
 use bevy_shader_kit::marching_cubes::{
     Acquire, BlockKey, CAVE_THRESHOLD, DensityFields, DensityParams, FlatSpotArray, FlatSpotZone,
     MAX_FLAT_SPOTS, MAX_POOL_BLOCKS, VoxelBuildQueue, VoxelDensitySource, VoxelMaterial,
-    VoxelMaterialExt, VoxelPool, VoxelRenderParams, lod_block_metres, lod_voxel_metres,
-    voxel_dummy_mesh,
+    VoxelMaterialExt, VoxelPool, VoxelRenderParams, VoxelSlotDraw, lod_block_metres,
+    lod_voxel_metres, voxel_dummy_mesh,
 };
 use bevy_shader_kit::{TerrainPalettes, WorldField, WorldGridSpec};
 
@@ -448,6 +448,9 @@ pub struct VoxelTelemetry {
     pub views_ready: bool,
     pub dispatched: usize,
     pub in_flight: usize,
+    pub wired: u32,
+    pub drawn: u32,
+    pub skipped: u32,
 }
 
 pub fn note_voxel_telemetry(
@@ -470,6 +473,9 @@ pub fn note_voxel_telemetry(
         views_ready: health.views_ready,
         dispatched: health.dispatched,
         in_flight: health.in_flight,
+        wired: health.wired,
+        drawn: health.drawn,
+        skipped: health.skipped,
     };
 }
 
@@ -597,6 +603,9 @@ pub fn sync_voxel_blocks(
                     Mesh3d(rig.mesh.clone()),
                     MeshMaterial3d(handle),
                     visibility(visible),
+                    VoxelSlotDraw {
+                        slot: slot as u32,
+                    },
                     NoFrustumCulling,
                     NoAutomaticBatching,
                     NoAutoAabb,

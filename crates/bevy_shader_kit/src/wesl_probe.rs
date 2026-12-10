@@ -1,5 +1,6 @@
-pub(crate) const NOISE3D: &str = include_str!("../shaders/voxel/noise3d.wesl");
-pub(crate) const DENSITY: &str = include_str!("../shaders/voxel/density.wesl");
+pub(crate) const NOISE3D: &str = include_str!("shaders/voxel/noise3d.wesl");
+pub(crate) const DENSITY: &str = include_str!("shaders/voxel/density.wesl");
+pub(crate) const TRIPLANAR: &str = include_str!("shaders/math/triplanar.wesl");
 
 pub(crate) struct Octave {
     pub volume: usize,
@@ -21,6 +22,21 @@ pub(crate) fn constant(source: &str, name: &str) -> f32 {
         .trim_end_matches(';')
         .parse()
         .expect("a numeric constant")
+}
+
+pub(crate) fn function_body(source: &str, name: &str) -> String {
+    let start = source
+        .lines()
+        .position(|line| line.contains(&format!("fn {name}")))
+        .unwrap_or_else(|| panic!("{name} is missing from the shader"));
+    let mut body = Vec::new();
+    for line in source.lines().skip(start) {
+        if line.trim() == "}" {
+            break;
+        }
+        body.push(line.to_string());
+    }
+    body.join("\n")
 }
 
 pub(crate) fn matrix(source: &str, name: &str) -> [[f32; 3]; 3] {

@@ -62,7 +62,7 @@ pub fn warp_offset(low: Vec3A, medium: Vec3A, warp: f32) -> Vec3A {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::marching_cubes::wesl_probe::{DENSITY, constant};
+    use crate::wesl_probe::{DENSITY, constant};
 
     fn same(a: f32, b: f32) -> bool {
         (a - b).abs() < 1.0e-6

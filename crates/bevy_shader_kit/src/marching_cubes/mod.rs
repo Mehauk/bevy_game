@@ -1,9 +1,6 @@
 pub mod density;
 pub mod noise_vol;
 
-#[cfg(test)]
-pub(crate) mod wesl_probe;
-
 pub use density::{
     CAVE_FREQUENCY, CAVE_GAIN, CAVE_THRESHOLD, CAVE_WIDTH, FLAT_SPOT_BLEND, FLOOR_GAIN, FLOOR_RAMP,
     RELIEF_FLOOR, RIDGE_MIX, SHELF_STEP, TERRACE_GATE, TERRACE_STEP, WARP_LOW_FREQUENCY,

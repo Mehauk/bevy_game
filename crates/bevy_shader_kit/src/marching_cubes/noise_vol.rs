@@ -119,7 +119,7 @@ pub fn create_noise_volumes(seed: u64, images: &mut Assets<Image>) -> NoiseVolum
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::marching_cubes::wesl_probe::{NOISE3D, constant, matrix, octaves};
+    use crate::wesl_probe::{NOISE3D, constant, matrix, octaves};
     use crate::math::f16_value;
 
     fn decoded(seed: u64, volume: usize) -> Vec<f32> {

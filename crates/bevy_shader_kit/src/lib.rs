@@ -19,6 +19,7 @@ pub mod params;
 pub mod fft;
 pub mod field;
 pub mod post_process;
+pub mod shading;
 pub mod shader_override;
 pub mod sky;
 pub mod surface;
@@ -28,6 +29,9 @@ pub mod water;
 pub mod wet;
 
 pub mod math;
+
+#[cfg(test)]
+pub(crate) mod wesl_probe;
 
 pub use bake::{GpuBakeSdfRequest, GpuSdfBakePlugin, SdfBakeQueue, uninit_sdf_image};
 pub use beach::{BeachExt, BeachMaterial, BeachPreset, BeachSand, SAND_COARSE, SAND_FINE, SAND_GRITTY};
@@ -50,6 +54,11 @@ pub use marching_cubes::{
     terrace_blend, warp_offset,
 };
 pub use math::{f16_bits, f16_value, height_blend_factor, lerp, smoothstep};
+pub use shading::{
+    TRIPLANAR_BUMP_CENTER, TRIPLANAR_TIGHT_FLOOR, TRIPLANAR_TIGHT_SHARPNESS, TriplanarBump,
+    TriplanarCoords, triplanar_bump_along_x, triplanar_bump_along_y, triplanar_bump_along_z,
+    triplanar_bump_sample, triplanar_coords, triplanar_tangent_bump, triplanar_weights_tight,
+};
 pub use fft::{
     CHOP_FADE, CHOP_LOOP_PERIOD, CHOP_TILE_SIZE, FftBandConfig, FftBakeReceiver, FftBakedBand,
     FftSwellField, FftWaterTextures, FFT_FRAMES, FFT_RESOLUTION, SWELL_FADE, SWELL_LOOP_PERIOD,

@@ -265,6 +265,54 @@ fn every_self_contained_library_transpiles() {
     );
 }
 
+fn transpiled_module(name: &str) -> String {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("shaders");
+    let resolver = KitResolver::new(&root);
+    let options = CompileOptions {
+        imports: true,
+        condcomp: true,
+        visibility: false,
+        ..Default::default()
+    };
+    wesl::compile(&library_path(name), &options, &resolver)
+        .unwrap_or_else(|error| panic!("{name} failed to transpile: {}", error.diagnostic().render_plain()))
+        .to_string()
+}
+
+fn defines(wgsl: &str, name: &str) -> bool {
+    wgsl.lines().any(|line| {
+        line.starts_with("fn ")
+            && line["fn ".len()..]
+                .split('(')
+                .next()
+                .is_some_and(|head| head.ends_with(name))
+    })
+}
+
+#[test]
+fn the_vertex_pass_keeps_every_stage_of_its_work() {
+    let wgsl = transpiled_module("voxel/mc_vertices");
+    for name in [
+        "mc_vertices",
+        "crossing_voxel",
+        "gradient_normal",
+        "ambient_occlusion",
+        "ray_occlusion",
+        "density_at_voxel",
+    ] {
+        assert!(
+            defines(&wgsl, name),
+            "{name} was dropped from the transpiled vertex pass:\n{wgsl}"
+        );
+    }
+    assert!(
+        wgsl.contains("arrayLength(&"),
+        "the vertex guard against a short slot buffer is gone:\n{wgsl}"
+    );
+}
+
 #[test]
 fn every_library_is_reachable_from_an_entry_point() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

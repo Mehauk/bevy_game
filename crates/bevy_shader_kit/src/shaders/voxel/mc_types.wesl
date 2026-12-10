@@ -102,8 +102,12 @@ struct DensityFields {
     height: WorldField,
 }
 
+fn voxel_world_pos_f(block: VoxelBlockUniform, voxel: vec3<f32>) -> vec3<f32> {
+    return block.origin_and_voxel_size.xyz + voxel * block.origin_and_voxel_size.w;
+}
+
 fn voxel_world_pos(block: VoxelBlockUniform, voxel: vec3<u32>) -> vec3<f32> {
-    return block.origin_and_voxel_size.xyz + vec3<f32>(voxel) * block.origin_and_voxel_size.w;
+    return voxel_world_pos_f(block, vec3<f32>(voxel));
 }
 
 fn density_texel_of(voxel: vec3<u32>) -> vec3<u32> {

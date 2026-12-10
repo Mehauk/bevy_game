@@ -2,8 +2,8 @@ use bevy::{
     prelude::*,
     render::{
         render_resource::{
-            BindGroupEntry, BindGroupLayoutDescriptor, BindingResource, CachedComputePipelineId,
-            PipelineCache, ShaderType, TextureFormat, TextureView,
+            BindGroupEntry, BindGroupLayoutDescriptor, BindingResource, Buffer,
+            CachedComputePipelineId, PipelineCache, ShaderType, TextureFormat, TextureView,
         },
         renderer::{RenderDevice, RenderQueue},
     },
@@ -11,19 +11,23 @@ use bevy::{
 };
 
 use crate::compute::{
-    bind_group, dispatch, encode_uniform, groups_for, queue_compute, sampled_3d, storage,
-    storage_3d, uniform, uniform_buffer,
+    bind_group, dispatch, dispatch_indirect, encode_uniform, groups_for, queue_compute,
+    sampled_3d, storage, storage_3d, storage_read, uniform, uniform_buffer,
 };
 use crate::marching_cubes::constants::CELLS_PER_AXIS;
 use crate::marching_cubes::pool::{
-    NONEMPTY_CELLS_BYTES, VERT_REQUEST_BYTES, VoxelScratch, COUNTER_BYTES, VERTEX_ID_FORMAT,
+    DISPATCH_VERTS_BYTES, NONEMPTY_CELLS_BYTES, SLOT_VERTEX_BUFFER_BYTES, VERT_REQUEST_BYTES,
+    VoxelScratch, COUNTER_BYTES, VERTEX_ID_FORMAT,
 };
 use crate::marching_cubes::types::{IndirectArgs, VoxelBlockUniform};
 
 pub const MC_CELLS_SHADER_PATH: &str = "embedded://bevy_shader_kit/shaders/voxel/mc_cells.wesl";
 pub const MC_PREP_INDIRECT_SHADER_PATH: &str =
     "embedded://bevy_shader_kit/shaders/voxel/mc_prep_indirect.wesl";
+pub const MC_VERTICES_SHADER_PATH: &str =
+    "embedded://bevy_shader_kit/shaders/voxel/mc_vertices.wesl";
 pub const CELLS_WORKGROUP: u32 = 4;
+pub const VERTICES_WORKGROUP: u32 = 64;
 pub const DENSITY_SAMPLE_FORMAT: TextureFormat = TextureFormat::R32Float;
 
 pub fn cells_groups() -> [u32; 3] {
@@ -54,6 +58,18 @@ fn prep_layout() -> BindGroupLayoutDescriptor {
     }
 }
 
+fn vertices_layout() -> BindGroupLayoutDescriptor {
+    BindGroupLayoutDescriptor {
+        label: "mc_vertices".into(),
+        entries: vec![
+            sampled_3d(0, false),
+            storage_read(1, VERT_REQUEST_BYTES),
+            storage(2, SLOT_VERTEX_BUFFER_BYTES),
+            uniform(3, VoxelBlockUniform::min_size().get()),
+        ],
+    }
+}
+
 pub struct CellsInputs<'a> {
     pub density_vol: &'a TextureView,
     pub vertex_ids: &'a TextureView,
@@ -63,7 +79,14 @@ pub struct CellsInputs<'a> {
 
 pub struct PrepInputs<'a> {
     pub scratch: &'a VoxelScratch,
-    pub slot_args: &'a bevy::render::render_resource::Buffer,
+    pub slot_args: &'a Buffer,
+}
+
+pub struct VerticesInputs<'a> {
+    pub density_vol: &'a TextureView,
+    pub scratch: &'a VoxelScratch,
+    pub vertex_buffer: &'a Buffer,
+    pub block: VoxelBlockUniform,
 }
 
 pub struct CellsPass {
@@ -71,6 +94,10 @@ pub struct CellsPass {
 }
 
 pub struct PrepPass {
+    pipeline: CachedComputePipelineId,
+}
+
+pub struct VerticesPass {
     pipeline: CachedComputePipelineId,
 }
 
@@ -199,11 +226,82 @@ impl PrepPass {
     }
 }
 
+impl VerticesPass {
+    pub fn new(pipeline_cache: &PipelineCache, shader: Handle<Shader>) -> Self {
+        Self {
+            pipeline: queue_compute(
+                pipeline_cache,
+                "mc_vertices",
+                shader,
+                vertices_layout(),
+                "mc_vertices",
+            ),
+        }
+    }
+
+    pub fn is_ready(&self, pipeline_cache: &PipelineCache) -> bool {
+        pipeline_cache.get_compute_pipeline(self.pipeline).is_some()
+    }
+
+    pub fn run(
+        &self,
+        pipeline_cache: &PipelineCache,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+        inputs: &VerticesInputs,
+    ) -> bool {
+        let Some(pipeline) = pipeline_cache.get_compute_pipeline(self.pipeline) else {
+            return false;
+        };
+        let layout = pipeline_cache.get_bind_group_layout(&vertices_layout());
+        let block = uniform_buffer(
+            device,
+            queue,
+            "mc_vertices_block",
+            &encode_uniform(&inputs.block),
+        );
+        let group = bind_group(
+            device,
+            "mc_vertices",
+            &layout,
+            &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(inputs.density_vol),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: inputs.scratch.vert_requests.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: inputs.vertex_buffer.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: block.as_entire_binding(),
+                },
+            ],
+        );
+        dispatch_indirect(
+            device,
+            queue,
+            "mc_vertices",
+            pipeline,
+            &group,
+            &inputs.scratch.counters,
+            DISPATCH_VERTS_BYTES,
+        );
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::marching_cubes::constants::CELLS_PER_AXIS;
-    use crate::wesl_probe::{MC_CELLS, MC_PREP_INDIRECT, bindings};
+    use crate::marching_cubes::pool::THREADS_PER_WORKGROUP;
+    use crate::wesl_probe::{AO, MC_CELLS, MC_PREP_INDIRECT, MC_VERTICES, bindings};
 
     #[test]
     fn the_cell_dispatch_covers_the_far_row() {
@@ -242,5 +340,43 @@ mod tests {
     fn the_prep_workgroup_is_a_single_thread() {
         assert!(MC_PREP_INDIRECT.contains("@workgroup_size(1)"));
         assert!(MC_CELLS.contains("@workgroup_size(4, 4, 4)"));
+    }
+
+    #[test]
+    fn the_vertex_layout_matches_the_shader_bindings() {
+        assert_eq!(bindings(MC_VERTICES), vec![0, 1, 2, 3]);
+        let declared: Vec<u32> = vertices_layout()
+            .entries
+            .iter()
+            .map(|entry| entry.binding)
+            .collect();
+        assert_eq!(declared, bindings(MC_VERTICES));
+    }
+
+    #[test]
+    fn the_vertex_workgroup_is_the_indirect_granularity() {
+        assert!(MC_VERTICES.contains(&format!("@workgroup_size({VERTICES_WORKGROUP})")));
+        assert_eq!(VERTICES_WORKGROUP, THREADS_PER_WORKGROUP);
+    }
+
+    #[test]
+    fn the_vertex_binding_holds_a_whole_slot() {
+        let entry = &vertices_layout().entries[2];
+        let bevy::render::render_resource::BindingType::Buffer {
+            min_binding_size, ..
+        } = entry.ty
+        else {
+            panic!("the slot vertex buffer is a storage binding");
+        };
+        assert_eq!(min_binding_size.unwrap().get(), SLOT_VERTEX_BUFFER_BYTES);
+    }
+
+    #[test]
+    fn the_ambient_occlusion_covers_thirty_two_rays() {
+        assert!(AO.contains("const AO_SHORT_RAYS: u32 = 16u;"));
+        assert!(AO.contains("const AO_LONG_RAYS: u32 = 4u;"));
+        assert!(AO.contains("const AO_SHORT_SCALE: f32 = 8.0;"));
+        assert!(AO.contains("const AO_LONG_SCALE: f32 = 0.5;"));
+        assert!(AO.contains("mc_ray_dir(ray)"));
     }
 }

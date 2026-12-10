@@ -21,7 +21,8 @@ pub use density_pass::{
 };
 pub use extract_pass::{
     CELLS_WORKGROUP, CellsInputs, CellsPass, MC_CELLS_SHADER_PATH, MC_PREP_INDIRECT_SHADER_PATH,
-    PrepInputs, PrepPass, cells_groups,
+    MC_VERTICES_SHADER_PATH, PrepInputs, PrepPass, VERTICES_WORKGROUP, VerticesInputs,
+    VerticesPass, cells_groups,
 };
 pub use pool::{
     Acquire, BlockKey, VoxelPool, pack_cell_word, unpack_cell_low, unpack_cell_x, unpack_cell_y,

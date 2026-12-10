@@ -110,6 +110,19 @@ pub(crate) fn storage(binding: u32, size: u64) -> BindGroupLayoutEntry {
     }
 }
 
+pub(crate) fn storage_read(binding: u32, size: u64) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::COMPUTE,
+        ty: BindingType::Buffer {
+            ty: BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: BufferSize::new(size),
+        },
+        count: None,
+    }
+}
+
 pub(crate) fn uniform(binding: u32, size: u64) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry {
         binding,
@@ -151,6 +164,30 @@ pub(crate) fn dispatch(
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, bind_group, &[]);
         pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
+    }
+    queue.submit([encoder.finish()]);
+}
+
+pub(crate) fn dispatch_indirect(
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    label: &'static str,
+    pipeline: &ComputePipeline,
+    bind_group: &BindGroup,
+    indirect: &Buffer,
+    offset: u64,
+) {
+    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
+        label: Some(label),
+    });
+    {
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+            label: Some(label),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        pass.dispatch_workgroups_indirect(indirect, offset);
     }
     queue.submit([encoder.finish()]);
 }

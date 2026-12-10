@@ -6,6 +6,8 @@ pub(crate) const BUILD_DENSITIES: &str = include_str!("shaders/voxel/build_densi
 pub(crate) const MC_CELLS: &str = include_str!("shaders/voxel/mc_cells.wesl");
 pub(crate) const MC_PREP_INDIRECT: &str =
     include_str!("shaders/voxel/mc_prep_indirect.wesl");
+pub(crate) const MC_VERTICES: &str = include_str!("shaders/voxel/mc_vertices.wesl");
+pub(crate) const AO: &str = include_str!("shaders/voxel/ao.wesl");
 pub(crate) const TRIPLANAR: &str = include_str!("shaders/math/triplanar.wesl");
 pub(crate) const ROCK_DETAIL: &str = include_str!("shaders/shading/rock_detail.wesl");
 pub(crate) const CLIMATE_LUT: &str = include_str!("shaders/shading/climate_lut.wesl");

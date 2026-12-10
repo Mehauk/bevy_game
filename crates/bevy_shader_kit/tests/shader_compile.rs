@@ -265,7 +265,7 @@ fn every_self_contained_library_transpiles() {
     );
 }
 
-fn transpiled_module(name: &str) -> String {
+fn transpile(name: &str, strip: bool) -> String {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")
         .join("shaders");
@@ -274,11 +274,20 @@ fn transpiled_module(name: &str) -> String {
         imports: true,
         condcomp: true,
         visibility: false,
+        strip,
         ..Default::default()
     };
     wesl::compile(&library_path(name), &options, &resolver)
         .unwrap_or_else(|error| panic!("{name} failed to transpile: {}", error.diagnostic().render_plain()))
         .to_string()
+}
+
+fn transpiled_module(name: &str) -> String {
+    transpile(name, true)
+}
+
+fn transpiled_library(name: &str) -> String {
+    transpile(name, false)
 }
 
 fn defines(wgsl: &str, name: &str) -> bool {
@@ -325,6 +334,34 @@ fn the_index_pass_keeps_its_reservation_and_lookups() {
     assert!(
         wgsl.contains("atomicAdd(") && wgsl.contains("atomicSub("),
         "the index reservation or its give-back was dropped:\n{wgsl}"
+    );
+}
+
+#[test]
+fn the_collision_probes_keep_their_march_and_push_out() {
+    let wgsl = transpiled_library("voxel/collision");
+    for name in [
+        "probe_density",
+        "density_surface_normal",
+        "density_surface_between",
+        "density_raymarch",
+        "density_push_out",
+        "density_flattened",
+        "density_full",
+        "density_light",
+    ] {
+        assert!(
+            defines(&wgsl, name),
+            "{name} was dropped from the collision probes:\n{wgsl}"
+        );
+    }
+    assert!(
+        wgsl.contains("while") && wgsl.contains("PROBE_NO_HIT"),
+        "the march loop or its no-hit sentinel was dropped:\n{wgsl}"
+    );
+    assert!(
+        wgsl.contains("flat_spots: array<"),
+        "the probe must see the flat spots the baked mesh was flattened with:\n{wgsl}"
     );
 }
 

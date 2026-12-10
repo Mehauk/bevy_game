@@ -4,7 +4,7 @@ import package::shaders::voxel::mc_types::{
     density_world_pos, lod_erosion_bias,
 };
 import package::shaders::voxel::density::{
-    FlatSpotZone, density_flat_spot, density_full, density_relief,
+    FlatSpotZone, density_flattened, density_full, density_relief,
 };
 
 @group(0) @binding(0)
@@ -40,14 +40,6 @@ var<uniform> params: DensityParams;
 @group(0) @binding(10)
 var<uniform> flat_spots: array<FlatSpotZone, MAX_FLAT_SPOTS>;
 
-fn flattened(ws: vec3<f32>, relief: f32, density: f32) -> f32 {
-    var value = density;
-    for (var index: u32 = 0u; index < params.flat_spot_count; index = index + 1u) {
-        value = density_flat_spot(flat_spots[index], ws, relief, value);
-    }
-    return value;
-}
-
 @compute @workgroup_size(4, 4, 4)
 fn build_densities(@builtin(global_invocation_id) gid: vec3<u32>) {
     let limit = u32(CORNERS_PADDED);
@@ -70,6 +62,6 @@ fn build_densities(@builtin(global_invocation_id) gid: vec3<u32>) {
         params.elevation_min,
     );
     density = density - lod_erosion_bias(block.origin_and_voxel_size.w);
-    density = flattened(ws, relief, density);
+    density = density_flattened(flat_spots, params.flat_spot_count, ws, relief, density);
     textureStore(density_out, texel, vec4<f32>(density, 0.0, 0.0, 0.0));
 }

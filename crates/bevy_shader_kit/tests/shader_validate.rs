@@ -216,7 +216,13 @@ fn every_self_contained_library_validates_as_wgsl() {
     collect(&root, &root, &mut files);
     let (checked, failures) = validated(&files);
     assert!(checked.len() > 20, "only {} libraries were checked", checked.len());
-    for expected in ["math/field2d", "voxel/noise3d", "voxel/density"] {
+    for expected in [
+        "math/field2d",
+        "voxel/noise3d",
+        "voxel/density",
+        "voxel/ao",
+        "voxel/collision",
+    ] {
         assert!(
             checked.iter().any(|name| name == expected),
             "{expected} was skipped; checked {checked:?}"

@@ -1,4 +1,5 @@
 import package::shaders::math::field2d::{WorldField, field2d_sample_r, field2d_sample_rgba};
+import package::shaders::voxel::mc_types::MAX_FLAT_SPOTS;
 import package::shaders::voxel::noise3d::{fbm_6_octaves, fbm_9_octaves, sample_noise_3d_exact};
 
 const DENSITY_RELIEF_FLOOR: f32 = 0.25;
@@ -98,6 +99,20 @@ fn flat_spot_blend(zone: FlatSpotZone, ws: vec3<f32>) -> f32 {
 fn density_flat_spot(zone: FlatSpotZone, ws: vec3<f32>, relief: f32, density: f32) -> f32 {
     let blend = flat_spot_blend(zone, ws);
     return mix(density, (zone.height - ws.y) / relief, blend);
+}
+
+fn density_flattened(
+    flat_spots: array<FlatSpotZone, MAX_FLAT_SPOTS>,
+    count: u32,
+    ws: vec3<f32>,
+    relief: f32,
+    density: f32,
+) -> f32 {
+    var value = density;
+    for (var index: u32 = 0u; index < count; index = index + 1u) {
+        value = density_flat_spot(flat_spots[index], ws, relief, value);
+    }
+    return value;
 }
 
 fn density_full(

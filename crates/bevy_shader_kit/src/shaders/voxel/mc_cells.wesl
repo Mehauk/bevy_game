@@ -1,7 +1,7 @@
 import package::shaders::voxel::mc_types::{
     CELLS_PER_AXIS, COUNTER_NONEMPTY, COUNTER_VERTS, MC_CORNER_OFFSETS, MC_EDGE_CORNERS,
-    MC_OWNED_EDGES, MAX_VERTICES_PER_BLOCK, VoxelBlockUniform, density_texel_of, pack_cell_word,
-    vertex_id_texel_of,
+    MC_OWNED_EDGES, MAX_VERTICES_PER_BLOCK, NO_VERTEX_ID, VoxelBlockUniform, density_texel_of,
+    pack_cell_word, vertex_id_texel_of,
 };
 
 @group(0) @binding(0)
@@ -48,6 +48,7 @@ fn edge_crosses(cell: vec3<u32>, edge: u32) -> bool {
 fn request_vertex(cell: vec3<u32>, slot: u32) {
     let vertex = atomicAdd(&counters[COUNTER_VERTS], 1u);
     if (vertex >= MAX_VERTICES_PER_BLOCK) {
+        textureStore(vertex_ids, vertex_id_texel_of(cell, slot), vec4<u32>(NO_VERTEX_ID, 0u, 0u, 0u));
         return;
     }
     textureStore(vertex_ids, vertex_id_texel_of(cell, slot), vec4<u32>(vertex, 0u, 0u, 0u));

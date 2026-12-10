@@ -24,8 +24,6 @@ fn mc_prep_indirect() {
     atomicStore(&counters[DISPATCH_CELLS], workgroups_for(cells));
     atomicStore(&counters[DISPATCH_CELLS + 1u], 1u);
     atomicStore(&counters[DISPATCH_CELLS + 2u], 1u);
-    atomicStore(&counters[COUNTER_NONEMPTY], 0u);
-    atomicStore(&counters[COUNTER_VERTS], 0u);
     slot_args.index_count = 0u;
     slot_args.instance_count = 1u;
     slot_args.first_index = 0u;

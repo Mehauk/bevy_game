@@ -69,6 +69,7 @@ fn vertices_layout() -> BindGroupLayoutDescriptor {
             storage_read(1, VERT_REQUEST_BYTES),
             storage(2, SLOT_VERTEX_BUFFER_BYTES),
             uniform(3, VoxelBlockUniform::min_size().get()),
+            storage_read(4, COUNTER_BYTES),
         ],
     }
 }
@@ -81,6 +82,7 @@ fn indices_layout() -> BindGroupLayoutDescriptor {
             storage_3d_read(1, VERTEX_ID_FORMAT),
             storage(2, SLOT_INDEX_BUFFER_BYTES),
             storage(3, IndirectArgs::min_size().get()),
+            storage_read(4, COUNTER_BYTES),
         ],
     }
 }
@@ -307,6 +309,10 @@ impl VerticesPass {
                     binding: 3,
                     resource: block.as_entire_binding(),
                 },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: inputs.scratch.counters.as_entire_binding(),
+                },
             ],
         );
         dispatch_indirect(
@@ -473,6 +479,10 @@ impl IndicesPass {
                     binding: 3,
                     resource: inputs.slot_args.as_entire_binding(),
                 },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: inputs.scratch.counters.as_entire_binding(),
+                },
             ],
         );
         dispatch_indirect(
@@ -539,7 +549,7 @@ mod tests {
 
     #[test]
     fn the_vertex_layout_matches_the_shader_bindings() {
-        assert_eq!(bindings(MC_VERTICES), vec![0, 1, 2, 3]);
+        assert_eq!(bindings(MC_VERTICES), vec![0, 1, 2, 3, 4]);
         let declared: Vec<u32> = vertices_layout()
             .entries
             .iter()
@@ -568,7 +578,7 @@ mod tests {
 
     #[test]
     fn the_index_layout_matches_the_shader_bindings() {
-        assert_eq!(bindings(MC_INDICES), vec![0, 1, 2, 3]);
+        assert_eq!(bindings(MC_INDICES), vec![0, 1, 2, 3, 4]);
         let declared: Vec<u32> = indices_layout()
             .entries
             .iter()
@@ -578,10 +588,40 @@ mod tests {
     }
 
     #[test]
+    fn the_indirect_overrun_stops_at_the_live_counts() {
+        assert!(MC_VERTICES.contains("vid >= counters[COUNTER_VERTS]"));
+        assert!(MC_INDICES.contains("place >= counters[COUNTER_NONEMPTY]"));
+        assert!(
+            !MC_PREP_INDIRECT.contains("atomicStore(&counters[COUNTER_VERTS], 0u)"),
+            "zeroing the counts before the passes run makes their guards unreadable"
+        );
+        assert!(
+            !MC_PREP_INDIRECT.contains("atomicStore(&counters[COUNTER_NONEMPTY], 0u)"),
+            "zeroing the counts before the passes run makes their guards unreadable"
+        );
+    }
+
+    #[test]
     fn the_index_pass_skips_the_far_row_and_gives_back_what_it_cannot_write() {
         assert!(MC_INDICES.contains("@workgroup_size(64)"));
         assert!(MC_INDICES.contains("cell.x >= limit || cell.y >= limit || cell.z >= limit"));
         assert!(MC_INDICES.contains("atomicSub(&index_counter[0], wanted);"));
+    }
+
+    #[test]
+    fn a_short_index_buffer_gives_back_the_whole_reservation() {
+        assert!(MC_INDICES.contains("base + wanted > arrayLength(&indices)"));
+        assert!(
+            !MC_INDICES.contains("min(wanted, room - base)"),
+            "a half written triangle leaves the count ahead of the data"
+        );
+    }
+
+    #[test]
+    fn a_capped_edge_marks_its_vertex_unusable_instead_of_reusing_the_last_block() {
+        assert!(MC_CELLS.contains("vec4<u32>(NO_VERTEX_ID"));
+        assert!(MC_INDICES.contains("== NO_VERTEX_ID"));
+        assert!(MC_INDICES.contains("indices[at] = 0u;"));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 import package::shaders::voxel::ao::{ambient_occlusion, density_at_voxel};
 import package::shaders::voxel::mc_types::{
-    MC_CORNER_OFFSETS, MC_EDGE_CORNERS, MC_OWNED_EDGES, TerrainVertex, VoxelBlockUniform,
-    cell_word_low, cell_word_x, cell_word_y, cell_word_z, voxel_world_pos_f,
+    COUNTER_VERTS, MC_CORNER_OFFSETS, MC_EDGE_CORNERS, MC_OWNED_EDGES, TerrainVertex,
+    VoxelBlockUniform, cell_word_low, cell_word_x, cell_word_y, cell_word_z, voxel_world_pos_f,
 };
 
 @group(0) @binding(0)
@@ -15,6 +15,9 @@ var<storage, read_write> vertices: array<TerrainVertex>;
 
 @group(0) @binding(3)
 var<uniform> block: VoxelBlockUniform;
+
+@group(0) @binding(4)
+var<storage, read> counters: array<u32>;
 
 fn corner_voxel(cell: vec3<u32>, corner: u32) -> vec3<f32> {
     return vec3<f32>(cell) + vec3<f32>(MC_CORNER_OFFSETS[corner]);
@@ -52,7 +55,7 @@ fn gradient_normal(voxel: vec3<f32>) -> vec3<f32> {
 @compute @workgroup_size(64)
 fn mc_vertices(@builtin(global_invocation_id) gid: vec3<u32>) {
     let vid = gid.x;
-    if (vid >= arrayLength(&vertices)) {
+    if (vid >= counters[COUNTER_VERTS] || vid >= arrayLength(&vertices)) {
         return;
     }
     let request = vert_requests[vid];

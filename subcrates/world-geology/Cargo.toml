@@ -1,0 +1,47 @@
+[package]
+name = "world-geology"
+version = "0.1.0"
+edition = "2024"
+description = "Skyrim-scale world generation: geometry clipmaps and GPU marching cubes on bevy_shader_kit"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = ["standalone"]
+standalone = [
+    "dep:bevy_brp_extras",
+    "bevy/bevy_anti_alias",
+    "bevy/bevy_gizmos",
+    "bevy/bevy_gizmos_render",
+    "bevy/bevy_picking",
+    "bevy/bevy_post_process",
+    "bevy/bevy_sprite",
+    "bevy/bevy_sprite_render",
+    "bevy/bevy_state",
+    "bevy/bevy_text",
+    "bevy/bevy_ui",
+    "bevy/bevy_ui_render",
+    "bevy/bevy_window",
+    "bevy/bevy_winit",
+    "bevy/default_font",
+    "bevy/file_watcher",
+    "bevy/multi_threaded",
+]
+
+[[bin]]
+name = "world-geology"
+required-features = ["standalone"]
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = [
+    "bevy_asset",
+    "bevy_image",
+    "bevy_light",
+    "bevy_core_pipeline",
+    "bevy_log",
+    "bevy_mesh",
+    "bevy_pbr",
+    "bevy_render",
+    "bevy_shader",
+] }
+bevy_shader_kit = { path = "../../crates/bevy_shader_kit" }
+bevy_brp_extras = { version = "0.23", optional = true }

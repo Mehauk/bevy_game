@@ -8147,6 +8147,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "world-geology"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_brp_extras",
+ "bevy_shader_kit",
+]
+
+[[package]]
 name = "world_generation"
 version = "0.1.0"
 dependencies = [

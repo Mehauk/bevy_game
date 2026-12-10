@@ -9,11 +9,8 @@ import package::shaders::shading::terrain_shade::{terrain_detail_fade, terrain_s
 import package::shaders::surface::palette::SurfacePalette;
 
 struct VoxelRenderParams {
-    viewer_position: vec3<f32>,
-    fade_alpha: f32,
-    block_center: vec3<f32>,
-    lod: f32,
-    pad: f32,
+    viewer_position_and_fade: vec4<f32>,
+    block_center_and_lod: vec4<f32>,
 }
 
 struct VoxelVertex {
@@ -90,11 +87,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         rock_palette,
         world,
         normal,
-        terrain_detail_fade(length(world.xz - params.block_center.xz)),
+        terrain_detail_fade(length(world.xz - params.block_center_and_lod.xz)),
         occlusion,
     );
     pbr_input.N = shade.normal;
-    pbr_input.material.base_color = vec4<f32>(shade.albedo, params.fade_alpha);
+    pbr_input.material.base_color = vec4<f32>(shade.albedo, params.viewer_position_and_fade.w);
     pbr_input.material.perceptual_roughness = shade.roughness;
     pbr_input.diffuse_occlusion = vec3<f32>(shade.occlusion);
     out.color = apply_pbr_lighting(pbr_input);

@@ -5,6 +5,7 @@ pub mod extract_pass;
 pub mod noise_vol;
 pub mod pool;
 pub mod readback;
+pub mod render;
 pub mod tables;
 pub mod types;
 
@@ -31,6 +32,13 @@ pub use pool::{
     unpack_cell_x, unpack_cell_y, unpack_cell_z,
 };
 pub use readback::{INDEX_COUNT_BYTES, IndexCountReadbacks, READBACK_CAPACITY};
+pub use render::{
+    CLIMATE_BINDING, CLIMATE_LUT_BINDING, CLIMATE_SAMPLER_BINDING, CROSSFADE_DEPTH_BIAS,
+    LAND_PALETTE_BINDING, NOISE_BINDING_FIRST, NORMAL_LOCATION, NORMAL_OFFSET, OCCLUSION_LOCATION,
+    OCCLUSION_OFFSET, PARAMS_BINDING, POSITION_LOCATION, POSITION_OFFSET, ROCK_PALETTE_BINDING,
+    VOXEL_RENDER_SHADER_PATH, VoxelMaterial, VoxelMaterialExt, VoxelRenderParams,
+    voxel_vertex_layout,
+};
 pub use tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST, RAY_DIRS_32};
 pub use types::{DensityParams, FlatSpotZone, IndirectArgs, TerrainVertex, VoxelBlockUniform};
 pub use density::{

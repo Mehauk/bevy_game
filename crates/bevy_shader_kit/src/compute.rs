@@ -1,0 +1,147 @@
+use bevy::{
+    prelude::Handle,
+    render::{
+        render_resource::{
+            BindGroup, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
+            BindGroupLayoutEntry, BindingType, Buffer,
+            BufferBindingType, BufferDescriptor, BufferSize, BufferUsages, CachedComputePipelineId,
+            CommandEncoderDescriptor, ComputePassDescriptor, ComputePipeline,
+            ComputePipelineDescriptor, PipelineCache, ShaderStages, ShaderType, StorageTextureAccess,
+            TextureFormat, TextureSampleType, TextureViewDimension, encase::UniformBuffer,
+        },
+        renderer::{RenderDevice, RenderQueue},
+    },
+    shader::Shader,
+};
+
+pub(crate) fn queue_compute(
+    pipeline_cache: &PipelineCache,
+    label: &'static str,
+    shader: Handle<Shader>,
+    layout: BindGroupLayoutDescriptor,
+    entry_point: &'static str,
+) -> CachedComputePipelineId {
+    pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+        label: Some(label.into()),
+        layout: vec![layout],
+        immediate_size: 0,
+        shader,
+        shader_defs: vec![],
+        entry_point: Some(entry_point.into()),
+        zero_initialize_workgroup_memory: false,
+        constants: vec![],
+    })
+}
+
+pub(crate) fn encode_uniform<T>(value: &T) -> Vec<u8>
+where
+    T: ShaderType + bevy::render::render_resource::encase::internal::WriteInto,
+{
+    let mut buffer = UniformBuffer::new(Vec::new());
+    buffer.write(value).expect("voxel uniforms always encode");
+    buffer.into_inner()
+}
+
+pub(crate) fn uniform_buffer(
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    label: &'static str,
+    bytes: &[u8],
+) -> Buffer {
+    let buffer = device.create_buffer(&BufferDescriptor {
+        label: Some(label),
+        size: bytes.len() as u64,
+        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&buffer, 0, bytes);
+    buffer
+}
+
+pub(crate) fn sampled_2d(binding: u32) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::COMPUTE,
+        ty: BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable: true },
+            view_dimension: TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+pub(crate) fn sampled_3d(binding: u32, filterable: bool) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::COMPUTE,
+        ty: BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable },
+            view_dimension: TextureViewDimension::D3,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+pub(crate) fn storage_3d(binding: u32, format: TextureFormat) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::COMPUTE,
+        ty: BindingType::StorageTexture {
+            access: StorageTextureAccess::WriteOnly,
+            format,
+            view_dimension: TextureViewDimension::D3,
+        },
+        count: None,
+    }
+}
+
+pub(crate) fn uniform(binding: u32, size: u64) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::COMPUTE,
+        ty: BindingType::Buffer {
+            ty: BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: BufferSize::new(size),
+        },
+        count: None,
+    }
+}
+
+pub(crate) fn bind_group(
+    device: &RenderDevice,
+    label: &'static str,
+    layout: &BindGroupLayout,
+    entries: &[BindGroupEntry<'_>],
+) -> BindGroup {
+    device.create_bind_group(label, layout, entries)
+}
+
+pub(crate) fn dispatch(
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    label: &'static str,
+    pipeline: &ComputePipeline,
+    bind_group: &BindGroup,
+    groups: [u32; 3],
+) {
+    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
+        label: Some(label),
+    });
+    {
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+            label: Some(label),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
+    }
+    queue.submit([encoder.finish()]);
+}
+
+pub(crate) fn groups_for(extent: u32, workgroup: u32) -> u32 {
+    extent.div_ceil(workgroup).max(1)
+}

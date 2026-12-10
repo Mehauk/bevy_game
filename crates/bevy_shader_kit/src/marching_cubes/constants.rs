@@ -31,12 +31,27 @@ pub const EDGE_OWNER_OFFSET: [[i32; 3]; 12] = [
 
 pub const EDGE_OWNER_SLOT: [u32; 12] = [1, 0, 1, 0, 1, 0, 1, 0, 2, 2, 2, 2];
 
+pub const LOD_EROSION_FACTOR: f32 = 0.35;
+
 pub fn density_texel(voxel: [u32; 3]) -> [u32; 3] {
     [
         voxel[0] + MARGIN_VOXELS,
         voxel[1] + MARGIN_VOXELS,
         voxel[2] + MARGIN_VOXELS,
     ]
+}
+
+pub fn density_world_pos(origin: [f32; 3], voxel_size: f32, texel: [u32; 3]) -> [f32; 3] {
+    let margin = MARGIN_VOXELS as f32;
+    [
+        origin[0] + (texel[0] as f32 - margin) * voxel_size,
+        origin[1] + (texel[1] as f32 - margin) * voxel_size,
+        origin[2] + (texel[2] as f32 - margin) * voxel_size,
+    ]
+}
+
+pub fn lod_erosion_bias(voxel_size: f32) -> f32 {
+    voxel_size * LOD_EROSION_FACTOR
 }
 
 pub fn edge_owner(cell: [i32; 3], edge: usize) -> ([i32; 3], u32) {
@@ -191,6 +206,36 @@ mod tests {
         }
         assert_eq!(texels.len(), owners.len());
         assert!(shared > 0, "no edge is shared between two cells");
+    }
+
+    #[test]
+    fn a_density_texel_maps_back_to_the_block_it_wraps() {
+        let origin = [120.0f32, -30.0, 4_096.0];
+        let voxel_size = lod_voxel_metres(0);
+        assert_eq!(
+            density_world_pos(origin, voxel_size, density_texel([0, 0, 0])),
+            origin
+        );
+        let far = [
+            origin[0] + 31.0 * voxel_size,
+            origin[1] + 31.0 * voxel_size,
+            origin[2] + 31.0 * voxel_size,
+        ];
+        assert_eq!(
+            density_world_pos(origin, voxel_size, density_texel([31, 31, 31])),
+            far
+        );
+        let margin = density_world_pos(origin, voxel_size, [0, 0, 0]);
+        assert_eq!(margin[0], origin[0] - 6.0 * voxel_size);
+    }
+
+    #[test]
+    fn coarser_lods_erode_the_surface_more() {
+        let biases: Vec<f32> = (0..LOD_VOXEL_METRES.len())
+            .map(|lod| lod_erosion_bias(lod_voxel_metres(lod)))
+            .collect();
+        assert_eq!(biases, vec![0.175, 0.35, 0.7]);
+        assert!(biases.windows(2).all(|pair| pair[0] < pair[1]));
     }
 
     #[test]

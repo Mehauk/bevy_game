@@ -11,6 +11,7 @@ pub mod beach;
 pub mod catalog;
 pub mod clipmap;
 pub mod compose;
+pub(crate) mod compute;
 pub mod debug;
 pub mod discovery;
 pub mod grid;

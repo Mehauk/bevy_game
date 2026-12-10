@@ -2,6 +2,7 @@ pub(crate) const NOISE3D: &str = include_str!("shaders/voxel/noise3d.wesl");
 pub(crate) const DENSITY: &str = include_str!("shaders/voxel/density.wesl");
 pub(crate) const MC_TYPES: &str = include_str!("shaders/voxel/mc_types.wesl");
 pub(crate) const MC_TABLES: &str = include_str!("shaders/voxel/mc_tables.wesl");
+pub(crate) const BUILD_DENSITIES: &str = include_str!("shaders/voxel/build_densities.wesl");
 pub(crate) const TRIPLANAR: &str = include_str!("shaders/math/triplanar.wesl");
 pub(crate) const ROCK_DETAIL: &str = include_str!("shaders/shading/rock_detail.wesl");
 pub(crate) const CLIMATE_LUT: &str = include_str!("shaders/shading/climate_lut.wesl");
@@ -26,6 +27,33 @@ pub(crate) fn constant(source: &str, name: &str) -> f32 {
         .trim_end_matches(';')
         .parse()
         .expect("a numeric constant")
+}
+
+pub(crate) fn struct_fields<'a>(source: &'a str, name: &str) -> Vec<&'a str> {
+    let declared = source
+        .find(&format!("struct {name}"))
+        .unwrap_or_else(|| panic!("{name} is missing from the shader"));
+    let tail = &source[declared..];
+    let body = &tail[..tail.find('}').expect("a closing brace")];
+    body.lines()
+        .skip(1)
+        .filter_map(|line| line.split(':').next())
+        .map(str::trim)
+        .collect()
+}
+
+pub(crate) fn bindings(source: &str) -> Vec<u32> {
+    source
+        .lines()
+        .filter_map(|line| line.find("@binding(").map(|at| &line[at + "@binding(".len()..]))
+        .map(|rest| {
+            rest.split(')')
+                .next()
+                .expect("a binding number")
+                .parse()
+                .expect("a binding number")
+        })
+        .collect()
 }
 
 pub(crate) fn function_body(source: &str, name: &str) -> String {

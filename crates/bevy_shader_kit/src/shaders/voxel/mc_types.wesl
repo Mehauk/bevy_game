@@ -1,3 +1,5 @@
+import package::shaders::math::field2d::WorldField;
+
 const VOXELS_PER_AXIS: i32 = 32;
 const MARGIN_VOXELS: i32 = 6;
 const CORNERS_PADDED: i32 = 45;
@@ -7,6 +9,8 @@ const CELL_WORD_Z_SHIFT: u32 = 24u;
 const CELL_WORD_Y_SHIFT: u32 = 16u;
 const CELL_WORD_X_SHIFT: u32 = 8u;
 const CELL_WORD_LOW_MASK: u32 = 255u;
+const LOD_EROSION_FACTOR: f32 = 0.35;
+const MAX_FLAT_SPOTS: u32 = 16u;
 
 struct TerrainVertex {
     ws_coord_ambo: vec4<f32>,
@@ -42,12 +46,26 @@ struct IndirectArgs {
     vertex_offset: u32,
 }
 
+struct DensityFields {
+    control: WorldField,
+    height: WorldField,
+}
+
 fn voxel_world_pos(block: VoxelBlockUniform, voxel: vec3<u32>) -> vec3<f32> {
     return block.origin_and_voxel_size.xyz + vec3<f32>(voxel) * block.origin_and_voxel_size.w;
 }
 
 fn density_texel_of(voxel: vec3<u32>) -> vec3<u32> {
     return voxel + vec3<u32>(u32(MARGIN_VOXELS));
+}
+
+fn density_world_pos(block: VoxelBlockUniform, texel: vec3<u32>) -> vec3<f32> {
+    let voxel = vec3<f32>(texel) - vec3<f32>(f32(MARGIN_VOXELS));
+    return block.origin_and_voxel_size.xyz + voxel * block.origin_and_voxel_size.w;
+}
+
+fn lod_erosion_bias(voxel_size: f32) -> f32 {
+    return voxel_size * LOD_EROSION_FACTOR;
 }
 
 fn vertex_id_texel_of(owner: vec3<u32>, slot: u32) -> vec3<u32> {

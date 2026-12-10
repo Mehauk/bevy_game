@@ -67,6 +67,7 @@ impl IndirectArgs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wesl_probe::struct_fields;
 
     #[test]
     fn a_terrain_vertex_is_thirty_two_bytes() {
@@ -105,31 +106,18 @@ mod tests {
         assert!(zone.inner_radius < zone.outer_radius);
     }
 
-    fn shader_fields<'a>(source: &'a str, name: &str) -> Vec<&'a str> {
-        let declared = source
-            .find(&format!("struct {name}"))
-            .unwrap_or_else(|| panic!("{name} is missing from the shader"));
-        let tail = &source[declared..];
-        let body = &tail[..tail.find('}').expect("a closing brace")];
-        body.lines()
-            .skip(1)
-            .filter_map(|line| line.split(':').next())
-            .map(str::trim)
-            .collect()
-    }
-
     #[test]
     fn the_density_shader_declares_the_same_flat_spot_fields() {
-        let fields = shader_fields(crate::wesl_probe::DENSITY, "FlatSpotZone");
+        let fields = struct_fields(crate::wesl_probe::DENSITY, "FlatSpotZone");
         assert_eq!(fields, ["center", "inner_radius", "outer_radius", "height", "pad"]);
     }
 
     #[test]
     fn the_voxel_shader_structs_mirror_the_rust_field_order() {
         use crate::wesl_probe::MC_TYPES;
-        assert_eq!(shader_fields(MC_TYPES, "TerrainVertex"), ["ws_coord_ambo", "ws_normal"]);
+        assert_eq!(struct_fields(MC_TYPES, "TerrainVertex"), ["ws_coord_ambo", "ws_normal"]);
         assert_eq!(
-            shader_fields(MC_TYPES, "VoxelBlockUniform"),
+            struct_fields(MC_TYPES, "VoxelBlockUniform"),
             [
                 "origin_and_voxel_size",
                 "pool_slot",
@@ -139,7 +127,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            shader_fields(MC_TYPES, "DensityParams"),
+            struct_fields(MC_TYPES, "DensityParams"),
             [
                 "world_origin",
                 "control_texels",
@@ -154,7 +142,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            shader_fields(MC_TYPES, "IndirectArgs"),
+            struct_fields(MC_TYPES, "IndirectArgs"),
             [
                 "index_count",
                 "instance_count",

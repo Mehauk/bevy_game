@@ -1,5 +1,6 @@
 pub mod constants;
 pub mod density;
+pub mod density_pass;
 pub mod noise_vol;
 pub mod pool;
 pub mod tables;
@@ -7,10 +8,15 @@ pub mod types;
 
 pub use constants::{
     CELLS_PER_AXIS, CELLS_PER_BLOCK, CORNERS_PADDED, DENSITY_TEXELS, EDGE_OWNER_OFFSET,
-    EDGE_OWNER_SLOT, LOD_BLOCK_METRES, LOD_VOXEL_METRES, MARGIN_VOXELS, MAX_FLAT_SPOTS,
-    MAX_INDICES_PER_BLOCK, MAX_POOL_BLOCKS, MAX_TRIANGLES_PER_CELL, MAX_VERTICES_PER_BLOCK,
-    METHOD3_UNIQUE_EDGES, VERTEX_ID_VOLUME, VOXELS_PER_AXIS, density_texel, edge_owner,
-    lod_block_metres, lod_voxel_metres, vertex_id_texel,
+    EDGE_OWNER_SLOT, LOD_BLOCK_METRES, LOD_EROSION_FACTOR, LOD_VOXEL_METRES, MARGIN_VOXELS,
+    MAX_FLAT_SPOTS, MAX_INDICES_PER_BLOCK, MAX_POOL_BLOCKS, MAX_TRIANGLES_PER_CELL,
+    MAX_VERTICES_PER_BLOCK, METHOD3_UNIQUE_EDGES, VERTEX_ID_VOLUME, VOXELS_PER_AXIS, density_texel,
+    density_world_pos, edge_owner, lod_block_metres, lod_erosion_bias, lod_voxel_metres,
+    vertex_id_texel,
+};
+pub use density_pass::{
+    BUILD_DENSITIES_SHADER_PATH, DENSITY_FORMAT, DENSITY_WORKGROUP, DensityFields, DensityInputs,
+    DensityPass, FlatSpotArray, density_groups, density_scratch_image,
 };
 pub use pool::{
     Acquire, BlockKey, VoxelPool, pack_cell_word, unpack_cell_low, unpack_cell_x, unpack_cell_y,

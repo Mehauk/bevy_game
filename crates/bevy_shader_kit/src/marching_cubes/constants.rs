@@ -15,17 +15,17 @@ pub const METHOD3_UNIQUE_EDGES: [u32; 3] = [3, 0, 8];
 
 pub const EDGE_OWNER_OFFSET: [[i32; 3]; 12] = [
     [0, 0, 0],
-    [1, 0, 0],
     [0, 1, 0],
+    [1, 0, 0],
     [0, 0, 0],
     [0, 0, 1],
-    [1, 0, 1],
     [0, 1, 1],
+    [1, 0, 1],
     [0, 0, 1],
     [0, 0, 0],
-    [1, 0, 0],
-    [1, 1, 0],
     [0, 1, 0],
+    [1, 1, 0],
+    [1, 0, 0],
 ];
 
 pub const EDGE_OWNER_SLOT: [u32; 12] = [1, 0, 1, 0, 1, 0, 1, 0, 2, 2, 2, 2];
@@ -52,7 +52,7 @@ pub fn edge_owner(cell: [i32; 3], edge: usize) -> ([i32; 3], u32) {
 
 pub fn vertex_id_texel(owner: [i32; 3], slot: u32) -> [u32; 3] {
     [
-        (owner[0] + slot as i32 * CELLS_PER_AXIS as i32) as u32,
+        (owner[0] * 3) as u32 + slot,
         owner[1] as u32,
         owner[2] as u32,
     ]
@@ -102,18 +102,18 @@ mod tests {
     #[test]
     fn every_edge_has_exactly_one_owner_cell_and_slot() {
         let midpoints = [
-            [1, 0, 0],
-            [2, 1, 0],
-            [1, 2, 0],
             [0, 1, 0],
-            [1, 0, 2],
-            [2, 1, 2],
-            [1, 2, 2],
+            [1, 2, 0],
+            [2, 1, 0],
+            [1, 0, 0],
             [0, 1, 2],
+            [1, 2, 2],
+            [2, 1, 2],
+            [1, 0, 2],
             [0, 0, 1],
-            [2, 0, 1],
-            [2, 2, 1],
             [0, 2, 1],
+            [2, 2, 1],
+            [2, 0, 1],
         ];
         assert_eq!(METHOD3_UNIQUE_EDGES, [3, 0, 8]);
         for edge in 0..12 {
@@ -140,18 +140,18 @@ mod tests {
     #[test]
     fn every_geometric_edge_maps_to_one_vertex_id_texel() {
         let midpoints = [
-            [1, 0, 0],
-            [2, 1, 0],
-            [1, 2, 0],
             [0, 1, 0],
-            [1, 0, 2],
-            [2, 1, 2],
-            [1, 2, 2],
+            [1, 2, 0],
+            [2, 1, 0],
+            [1, 0, 0],
             [0, 1, 2],
+            [1, 2, 2],
+            [2, 1, 2],
+            [1, 0, 2],
             [0, 0, 1],
-            [2, 0, 1],
-            [2, 2, 1],
             [0, 2, 1],
+            [2, 2, 1],
+            [2, 0, 1],
         ];
         let mut texels: HashMap<[u32; 3], [i32; 3]> = HashMap::new();
         let mut owners: HashMap<[i32; 3], [u32; 3]> = HashMap::new();

@@ -46,5 +46,5 @@ fn density_texel_of(voxel: vec3<u32>) -> vec3<u32> {
 }
 
 fn vertex_id_texel_of(owner: vec3<u32>, slot: u32) -> vec3<u32> {
-    return vec3<u32>(owner.x + slot * u32(CELLS_PER_AXIS), owner.y, owner.z);
+    return vec3<u32>(owner.x * 3u + slot, owner.y, owner.z);
 }

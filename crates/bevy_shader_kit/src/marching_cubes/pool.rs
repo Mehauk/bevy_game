@@ -316,6 +316,13 @@ impl VoxelPool {
         self.slots[slot].index_count
     }
 
+    pub fn drawn_blocks(&self) -> impl Iterator<Item = BlockKey> + '_ {
+        self.slots
+            .iter()
+            .filter(|slot| slot.index_count > 0)
+            .filter_map(|slot| slot.key)
+    }
+
     pub fn is_known_empty(&mut self, key: BlockKey) -> bool {
         let known = self.empty.contains(&key);
         if known {
@@ -531,6 +538,22 @@ mod tests {
         assert_eq!(pool.acquire(key(1, 0)), Acquire::Existing(first));
         assert_eq!(pool.occupied_slots(), 1);
         assert_eq!(pool.free_slots(), (MAX_POOL_BLOCKS - 1) as usize);
+    }
+
+    #[test]
+    fn only_blocks_that_got_triangles_are_drawn() {
+        let mut pool = VoxelPool::new();
+        pool.begin_frame(0);
+        let Acquire::New(carved) = pool.acquire(key(1, 0)) else {
+            panic!("the first request must allocate");
+        };
+        let Acquire::New(hollow) = pool.acquire(key(2, 0)) else {
+            panic!("the second request must allocate");
+        };
+        pool.record_index_count(carved, 12);
+        assert_eq!(pool.drawn_blocks().collect::<Vec<_>>(), vec![key(1, 0)]);
+        pool.record_index_count(hollow, 0);
+        assert_eq!(pool.drawn_blocks().collect::<Vec<_>>(), vec![key(1, 0)]);
     }
 
     #[test]

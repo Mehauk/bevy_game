@@ -29,6 +29,11 @@ pub fn block_metres(lod: u32) -> f32 {
     lod_block_metres(lod as usize)
 }
 
+pub fn cutout_reach() -> f32 {
+    let outermost = LOD_BANDS.len() - 1;
+    LOD_BANDS[outermost] + block_metres(outermost as u32) * 0.5
+}
+
 pub fn lod_for_distance(distance: f32) -> u32 {
     if distance <= LOD_BANDS[0] {
         0
@@ -688,6 +693,14 @@ mod tests {
         assert!(
             sampler.volumetric_at(world_at(4, far_x)) < 0.1,
             "far along z must not be read as far along x"
+        );
+    }
+
+    #[test]
+    fn the_cutout_reach_covers_the_whole_voxel_bubble() {
+        assert!(
+            cutout_reach() > LOD_BANDS[LOD_BANDS.len() - 1],
+            "the outermost voxel block must sit inside the cutout"
         );
     }
 

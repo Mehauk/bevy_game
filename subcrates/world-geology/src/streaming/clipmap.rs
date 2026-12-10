@@ -1,12 +1,13 @@
 use bevy::prelude::*;
 use bevy_shader_kit::{
-    ClipmapConfig, ClipmapInterior, ClipmapJob, ClipmapLevelParams, ClipmapLevelRoot,
-    ClipmapMaterial, ClipmapMaterialExt, ClipmapProbe, ClipmapUpdateQueue, ClimateLut, TerrainPalettes,
-    WorldField, build_clipmap_meshes, create_clipmap_textures, nested_origin_range,
-    spawn_clipmap_level,
+    ClipmapConfig, ClipmapCutout, ClipmapInterior, ClipmapJob, ClipmapLevelParams,
+    ClipmapLevelRoot, ClipmapMaterial, ClipmapMaterialExt, ClipmapProbe, ClipmapUpdateQueue,
+    ClimateLut, TerrainPalettes, WorldField, build_clipmap_meshes, create_clipmap_textures,
+    nested_origin_range, spawn_clipmap_level,
 };
 
 use super::GeologyViewer;
+use super::coverage::VoxelCoverage;
 use crate::{
     BASE_GRID_SPACING, CLIPMAP_LEVELS, CLIPMAP_M, CLIPMAP_N, MacroWorld, MAX_ELEVATION,
     MIN_ELEVATION, TRANSITION_DIVISOR, WORLD_MIN, WORLD_SIZE,
@@ -147,11 +148,12 @@ pub fn setup_clipmaps(
     mut commands: Commands,
     macro_world: Option<Res<MacroWorld>>,
     existing: Option<Res<ClipmapRig>>,
+    coverage: Res<VoxelCoverage>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ClipmapMaterial>>,
 ) {
-    if existing.is_some() {
+    if existing.is_some() || !coverage.is_ready() {
         return;
     }
     let Some(macro_world) = macro_world else {
@@ -174,6 +176,12 @@ pub fn setup_clipmaps(
         noise_d: macro_world.noise.textures[3].clone(),
         land_palette: palettes.land,
         rock_palette: palettes.rock,
+        coverage: coverage.image.clone(),
+        coverage_field: field,
+        cutout: ClipmapCutout {
+            reach: super::voxel::cutout_reach(),
+            pad: Vec2::ZERO,
+        },
         ..default()
     };
     let mut levels = Vec::new();
@@ -228,7 +236,7 @@ pub fn stream_clipmaps(
     mut scene: Query<(Entity, Option<&ClipmapInterior>, &mut Visibility)>,
 ) {
     rig.frame += 1;
-    let viewer_xz = viewer.position.truncate();
+    let viewer_xz = viewer.ground_xz();
     let ground = probe.ground_height();
     let height = (viewer.position.y - ground).max(1.0);
     let min_active = min_active_level(height, &config);

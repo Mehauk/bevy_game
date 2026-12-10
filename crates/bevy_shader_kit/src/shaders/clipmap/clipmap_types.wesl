@@ -25,6 +25,11 @@ struct ClipmapUpdateParams {
     control_field: WorldField,
 }
 
+struct ClipmapCutout {
+    reach: f32,
+    pad: vec2<f32>,
+}
+
 struct ClipmapNormalParams {
     rect: vec4<i32>,
     spacing: f32,

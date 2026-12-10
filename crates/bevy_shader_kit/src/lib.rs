@@ -38,11 +38,11 @@ pub(crate) mod wesl_probe;
 pub use bake::{GpuBakeSdfRequest, GpuSdfBakePlugin, SdfBakeQueue, uninit_sdf_image};
 pub use beach::{BeachExt, BeachMaterial, BeachPreset, BeachSand, SAND_COARSE, SAND_FINE, SAND_GRITTY};
 pub use clipmap::{
-    ClipmapConfig, ClipmapInterior, ClipmapJob, ClipmapKitPlugin, ClipmapLevelParams,
-    ClipmapLevelRoot, ClipmapMaterial, ClipmapMaterialExt, ClipmapMeshSet, ClipmapNormalParams,
-    ClipmapProbe, ClipmapTextures, ClipmapTile, ClipmapTileMesh, ClipmapUpdateParams,
-    ClipmapUpdateQueue, build_clipmap_meshes, create_clipmap_textures, hole_bounds,
-    nested_origin_range, place_clipmap_levels, spawn_clipmap_level,
+    ClipmapConfig, ClipmapCutout, ClipmapInterior, ClipmapJob, ClipmapKitPlugin,
+    ClipmapLevelParams, ClipmapLevelRoot, ClipmapMaterial, ClipmapMaterialExt, ClipmapMeshSet,
+    ClipmapNormalParams, ClipmapProbe, ClipmapTextures, ClipmapTile, ClipmapTileMesh,
+    ClipmapUpdateParams, ClipmapUpdateQueue, build_clipmap_meshes, create_clipmap_textures,
+    hole_bounds, nested_origin_range, place_clipmap_levels, spawn_clipmap_level,
 };
 pub use grid::WorldGridSpec;
 pub use marching_cubes::{

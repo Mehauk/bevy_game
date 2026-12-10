@@ -7,7 +7,7 @@ use bevy::{
     pbr::{ExtendedMaterial, MaterialExtension},
     prelude::*,
     reflect::Reflect,
-    render::render_resource::AsBindGroup,
+    render::render_resource::{AsBindGroup, ShaderType},
     shader::ShaderRef,
 };
 
@@ -15,9 +15,26 @@ use crate::clipmap::footprints::{Footprint, interior_fill, ring};
 use crate::clipmap::types::{ClipmapConfig, ClipmapLevelParams};
 use crate::shading::ClimateLut;
 use crate::surface::SurfacePalette;
+use crate::water::WorldField;
 
 pub const CLIPMAP_RENDER_SHADER_PATH: &str =
     "embedded://bevy_shader_kit/shaders/clipmap/clipmap_render.wesl";
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
+pub struct ClipmapCutout {
+    pub reach: f32,
+    pub pad: Vec2,
+}
+
+impl Default for ClipmapCutout {
+    fn default() -> Self {
+        Self {
+            reach: 0.0,
+            pad: Vec2::ZERO,
+        }
+    }
+}
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub struct ClipmapMaterialExt {
@@ -45,6 +62,12 @@ pub struct ClipmapMaterialExt {
     pub land_palette: SurfacePalette,
     #[uniform(112)]
     pub rock_palette: SurfacePalette,
+    #[texture(113, sample_type = "float", filterable = false)]
+    pub coverage: Handle<Image>,
+    #[uniform(114)]
+    pub coverage_field: WorldField,
+    #[uniform(115)]
+    pub cutout: ClipmapCutout,
 }
 
 impl Default for ClipmapMaterialExt {
@@ -71,6 +94,9 @@ impl Default for ClipmapMaterialExt {
             noise_d: Handle::default(),
             land_palette: SurfacePalette::default(),
             rock_palette: SurfacePalette::default(),
+            coverage: Handle::default(),
+            coverage_field: WorldField::default(),
+            cutout: ClipmapCutout::default(),
         }
     }
 }
@@ -277,5 +303,15 @@ pub fn place_clipmap_levels(
         let half = (tile.local_max - tile.local_min) * 0.5;
         aabb.center = Vec3A::new(center.x, 0.0, center.y);
         aabb.half_extents = Vec3A::new(half.x, z_half.y, half.y);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cutout_uniform_is_the_size_its_wgsl_struct_declares() {
+        assert_eq!(ClipmapCutout::min_size().get(), 16);
     }
 }

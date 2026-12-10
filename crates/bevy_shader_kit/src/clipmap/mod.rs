@@ -16,7 +16,7 @@ pub use footprints::{
     interior_fill, inner_strips, l_trim, nested_origin_range, outer_skirt, ring,
 };
 pub use render::{
-    ClipmapInterior, ClipmapLevelRoot, ClipmapMaterial, ClipmapMaterialExt, ClipmapMeshSet,
+    ClipmapCutout, ClipmapInterior, ClipmapLevelRoot, ClipmapMaterial, ClipmapMaterialExt, ClipmapMeshSet,
     ClipmapTile, ClipmapTileMesh, build_clipmap_meshes, footprint_mesh, place_clipmap_levels,
     spawn_clipmap_level,
 };

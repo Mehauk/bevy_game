@@ -6,8 +6,9 @@ import bevy_pbr::render::{
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
 import package::shaders::clipmap::clipmap_types::{
-    ClipmapLevelParams, clipmap_morph_alpha, clipmap_wrap,
+    ClipmapCutout, ClipmapLevelParams, clipmap_morph_alpha, clipmap_wrap,
 };
+import package::shaders::math::field2d::{WorldField, field2d_load_rgba};
 import package::shaders::shading::climate_lut::ClimateLut;
 import package::shaders::shading::terrain_shade::{terrain_detail_fade, terrain_surface_shade};
 import package::shaders::surface::palette::SurfacePalette;
@@ -51,6 +52,26 @@ var<uniform> land_palette: SurfacePalette;
 @group(constants::MATERIAL_BIND_GROUP) @binding(112)
 var<uniform> rock_palette: SurfacePalette;
 
+@group(constants::MATERIAL_BIND_GROUP) @binding(113)
+var voxel_coverage: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(114)
+var<uniform> coverage_field: WorldField;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(115)
+var<uniform> cutout: ClipmapCutout;
+
+fn clipmap_volumetric_cutout(world: vec3<f32>) -> bool {
+    if (cutout.reach <= 0.0) {
+        return false;
+    }
+    if (length(world.xz - level.viewer_pos) > cutout.reach) {
+        return false;
+    }
+    let span = field2d_load_rgba(voxel_coverage, coverage_field, world.xz).rg;
+    return world.y >= span.x && world.y <= span.y;
+}
+
 @vertex
 fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     var out: VertexOutput;
@@ -88,9 +109,12 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
+    let world = in.world_position.xyz;
+    if (clipmap_volumetric_cutout(world)) {
+        discard;
+    }
     var out: FragmentOutput;
     var pbr_input = pbr_input_from_standard_material(in, front);
-    let world = in.world_position.xyz;
     let alpha = clipmap_morph_alpha(level, world.xz);
     let period = level.spacing * level.texture_size;
     let half_texel = 0.5 / level.normal_size;

@@ -23,6 +23,10 @@ pub const INDIRECT_ARGS_BYTES: u64 = 20;
 pub const MAX_BLOCKS_BUILT_PER_FRAME: usize = 6;
 pub const SLOT_VERTEX_BUFFER_BYTES: u64 = MAX_VERTICES_PER_BLOCK as u64 * TERRAIN_VERTEX_BYTES;
 pub const SLOT_INDEX_BUFFER_BYTES: u64 = MAX_INDICES_PER_BLOCK as u64 * INDEX_BYTES;
+pub const SLOT_ARGS_USAGE: BufferUsages = BufferUsages::STORAGE
+    .union(BufferUsages::INDIRECT)
+    .union(BufferUsages::COPY_DST)
+    .union(BufferUsages::COPY_SRC);
 
 pub const DENSITY_VOLUME_BYTES: u64 = DENSITY_TEXELS as u64 * INDEX_BYTES;
 pub const VERTEX_ID_TEXELS: u32 = VERTEX_ID_VOLUME[0] * VERTEX_ID_VOLUME[1] * VERTEX_ID_VOLUME[2];
@@ -156,7 +160,7 @@ impl VoxelSlotBuffers {
                         queue,
                         "voxel_slot_args",
                         INDIRECT_ARGS_BYTES,
-                        BufferUsages::STORAGE | BufferUsages::INDIRECT | BufferUsages::COPY_DST,
+                        SLOT_ARGS_USAGE,
                     ),
                 })
                 .collect(),
@@ -429,6 +433,13 @@ mod tests {
 
     fn key(x: i32, lod: u32) -> BlockKey {
         BlockKey::new([x, 0, 0], lod)
+    }
+
+    #[test]
+    fn the_slot_args_buffer_feeds_both_the_draw_and_the_readback() {
+        assert!(SLOT_ARGS_USAGE.contains(BufferUsages::INDIRECT));
+        assert!(SLOT_ARGS_USAGE.contains(BufferUsages::COPY_SRC));
+        assert!(SLOT_ARGS_USAGE.contains(BufferUsages::COPY_DST));
     }
 
     #[test]

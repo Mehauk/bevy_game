@@ -4,11 +4,17 @@ use std::sync::Arc;
 use bevy::camera::primitives::{Aabb, Frustum};
 use bevy::prelude::*;
 use bevy_shader_kit::marching_cubes::{
-    Acquire, BlockKey, VoxelPool, lod_block_metres, lod_voxel_metres,
+    Acquire, BlockKey, CAVE_THRESHOLD, DensityFields, DensityParams, FlatSpotArray, FlatSpotZone,
+    MAX_FLAT_SPOTS, VoxelBuildQueue, VoxelDensitySource, VoxelPool, lod_block_metres,
+    lod_voxel_metres,
 };
+use bevy_shader_kit::{WorldField, WorldGridSpec};
 
 use super::GeologyViewer;
-use crate::{CONTROL_RESOLUTION, MacroWorld, VOXELS_PER_AXIS, WORLD_MIN, WORLD_SIZE};
+use crate::{
+    CONTROL_RESOLUTION, MacroWorld, MAX_ELEVATION, MIN_ELEVATION, SEA_LEVEL, SkyrimWorldConfig,
+    VOXELS_PER_AXIS, WORLD_MIN, WORLD_SIZE,
+};
 
 pub const CROSSFADE_SECONDS: f32 = 0.35;
 pub const LOD_BANDS: [f32; 3] = [48.0, 112.0, 256.0];
@@ -202,6 +208,7 @@ pub struct VoxelStreamer {
     pub desired: Vec<BlockKey>,
     pub to_build: Vec<BlockKey>,
     pub crossfades: Vec<Crossfade>,
+    pub reported: u64,
     lod_at_cell: HashMap<[i32; 3], u32>,
     frame: u64,
 }
@@ -210,15 +217,17 @@ impl VoxelStreamer {
     pub fn plan(&mut self, candidates: &[Candidate]) {
         self.frame += 1;
         self.pool.begin_frame(self.frame);
-        self.to_build.clear();
         for candidate in candidates {
-            if let Acquire::New(_) = self.pool.acquire(candidate.key) {
+            let fresh = matches!(self.pool.acquire(candidate.key), Acquire::New(_));
+            let pending = self.to_build.contains(&candidate.key);
+            if fresh && !pending {
                 self.to_build.push(candidate.key);
             }
         }
         self.desired = candidates.iter().map(|candidate| candidate.key).collect();
         let wanted: HashSet<BlockKey> = self.desired.iter().copied().collect();
         self.pool.forget_invisible(|key| wanted.contains(&key));
+        self.to_build.retain(|key| self.pool.slot_of(*key).is_some());
         self.note_lods(candidates);
     }
 
@@ -249,6 +258,8 @@ impl VoxelStreamer {
     }
 
     pub fn note_index_count(&mut self, key: BlockKey, index_count: u32) {
+        self.reported += 1;
+        self.to_build.retain(|pending| *pending != key);
         if index_count == 0 {
             self.pool.mark_empty(key);
             return;
@@ -292,6 +303,126 @@ pub fn advance_voxel_crossfades(time: Res<Time>, mut streamer: ResMut<VoxelStrea
 
 pub fn control_sampler(texels: Arc<Vec<u16>>) -> ControlSampler {
     ControlSampler::new(texels, CONTROL_RESOLUTION)
+}
+
+pub const DENSITY_WARP_GAIN: f32 = 1.0;
+
+pub fn density_fields(spec: &WorldGridSpec) -> DensityFields {
+    let field = WorldField {
+        bounds_min: spec.bounds_min,
+        inv_size: spec.inv_size,
+    };
+    DensityFields {
+        control: field,
+        height: field,
+    }
+}
+
+pub fn flat_spot_array(zones: &[crate::FlatSpotZone]) -> FlatSpotArray {
+    let mut packed = [FlatSpotZone::default(); MAX_FLAT_SPOTS];
+    for (slot, zone) in packed.iter_mut().zip(zones) {
+        *slot = FlatSpotZone {
+            center: zone.center,
+            inner_radius: zone.inner_radius,
+            outer_radius: zone.outer_radius,
+            height: zone.height,
+            pad: Vec2::ZERO,
+        };
+    }
+    FlatSpotArray { zones: packed }
+}
+
+pub fn density_params(config: &SkyrimWorldConfig) -> DensityParams {
+    DensityParams {
+        world_origin: Vec2::splat(WORLD_MIN),
+        control_texels: CONTROL_RESOLUTION as f32,
+        sea_level: SEA_LEVEL,
+        elevation_min: MIN_ELEVATION,
+        elevation_max: MAX_ELEVATION,
+        warp_gain: DENSITY_WARP_GAIN,
+        cave_threshold: CAVE_THRESHOLD,
+        seed: config.seeds.control as u32,
+        flat_spot_count: config.flat_spots.len().min(MAX_FLAT_SPOTS) as u32,
+        pad: Vec2::ZERO,
+    }
+}
+
+pub fn density_source(world: &MacroWorld, config: &SkyrimWorldConfig) -> VoxelDensitySource {
+    let noise = std::array::from_fn(|index| {
+        world
+            .noise
+            .textures
+            .get(index)
+            .cloned()
+            .unwrap_or_default()
+    });
+    VoxelDensitySource {
+        control: world.control.clone(),
+        height: world.height.clone(),
+        noise,
+        fields: density_fields(&world.spec),
+        params: density_params(config),
+        flat_spots: flat_spot_array(&config.flat_spots),
+    }
+}
+
+pub fn queue_voxel_builds(streamer: Res<VoxelStreamer>, mut queue: ResMut<VoxelBuildQueue>) {
+    queue.publish(
+        streamer
+            .to_build
+            .iter()
+            .filter_map(|key| streamer.pool.slot_of(*key).map(|slot| (*key, slot)))
+            .collect(),
+    );
+}
+
+pub fn apply_voxel_index_counts(
+    mut queue: ResMut<VoxelBuildQueue>,
+    mut streamer: ResMut<VoxelStreamer>,
+) {
+    for (key, _, index_count) in queue.take_counts() {
+        streamer.note_index_count(key, index_count);
+    }
+}
+
+#[derive(Resource, Reflect, Clone, Copy, Debug, Default, PartialEq)]
+#[reflect(Resource)]
+pub struct VoxelTelemetry {
+    pub desired: usize,
+    pub pending: usize,
+    pub reported: u64,
+    pub occupied: usize,
+    pub free: usize,
+    pub empty_cached: usize,
+    pub empty_hits: u64,
+    pub evictions: u64,
+    pub pipelines_ready: bool,
+    pub views_ready: bool,
+    pub dispatched: usize,
+    pub in_flight: usize,
+}
+
+pub fn note_voxel_telemetry(
+    streamer: Res<VoxelStreamer>,
+    queue: Res<VoxelBuildQueue>,
+    mut telemetry: ResMut<VoxelTelemetry>,
+) {
+    let pool = &streamer.pool;
+    let health = queue.health();
+    *telemetry = VoxelTelemetry {
+        desired: streamer.desired.len(),
+        pending: streamer.to_build.len(),
+        reported: streamer.reported,
+        occupied: pool.occupied_slots(),
+        free: pool.free_slots(),
+        empty_cached: pool.empty_cache_len(),
+        empty_hits: pool.empty_cache_hits(),
+        evictions: pool.evictions(),
+        pipelines_ready: health.pipelines_ready,
+        views_ready: health.views_ready,
+        dispatched: health.dispatched,
+        in_flight: health.in_flight,
+    };
 }
 
 #[cfg(test)]
@@ -409,10 +540,110 @@ mod tests {
         assert_eq!(streamer.to_build.len(), blocks.len());
         assert_eq!(streamer.pool.occupied_slots(), blocks.len());
         streamer.plan(&blocks);
-        assert!(streamer.to_build.is_empty());
-        assert_eq!(streamer.pool.occupied_slots(), blocks.len());
+        assert_eq!(streamer.to_build.len(), blocks.len());
+        streamer.note_index_count(blocks[0].key, 12);
+        assert_eq!(streamer.to_build.len(), blocks.len() - 1);
         streamer.plan(&blocks[..2]);
         assert_eq!(streamer.pool.occupied_slots(), 2);
+        assert_eq!(streamer.to_build.len(), 1);
+    }
+
+    #[test]
+    fn the_queue_publishes_every_held_slot() {
+        let blocks = candidates_around(Vec3::ZERO, &sampler_with(1.0), &flat_ground, &always_visible, 3);
+        let mut streamer = VoxelStreamer::default();
+        streamer.plan(&blocks);
+        let mut app = App::new();
+        app.insert_resource(streamer).init_resource::<VoxelBuildQueue>();
+        let publish = app.world_mut().register_system(queue_voxel_builds);
+        app.world_mut().run_system(publish).unwrap();
+        let published = &app.world().resource::<VoxelBuildQueue>().requested;
+        assert_eq!(published.len(), blocks.len());
+        let streamer = app.world().resource::<VoxelStreamer>();
+        for (key, slot) in published {
+            assert_eq!(streamer.pool.slot_of(*key), Some(*slot));
+        }
+    }
+
+    #[test]
+    fn a_reported_count_drops_the_block_from_the_queue() {
+        let blocks = candidates_around(Vec3::ZERO, &sampler_with(1.0), &flat_ground, &always_visible, 2);
+        let mut streamer = VoxelStreamer::default();
+        streamer.plan(&blocks);
+        let mut app = App::new();
+        app.insert_resource(streamer).init_resource::<VoxelBuildQueue>();
+        let apply = app.world_mut().register_system(apply_voxel_index_counts);
+        app.world_mut().run_system(apply).unwrap();
+        assert_eq!(
+            app.world().resource::<VoxelStreamer>().to_build.len(),
+            blocks.len()
+        );
+    }
+
+    #[test]
+    fn the_telemetry_mirrors_the_pool_and_the_pending_queue() {
+        let blocks = candidates_around(Vec3::ZERO, &sampler_with(1.0), &flat_ground, &always_visible, 3);
+        let mut streamer = VoxelStreamer::default();
+        streamer.plan(&blocks);
+        streamer.note_index_count(blocks[0].key, 0);
+        let mut app = App::new();
+        app.insert_resource(streamer)
+            .init_resource::<VoxelBuildQueue>()
+            .init_resource::<VoxelTelemetry>();
+        let note = app.world_mut().register_system(note_voxel_telemetry);
+        app.world_mut().run_system(note).unwrap();
+        let telemetry = *app.world().resource::<VoxelTelemetry>();
+        assert_eq!(telemetry.desired, blocks.len());
+        assert_eq!(telemetry.reported, 1);
+        assert_eq!(telemetry.pending, blocks.len() - 1);
+        assert_eq!(telemetry.occupied, blocks.len() - 1);
+        assert_eq!(telemetry.empty_cached, 1);
+        assert!(!telemetry.pipelines_ready);
+        assert_eq!(telemetry.dispatched, 0);
+        assert_eq!(
+            telemetry.free + telemetry.occupied,
+            crate::MAX_POOL_BLOCKS as usize
+        );
+    }
+
+    #[test]
+    fn the_density_uniforms_describe_the_macro_world() {
+        let config = SkyrimWorldConfig::default();
+        let params = density_params(&config);
+        assert_eq!(params.world_origin, Vec2::splat(WORLD_MIN));
+        assert_eq!(params.control_texels, CONTROL_RESOLUTION as f32);
+        assert_eq!(params.sea_level, SEA_LEVEL);
+        assert_eq!(params.elevation_min, MIN_ELEVATION);
+        assert_eq!(params.elevation_max, MAX_ELEVATION);
+        assert_eq!(params.flat_spot_count, config.flat_spots.len() as u32);
+        assert!(params.flat_spot_count <= MAX_FLAT_SPOTS as u32);
+        assert!(params.cave_threshold > 0.0);
+    }
+
+    #[test]
+    fn both_density_fields_read_the_same_control_grid() {
+        let spec = crate::world::control_map::control_spec(CONTROL_RESOLUTION);
+        let fields = density_fields(&spec);
+        assert_eq!(fields.control.bounds_min, spec.bounds_min);
+        assert_eq!(fields.height.bounds_min, spec.bounds_min);
+        assert_eq!(fields.control.inv_size, spec.inv_size);
+        assert_eq!(fields.height.inv_size, fields.control.inv_size);
+    }
+
+    #[test]
+    fn the_flat_spot_array_pads_out_to_the_shader_array() {
+        let zones = crate::world::default_flat_spots();
+        let array = flat_spot_array(&zones);
+        assert_eq!(array.zones.len(), MAX_FLAT_SPOTS);
+        for (packed, zone) in array.zones.iter().zip(&zones) {
+            assert_eq!(packed.center, zone.center);
+            assert_eq!(packed.outer_radius, zone.outer_radius);
+            assert_eq!(packed.height, zone.height);
+        }
+        for spare in &array.zones[zones.len()..] {
+            assert_eq!(spare.center, Vec2::ZERO);
+            assert_eq!(spare.outer_radius, 0.0);
+        }
     }
 
     #[test]

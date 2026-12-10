@@ -51,7 +51,7 @@ impl VoxelRenderParams {
     }
 }
 
-#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
 pub struct VoxelMaterialExt {
     #[uniform(100)]
     pub params: VoxelRenderParams,
@@ -72,22 +72,6 @@ pub struct VoxelMaterialExt {
     pub land_palette: SurfacePalette,
     #[uniform(109)]
     pub rock_palette: SurfacePalette,
-}
-
-impl Default for VoxelMaterialExt {
-    fn default() -> Self {
-        Self {
-            params: VoxelRenderParams::default(),
-            climate: ClimateLut::default(),
-            climate_lut: Handle::default(),
-            noise_a: Handle::default(),
-            noise_b: Handle::default(),
-            noise_c: Handle::default(),
-            noise_d: Handle::default(),
-            land_palette: SurfacePalette::default(),
-            rock_palette: SurfacePalette::default(),
-        }
-    }
 }
 
 impl MaterialExtension for VoxelMaterialExt {
@@ -188,7 +172,7 @@ mod tests {
         assert_eq!(layout.array_stride, TERRAIN_VERTEX_BYTES);
         assert_eq!(layout.attributes.len(), 3);
         for attribute in &layout.attributes {
-            let end = attribute.offset + attribute.format.size() as u64;
+            let end = attribute.offset + attribute.format.size();
             assert!(end <= TERRAIN_VERTEX_BYTES, "an attribute runs past the vertex");
         }
         assert!(VOXEL_RENDER.contains("@location(0) position: vec3<f32>"));

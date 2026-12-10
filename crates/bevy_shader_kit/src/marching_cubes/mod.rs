@@ -1,3 +1,4 @@
+pub mod build_queue;
 pub mod constants;
 pub mod density;
 pub mod density_pass;
@@ -9,6 +10,10 @@ pub mod render;
 pub mod tables;
 pub mod types;
 
+pub use build_queue::{
+    MarchingCubesPlugin, VoxelBuildHealth, VoxelBuildQueue, VoxelDensitySource,
+    VoxelScratchImages, block_uniform, block_world_origin,
+};
 pub use constants::{
     CELLS_PER_AXIS, CELLS_PER_BLOCK, CORNERS_PADDED, DENSITY_TEXELS, EDGE_OWNER_OFFSET,
     EDGE_OWNER_SLOT, LOD_BLOCK_METRES, LOD_EROSION_FACTOR, LOD_VOXEL_METRES, MARGIN_VOXELS,

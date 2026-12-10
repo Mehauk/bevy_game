@@ -56,7 +56,7 @@ fn build_macro_world(
     let height = images.add(control_map::macro_height_image(&heights, CONTROL_RESOLUTION));
     let control = images.add(control_map::control_map_image(&control_texels, CONTROL_RESOLUTION));
     let climate = images.add(control_map::climate_lut_image(&climate_texels));
-    commands.insert_resource(MacroWorld {
+    let macro_world = MacroWorld {
         control,
         height,
         climate,
@@ -64,5 +64,7 @@ fn build_macro_world(
         spec: control_map::control_spec(CONTROL_RESOLUTION),
         control_sampler: streaming::voxel::control_sampler(Arc::clone(&control_texels)),
         heights: Arc::new(heights),
-    });
+    };
+    commands.insert_resource(streaming::voxel::density_source(&macro_world, &config));
+    commands.insert_resource(macro_world);
 }

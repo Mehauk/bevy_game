@@ -20,8 +20,11 @@ pub struct StreamingPlugin;
 
 impl Plugin for StreamingPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<GeologyViewer>()
+        app.add_plugins(bevy_shader_kit::marching_cubes::MarchingCubesPlugin)
+            .init_resource::<GeologyViewer>()
             .init_resource::<voxel::VoxelStreamer>()
+            .init_resource::<voxel::VoxelTelemetry>()
+            .register_type::<voxel::VoxelTelemetry>()
             .add_systems(
                 Update,
                 (
@@ -29,8 +32,11 @@ impl Plugin for StreamingPlugin {
                     clipmap::setup_clipmaps,
                     clipmap::stream_clipmaps,
                     bevy_shader_kit::place_clipmap_levels,
+                    voxel::apply_voxel_index_counts,
                     voxel::plan_voxel_blocks,
+                    voxel::queue_voxel_builds,
                     voxel::advance_voxel_crossfades,
+                    voxel::note_voxel_telemetry,
                 )
                     .chain()
                     .in_set(GeologySystems),

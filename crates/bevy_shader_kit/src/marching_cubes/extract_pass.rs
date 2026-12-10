@@ -322,6 +322,7 @@ impl VerticesPass {
     }
 }
 
+#[derive(Resource, Clone, Default)]
 pub struct VoxelShaders {
     pub density: Handle<Shader>,
     pub cells: Handle<Shader>,

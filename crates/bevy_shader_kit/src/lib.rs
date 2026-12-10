@@ -27,6 +27,7 @@ pub mod surface;
 pub mod underwater;
 pub mod viewer;
 pub mod water;
+pub mod water_vt;
 pub mod wet;
 
 pub mod math;
@@ -107,6 +108,11 @@ pub use compose::{
 };
 pub use params::{
     MAX_PARAM_SLOTS, DynamicParamBuffer, DynamicParamSchema, ParamError, ParamType, ParamValue,
+};
+pub use water_vt::{
+    BitmaskTileAllocator, TileAddr, VatLayout, VT_LOD0_METRES_PER_PIXEL, VT_LOD1_METRES_PER_PIXEL,
+    VT_MAX_GRID, VT_POOL_MAX, VT_POOL_MIN, VT_TILE_BORDER, VT_TILE_INNER, VT_TILE_STRIDE,
+    vt_pool_size_is_valid, vt_tiles_per_row,
 };
 pub use water::{
     COAST_LAP_DEPTH, COAST_SHORE_ZONE, COAST_SLOPE_FLOOR, COAST_WOBBLE, KELVIN_SLOPE, MAX_RIPPLES,

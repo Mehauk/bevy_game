@@ -4,6 +4,7 @@ pub mod density_pass;
 pub mod extract_pass;
 pub mod noise_vol;
 pub mod pool;
+pub mod readback;
 pub mod tables;
 pub mod types;
 
@@ -28,6 +29,7 @@ pub use pool::{
     Acquire, BlockKey, VoxelPool, pack_cell_word, unpack_cell_low, unpack_cell_x, unpack_cell_y,
     unpack_cell_z,
 };
+pub use readback::{INDEX_COUNT_BYTES, IndexCountReadbacks, READBACK_CAPACITY};
 pub use tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST, RAY_DIRS_32};
 pub use types::{DensityParams, FlatSpotZone, IndirectArgs, TerrainVertex, VoxelBlockUniform};
 pub use density::{

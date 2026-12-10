@@ -24,7 +24,7 @@ var<uniform> block: VoxelBlockUniform;
 
 fn corner_density(cell: vec3<u32>, corner: u32) -> f32 {
     let offset = MC_CORNER_OFFSETS[corner];
-    let texel = density_texel_of(cell) + vec3<u32>(i32(offset.x), i32(offset.y), i32(offset.z));
+    let texel = density_texel_of(cell) + vec3<u32>(u32(offset.x), u32(offset.y), u32(offset.z));
     return textureLoad(density_vol, vec3<i32>(texel), 0).r;
 }
 

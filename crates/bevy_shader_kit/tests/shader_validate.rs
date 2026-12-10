@@ -130,6 +130,83 @@ fn validated(libraries: &BTreeMap<String, String>) -> (Vec<String>, Vec<String>)
     (checked, failures)
 }
 
+fn validated_entries(entries: &BTreeMap<String, String>) -> (Vec<String>, Vec<String>) {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("shaders");
+    let resolver = KitResolver { root };
+    let options = CompileOptions {
+        imports: true,
+        condcomp: true,
+        visibility: false,
+        strip: false,
+        ..Default::default()
+    };
+    let mut validator = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    );
+    let mut failures = Vec::new();
+    let mut checked = Vec::new();
+    for (name, source) in entries {
+        if !is_entry_point(source) || !self_contained(source) {
+            continue;
+        }
+        checked.push(name.clone());
+        let transpiled = match wesl::compile(&library_path(name), &options, &resolver) {
+            Ok(transpiled) => transpiled,
+            Err(error) => {
+                failures.push(format!("{name}\n{}", error.diagnostic().render_plain()));
+                continue;
+            }
+        };
+        let wgsl = transpiled.to_string();
+        let module = match naga::front::wgsl::parse_str(&wgsl) {
+            Ok(module) => module,
+            Err(error) => {
+                failures.push(format!("{name}\n{}", error.emit_to_string(&wgsl)));
+                continue;
+            }
+        };
+        if module.entry_points.is_empty() {
+            failures.push(format!("{name}\nthe transpiled module kept no entry points"));
+            continue;
+        }
+        if let Err(error) = validator.validate(&module) {
+            failures.push(format!("{name}\n{error:?}"));
+        }
+    }
+    (checked, failures)
+}
+
+#[test]
+fn every_self_contained_entry_point_validates_as_wgsl() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("shaders");
+    let mut files = BTreeMap::new();
+    collect(&root, &root, &mut files);
+    let (checked, failures) = validated_entries(&files);
+    for expected in [
+        "voxel/build_densities",
+        "voxel/mc_cells",
+        "voxel/mc_prep_indirect",
+        "voxel/mc_vertices",
+        "voxel/mc_indices",
+    ] {
+        assert!(
+            checked.iter().any(|name| name == expected),
+            "{expected} was skipped; checked {checked:?}"
+        );
+    }
+    assert!(
+        failures.is_empty(),
+        "{} entry points failed WGSL validation:\n\n{}",
+        failures.len(),
+        failures.join("\n\n---\n\n")
+    );
+}
+
 #[test]
 fn every_self_contained_library_validates_as_wgsl() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

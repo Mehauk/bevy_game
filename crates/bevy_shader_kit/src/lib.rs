@@ -27,6 +27,7 @@ pub mod surface;
 pub mod underwater;
 pub mod viewer;
 pub mod water;
+pub mod water_mesh;
 pub mod water_vt;
 pub mod wet;
 

@@ -115,6 +115,66 @@ fn zeroed_buffer(
     queue.write_buffer(&buffer, 0, &vec![0u8; bytes as usize]);
     buffer
 }
+
+pub struct SlotBuffers {
+    pub vertex_buffer: Buffer,
+    pub index_buffer: Buffer,
+    pub args: Buffer,
+}
+
+pub struct VoxelSlotBuffers {
+    slots: Vec<SlotBuffers>,
+}
+
+impl VoxelSlotBuffers {
+    pub fn new(device: &RenderDevice, queue: &RenderQueue) -> Self {
+        Self::with_slots(device, queue, MAX_POOL_BLOCKS as usize)
+    }
+
+    pub fn with_slots(device: &RenderDevice, queue: &RenderQueue, slots: usize) -> Self {
+        Self {
+            slots: (0..slots)
+                .map(|_| SlotBuffers {
+                    vertex_buffer: device.create_buffer(&BufferDescriptor {
+                        label: Some("voxel_slot_vertices"),
+                        size: SLOT_VERTEX_BUFFER_BYTES,
+                        usage: BufferUsages::STORAGE
+                            | BufferUsages::VERTEX
+                            | BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    }),
+                    index_buffer: device.create_buffer(&BufferDescriptor {
+                        label: Some("voxel_slot_indices"),
+                        size: SLOT_INDEX_BUFFER_BYTES,
+                        usage: BufferUsages::STORAGE
+                            | BufferUsages::INDEX
+                            | BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    }),
+                    args: zeroed_buffer(
+                        device,
+                        queue,
+                        "voxel_slot_args",
+                        INDIRECT_ARGS_BYTES,
+                        BufferUsages::STORAGE | BufferUsages::INDIRECT | BufferUsages::COPY_DST,
+                    ),
+                })
+                .collect(),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    pub fn get(&self, slot: usize) -> Option<&SlotBuffers> {
+        self.slots.get(slot)
+    }
+}
 pub const POOL_MEMORY_BYTES: u64 = MAX_POOL_BLOCKS as u64
     * (SLOT_VERTEX_BUFFER_BYTES + SLOT_INDEX_BUFFER_BYTES + INDIRECT_ARGS_BYTES);
 

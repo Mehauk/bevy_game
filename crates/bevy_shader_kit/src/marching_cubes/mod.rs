@@ -21,13 +21,14 @@ pub use density_pass::{
     DensityPass, FlatSpotArray, density_groups, density_scratch_image,
 };
 pub use extract_pass::{
-    CELLS_WORKGROUP, CellsInputs, CellsPass, IndicesInputs, IndicesPass, MC_CELLS_SHADER_PATH,
-    MC_INDICES_SHADER_PATH, MC_PREP_INDIRECT_SHADER_PATH, MC_VERTICES_SHADER_PATH, PrepInputs,
-    PrepPass, VERTICES_WORKGROUP, VerticesInputs, VerticesPass, cells_groups,
+    BlockBuild, CELLS_WORKGROUP, CellsInputs, CellsPass, IndicesInputs, IndicesPass,
+    MC_CELLS_SHADER_PATH, MC_INDICES_SHADER_PATH, MC_PREP_INDIRECT_SHADER_PATH,
+    MC_VERTICES_SHADER_PATH, PrepInputs, PrepPass, VERTICES_WORKGROUP, VerticesInputs,
+    VerticesPass, VoxelExtract, VoxelShaders, cells_groups,
 };
 pub use pool::{
-    Acquire, BlockKey, VoxelPool, pack_cell_word, unpack_cell_low, unpack_cell_x, unpack_cell_y,
-    unpack_cell_z,
+    Acquire, BlockKey, SlotBuffers, VoxelPool, VoxelSlotBuffers, pack_cell_word, unpack_cell_low,
+    unpack_cell_x, unpack_cell_y, unpack_cell_z,
 };
 pub use readback::{INDEX_COUNT_BYTES, IndexCountReadbacks, READBACK_CAPACITY};
 pub use tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST, RAY_DIRS_32};

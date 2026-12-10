@@ -15,9 +15,11 @@ use crate::compute::{
     sampled_3d, storage, storage_3d, storage_3d_read, storage_read, uniform, uniform_buffer,
 };
 use crate::marching_cubes::constants::CELLS_PER_AXIS;
+use crate::marching_cubes::density_pass::{DensityInputs, DensityPass};
 use crate::marching_cubes::pool::{
     DISPATCH_CELLS_BYTES, DISPATCH_VERTS_BYTES, NONEMPTY_CELLS_BYTES, SLOT_INDEX_BUFFER_BYTES,
-    SLOT_VERTEX_BUFFER_BYTES, VERT_REQUEST_BYTES, VoxelScratch, COUNTER_BYTES, VERTEX_ID_FORMAT,
+    SLOT_VERTEX_BUFFER_BYTES, SlotBuffers, VERT_REQUEST_BYTES, VoxelScratch, COUNTER_BYTES,
+    VERTEX_ID_FORMAT,
 };
 use crate::marching_cubes::types::{IndirectArgs, VoxelBlockUniform};
 
@@ -315,6 +317,107 @@ impl VerticesPass {
             &group,
             &inputs.scratch.counters,
             DISPATCH_VERTS_BYTES,
+        );
+        true
+    }
+}
+
+pub struct VoxelShaders {
+    pub density: Handle<Shader>,
+    pub cells: Handle<Shader>,
+    pub prep: Handle<Shader>,
+    pub vertices: Handle<Shader>,
+    pub indices: Handle<Shader>,
+}
+
+pub struct BlockBuild<'a> {
+    pub scratch: &'a VoxelScratch,
+    pub vertex_ids: &'a TextureView,
+    pub slot: &'a SlotBuffers,
+    pub density: DensityInputs<'a>,
+}
+
+pub struct VoxelExtract {
+    pub density: DensityPass,
+    pub cells: CellsPass,
+    pub prep: PrepPass,
+    pub vertices: VerticesPass,
+    pub indices: IndicesPass,
+}
+
+impl VoxelExtract {
+    pub fn new(pipeline_cache: &PipelineCache, shaders: VoxelShaders) -> Self {
+        Self {
+            density: DensityPass::new(pipeline_cache, shaders.density),
+            cells: CellsPass::new(pipeline_cache, shaders.cells),
+            prep: PrepPass::new(pipeline_cache, shaders.prep),
+            vertices: VerticesPass::new(pipeline_cache, shaders.vertices),
+            indices: IndicesPass::new(pipeline_cache, shaders.indices),
+        }
+    }
+
+    pub fn is_ready(&self, pipeline_cache: &PipelineCache) -> bool {
+        self.density.is_ready(pipeline_cache)
+            && self.cells.is_ready(pipeline_cache)
+            && self.prep.is_ready(pipeline_cache)
+            && self.vertices.is_ready(pipeline_cache)
+            && self.indices.is_ready(pipeline_cache)
+    }
+
+    pub fn build(
+        &self,
+        pipeline_cache: &PipelineCache,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+        build: &BlockBuild,
+    ) -> bool {
+        if !self.is_ready(pipeline_cache) {
+            return false;
+        }
+        let block = build.density.block;
+        let density_vol = build.density.density_out;
+        self.density.run(pipeline_cache, device, queue, &build.density);
+        self.cells.run(
+            pipeline_cache,
+            device,
+            queue,
+            &CellsInputs {
+                density_vol,
+                vertex_ids: build.vertex_ids,
+                scratch: build.scratch,
+                block,
+            },
+        );
+        self.prep.run(
+            pipeline_cache,
+            device,
+            queue,
+            &PrepInputs {
+                scratch: build.scratch,
+                slot_args: &build.slot.args,
+            },
+        );
+        self.vertices.run(
+            pipeline_cache,
+            device,
+            queue,
+            &VerticesInputs {
+                density_vol,
+                scratch: build.scratch,
+                vertex_buffer: &build.slot.vertex_buffer,
+                block,
+            },
+        );
+        self.indices.run(
+            pipeline_cache,
+            device,
+            queue,
+            &IndicesInputs {
+                scratch: build.scratch,
+                vertex_ids: build.vertex_ids,
+                index_buffer: &build.slot.index_buffer,
+                slot_args: &build.slot.args,
+            },
         );
         true
     }

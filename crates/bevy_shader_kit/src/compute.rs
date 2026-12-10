@@ -97,6 +97,19 @@ pub(crate) fn storage_3d(binding: u32, format: TextureFormat) -> BindGroupLayout
     }
 }
 
+pub(crate) fn storage_3d_read(binding: u32, format: TextureFormat) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::COMPUTE,
+        ty: BindingType::StorageTexture {
+            access: StorageTextureAccess::ReadOnly,
+            format,
+            view_dimension: TextureViewDimension::D3,
+        },
+        count: None,
+    }
+}
+
 pub(crate) fn storage(binding: u32, size: u64) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry {
         binding,

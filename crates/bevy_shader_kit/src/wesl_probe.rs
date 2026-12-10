@@ -7,6 +7,7 @@ pub(crate) const MC_CELLS: &str = include_str!("shaders/voxel/mc_cells.wesl");
 pub(crate) const MC_PREP_INDIRECT: &str =
     include_str!("shaders/voxel/mc_prep_indirect.wesl");
 pub(crate) const MC_VERTICES: &str = include_str!("shaders/voxel/mc_vertices.wesl");
+pub(crate) const MC_INDICES: &str = include_str!("shaders/voxel/mc_indices.wesl");
 pub(crate) const AO: &str = include_str!("shaders/voxel/ao.wesl");
 pub(crate) const TRIPLANAR: &str = include_str!("shaders/math/triplanar.wesl");
 pub(crate) const ROCK_DETAIL: &str = include_str!("shaders/shading/rock_detail.wesl");

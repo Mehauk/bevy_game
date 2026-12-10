@@ -12,12 +12,12 @@ use bevy::{
 
 use crate::compute::{
     bind_group, dispatch, dispatch_indirect, encode_uniform, groups_for, queue_compute,
-    sampled_3d, storage, storage_3d, storage_read, uniform, uniform_buffer,
+    sampled_3d, storage, storage_3d, storage_3d_read, storage_read, uniform, uniform_buffer,
 };
 use crate::marching_cubes::constants::CELLS_PER_AXIS;
 use crate::marching_cubes::pool::{
-    DISPATCH_VERTS_BYTES, NONEMPTY_CELLS_BYTES, SLOT_VERTEX_BUFFER_BYTES, VERT_REQUEST_BYTES,
-    VoxelScratch, COUNTER_BYTES, VERTEX_ID_FORMAT,
+    DISPATCH_CELLS_BYTES, DISPATCH_VERTS_BYTES, NONEMPTY_CELLS_BYTES, SLOT_INDEX_BUFFER_BYTES,
+    SLOT_VERTEX_BUFFER_BYTES, VERT_REQUEST_BYTES, VoxelScratch, COUNTER_BYTES, VERTEX_ID_FORMAT,
 };
 use crate::marching_cubes::types::{IndirectArgs, VoxelBlockUniform};
 
@@ -26,6 +26,7 @@ pub const MC_PREP_INDIRECT_SHADER_PATH: &str =
     "embedded://bevy_shader_kit/shaders/voxel/mc_prep_indirect.wesl";
 pub const MC_VERTICES_SHADER_PATH: &str =
     "embedded://bevy_shader_kit/shaders/voxel/mc_vertices.wesl";
+pub const MC_INDICES_SHADER_PATH: &str = "embedded://bevy_shader_kit/shaders/voxel/mc_indices.wesl";
 pub const CELLS_WORKGROUP: u32 = 4;
 pub const VERTICES_WORKGROUP: u32 = 64;
 pub const DENSITY_SAMPLE_FORMAT: TextureFormat = TextureFormat::R32Float;
@@ -70,6 +71,18 @@ fn vertices_layout() -> BindGroupLayoutDescriptor {
     }
 }
 
+fn indices_layout() -> BindGroupLayoutDescriptor {
+    BindGroupLayoutDescriptor {
+        label: "mc_indices".into(),
+        entries: vec![
+            storage_read(0, NONEMPTY_CELLS_BYTES),
+            storage_3d_read(1, VERTEX_ID_FORMAT),
+            storage(2, SLOT_INDEX_BUFFER_BYTES),
+            storage(3, IndirectArgs::min_size().get()),
+        ],
+    }
+}
+
 pub struct CellsInputs<'a> {
     pub density_vol: &'a TextureView,
     pub vertex_ids: &'a TextureView,
@@ -89,6 +102,13 @@ pub struct VerticesInputs<'a> {
     pub block: VoxelBlockUniform,
 }
 
+pub struct IndicesInputs<'a> {
+    pub scratch: &'a VoxelScratch,
+    pub vertex_ids: &'a TextureView,
+    pub index_buffer: &'a Buffer,
+    pub slot_args: &'a Buffer,
+}
+
 pub struct CellsPass {
     pipeline: CachedComputePipelineId,
 }
@@ -98,6 +118,10 @@ pub struct PrepPass {
 }
 
 pub struct VerticesPass {
+    pipeline: CachedComputePipelineId,
+}
+
+pub struct IndicesPass {
     pipeline: CachedComputePipelineId,
 }
 
@@ -296,12 +320,78 @@ impl VerticesPass {
     }
 }
 
+impl IndicesPass {
+    pub fn new(pipeline_cache: &PipelineCache, shader: Handle<Shader>) -> Self {
+        Self {
+            pipeline: queue_compute(
+                pipeline_cache,
+                "mc_indices",
+                shader,
+                indices_layout(),
+                "mc_indices",
+            ),
+        }
+    }
+
+    pub fn is_ready(&self, pipeline_cache: &PipelineCache) -> bool {
+        pipeline_cache.get_compute_pipeline(self.pipeline).is_some()
+    }
+
+    pub fn run(
+        &self,
+        pipeline_cache: &PipelineCache,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+        inputs: &IndicesInputs,
+    ) -> bool {
+        let Some(pipeline) = pipeline_cache.get_compute_pipeline(self.pipeline) else {
+            return false;
+        };
+        let layout = pipeline_cache.get_bind_group_layout(&indices_layout());
+        let group = bind_group(
+            device,
+            "mc_indices",
+            &layout,
+            &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: inputs.scratch.nonempty_cells.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(inputs.vertex_ids),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: inputs.index_buffer.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: inputs.slot_args.as_entire_binding(),
+                },
+            ],
+        );
+        dispatch_indirect(
+            device,
+            queue,
+            "mc_indices",
+            pipeline,
+            &group,
+            &inputs.scratch.counters,
+            DISPATCH_CELLS_BYTES,
+        );
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::marching_cubes::constants::CELLS_PER_AXIS;
     use crate::marching_cubes::pool::THREADS_PER_WORKGROUP;
-    use crate::wesl_probe::{AO, MC_CELLS, MC_PREP_INDIRECT, MC_VERTICES, bindings};
+    use crate::wesl_probe::{
+        AO, MC_CELLS, MC_INDICES, MC_PREP_INDIRECT, MC_VERTICES, bindings,
+    };
 
     #[test]
     fn the_cell_dispatch_covers_the_far_row() {
@@ -369,6 +459,24 @@ mod tests {
             panic!("the slot vertex buffer is a storage binding");
         };
         assert_eq!(min_binding_size.unwrap().get(), SLOT_VERTEX_BUFFER_BYTES);
+    }
+
+    #[test]
+    fn the_index_layout_matches_the_shader_bindings() {
+        assert_eq!(bindings(MC_INDICES), vec![0, 1, 2, 3]);
+        let declared: Vec<u32> = indices_layout()
+            .entries
+            .iter()
+            .map(|entry| entry.binding)
+            .collect();
+        assert_eq!(declared, bindings(MC_INDICES));
+    }
+
+    #[test]
+    fn the_index_pass_skips_the_far_row_and_gives_back_what_it_cannot_write() {
+        assert!(MC_INDICES.contains("@workgroup_size(64)"));
+        assert!(MC_INDICES.contains("cell.x >= limit || cell.y >= limit || cell.z >= limit"));
+        assert!(MC_INDICES.contains("atomicSub(&index_counter[0], wanted);"));
     }
 
     #[test]

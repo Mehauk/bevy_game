@@ -314,6 +314,21 @@ fn the_vertex_pass_keeps_every_stage_of_its_work() {
 }
 
 #[test]
+fn the_index_pass_keeps_its_reservation_and_lookups() {
+    let wgsl = transpiled_module("voxel/mc_indices");
+    for name in ["mc_indices", "vertex_id_at"] {
+        assert!(
+            defines(&wgsl, name),
+            "{name} was dropped from the transpiled index pass:\n{wgsl}"
+        );
+    }
+    assert!(
+        wgsl.contains("atomicAdd(") && wgsl.contains("atomicSub("),
+        "the index reservation or its give-back was dropped:\n{wgsl}"
+    );
+}
+
+#[test]
 fn every_library_is_reachable_from_an_entry_point() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")

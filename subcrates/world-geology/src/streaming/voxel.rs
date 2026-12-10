@@ -12,7 +12,7 @@ use bevy_shader_kit::marching_cubes::{
     VoxelMaterialExt, VoxelPool, VoxelRenderParams, VoxelSlotDraw, lod_block_metres,
     lod_voxel_metres, voxel_dummy_mesh,
 };
-use bevy_shader_kit::{TerrainPalettes, WorldField, WorldGridSpec};
+use bevy_shader_kit::{TerrainPalettes, WorldField, WorldGridSpec, f16_value};
 
 use super::GeologyViewer;
 use crate::{
@@ -99,7 +99,7 @@ impl ControlSampler {
 
     fn texel_alpha(&self, x: u32, z: u32) -> f32 {
         let index = (z * self.resolution + x) as usize * 4 + 3;
-        self.texels[index] as f32 / u16::MAX as f32
+        f16_value(self.texels[index])
     }
 
     pub fn volumetric_at(&self, at: Vec2) -> f32 {
@@ -108,8 +108,8 @@ impl ControlSampler {
         let base = scaled.floor();
         let weight = scaled - base;
         let mut alpha = 0.0;
-        for (dz, wz) in [(base.x, 1.0 - weight.y), (base.x + 1.0, weight.y)] {
-            for (dx, wx) in [(base.y, 1.0 - weight.x), (base.y + 1.0, weight.x)] {
+        for (dx, wx) in [(base.x, 1.0 - weight.x), (base.x + 1.0, weight.x)] {
+            for (dz, wz) in [(base.y, 1.0 - weight.y), (base.y + 1.0, weight.y)] {
                 let x = dx as i64;
                 let z = dz as i64;
                 if x < 0 || z < 0 || x >= CONTROL_RESOLUTION as i64 || z >= CONTROL_RESOLUTION as i64
@@ -631,6 +631,7 @@ pub fn sync_voxel_blocks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy_shader_kit::f16_bits;
 
     fn flat_ground(_: Vec2) -> f32 {
         0.0
@@ -641,9 +642,53 @@ mod tests {
     }
 
     fn sampler_with(alpha: f32) -> ControlSampler {
-        let bits = (alpha * u16::MAX as f32) as u16;
-        let texels = vec![bits; (CONTROL_RESOLUTION as usize) * (CONTROL_RESOLUTION as usize) * 4];
+        let texels = vec![
+            f16_bits(alpha);
+            (CONTROL_RESOLUTION as usize) * (CONTROL_RESOLUTION as usize) * 4
+        ];
         ControlSampler::new(Arc::new(texels), CONTROL_RESOLUTION)
+    }
+
+    fn sampler_from(alpha_at: &dyn Fn(u32, u32) -> f32) -> ControlSampler {
+        let mut texels = vec![0u16; (CONTROL_RESOLUTION as usize) * (CONTROL_RESOLUTION as usize) * 4];
+        for iz in 0..CONTROL_RESOLUTION {
+            for ix in 0..CONTROL_RESOLUTION {
+                let base = (iz as usize * CONTROL_RESOLUTION as usize + ix as usize) * 4;
+                texels[base + 3] = f16_bits(alpha_at(ix, iz));
+            }
+        }
+        ControlSampler::new(Arc::new(texels), CONTROL_RESOLUTION)
+    }
+
+    fn world_at(ix: u32, iz: u32) -> Vec2 {
+        let cell = WORLD_SIZE / CONTROL_RESOLUTION as f32;
+        Vec2::splat(WORLD_MIN) + Vec2::new(ix as f32, iz as f32) * cell + Vec2::splat(cell * 0.5)
+    }
+
+    #[test]
+    fn the_control_sampler_decodes_alpha_as_f16() {
+        for alpha in [0.125, 0.25, 0.5, 0.75] {
+            let sampler = sampler_with(alpha);
+            let read = sampler.volumetric_at(world_at(9, 11));
+            assert!(
+                (read - alpha).abs() < 1.0e-3,
+                "alpha {alpha} read back as {read}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_control_sampler_reads_x_and_z_in_the_right_order() {
+        let far_x = CONTROL_RESOLUTION - 6;
+        let sampler = sampler_from(&|ix, _| if ix > CONTROL_RESOLUTION / 2 { 1.0 } else { 0.0 });
+        assert!(
+            sampler.volumetric_at(world_at(far_x, 4)) > 0.9,
+            "a column far along x reads as volumetric"
+        );
+        assert!(
+            sampler.volumetric_at(world_at(4, far_x)) < 0.1,
+            "far along z must not be read as far along x"
+        );
     }
 
     #[test]

@@ -9,6 +9,7 @@ use bevy::{
 pub mod bake;
 pub mod beach;
 pub mod catalog;
+pub mod clipmap;
 pub mod compose;
 pub mod debug;
 pub mod discovery;
@@ -29,6 +30,13 @@ pub mod math;
 
 pub use bake::{GpuBakeSdfRequest, GpuSdfBakePlugin, SdfBakeQueue, uninit_sdf_image};
 pub use beach::{BeachExt, BeachMaterial, BeachPreset, BeachSand, SAND_COARSE, SAND_FINE, SAND_GRITTY};
+pub use clipmap::{
+    ClipmapConfig, ClipmapInterior, ClipmapJob, ClipmapKitPlugin, ClipmapLevelParams,
+    ClipmapLevelRoot, ClipmapMaterial, ClipmapMaterialExt, ClipmapMeshSet, ClipmapNormalParams,
+    ClipmapProbe, ClipmapTextures, ClipmapTile, ClipmapTileMesh, ClipmapUpdateParams,
+    ClipmapUpdateQueue, build_clipmap_meshes, create_clipmap_textures, hole_bounds,
+    nested_origin_range, place_clipmap_levels, spawn_clipmap_level,
+};
 pub use grid::WorldGridSpec;
 pub use math::{f16_bits, height_blend_factor, lerp, smoothstep};
 pub use fft::{
@@ -62,7 +70,7 @@ pub use field::{
 };
 pub use catalog::{
     DiscoveredFile, DiscoveredShader, ShaderAssetRoot, ShaderCatalog, ShaderKind, ShaderKitConfig,
-    refresh_library_sources, scan_shader_files,
+    refresh_library_sources, root_base, scan_shader_files,
 };
 pub use compose::{
     BlueprintSegment, ComposedShader, DynamicShader, DynamicShaderRegistry, HookMode, ShaderBlueprint,
@@ -93,6 +101,7 @@ impl Plugin for ShaderKitPlugin {
         register_builtin_shaders(app);
 
         app.add_plugins(GpuSdfBakePlugin)
+            .add_plugins(clipmap::ClipmapKitPlugin)
             .add_plugins(MaterialPlugin::<WaterMaterial>::default())
             .add_plugins(MaterialPlugin::<BeachMaterial>::default())
             .add_plugins(MaterialPlugin::<SurfaceMaterial>::default())

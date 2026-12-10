@@ -3,12 +3,14 @@ use std::sync::Arc;
 use bevy::prelude::*;
 use bevy_shader_kit::WorldGridSpec;
 
+pub mod streaming;
 pub mod world;
 
 pub use world::{
     BASE_GRID_SPACING, CELLS_PER_BLOCK, CELL_SIZE, CELLS_X, CELLS_Z, CLIMATE_LUT_SIZE,
     CLIPMAP_LEVELS, CLIPMAP_M, CLIPMAP_N, CONTROL_RESOLUTION, CORNERS_PADDED, FlatSpotZone,
     MARGIN_VOXELS, MAX_ELEVATION, MAX_FLAT_SPOTS, MAX_POOL_BLOCKS, MIN_ELEVATION, SEA_LEVEL,
+    TRANSITION_DIVISOR,
     SkyrimWorldConfig, VOXELS_PER_AXIS, VOXEL_LOD_SCALES, WORLD_MIN, WORLD_SIZE, WorldSeeds,
     control_map, grid_span, grid_spacing, landmass_size, regions, transition_width,
 };
@@ -36,6 +38,7 @@ pub struct WorldGeologyPlugin;
 impl Plugin for WorldGeologyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SkyrimWorldConfig>()
+            .add_plugins(streaming::StreamingPlugin)
             .add_systems(Startup, build_macro_world.in_set(GeologySystems));
     }
 }

@@ -1,0 +1,600 @@
+use std::sync::{Arc, Mutex};
+
+use bevy::{
+    prelude::*,
+    render::{
+        Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
+        render_asset::RenderAssets,
+        render_resource::{
+            BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
+            BindingResource, BindingType, Buffer, BufferBindingType, BufferDescriptor,
+            BufferSize, BufferUsages, CachedComputePipelineId, CommandEncoderDescriptor,
+            ComputePassDescriptor, ComputePipelineDescriptor, Extent3d, MapMode, Origin3d,
+            PipelineCache, ShaderStages, ShaderType, StorageTextureAccess, TextureAspect,
+            TexelCopyBufferInfo, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureFormat,
+            TextureSampleType, TextureView, TextureViewDimension, encase::UniformBuffer,
+        },
+        renderer::{RenderDevice, RenderQueue},
+        texture::GpuImage,
+    },
+    shader::Shader,
+};
+
+use crate::clipmap::types::{
+    ClipmapConfig, ClipmapNormalParams, ClipmapTextures, ClipmapUpdateParams,
+};
+use crate::water::WorldField;
+
+pub const CLIPMAP_UPSAMPLE_SHADER_PATH: &str =
+    "embedded://bevy_shader_kit/shaders/clipmap/clipmap_upsample.wesl";
+pub const CLIPMAP_NORMALS_SHADER_PATH: &str =
+    "embedded://bevy_shader_kit/shaders/clipmap/clipmap_normals.wesl";
+
+const WORKGROUP: u32 = 8;
+const MAX_JOBS_PER_FRAME: usize = 48;
+const PROBE_BYTES: u64 = 256;
+const KEEPALIVE_FRAMES: u64 = 8;
+const JOB_LIFETIME: u64 = 8;
+
+#[derive(Clone, Debug)]
+pub struct ClipmapJob {
+    pub level: u32,
+    pub grid_origin: IVec2,
+    pub coarse_origin: IVec2,
+    pub rect: IVec4,
+    pub direct: bool,
+    pub spacing: f32,
+    pub residual_gain: f32,
+    pub height_map: Handle<Image>,
+    pub control_map: Handle<Image>,
+    pub height_field: WorldField,
+    pub control_field: WorldField,
+}
+
+#[derive(Clone, Debug)]
+struct QueuedJob {
+    id: u64,
+    frame: u64,
+    job: ClipmapJob,
+}
+
+#[derive(Resource, Default)]
+pub struct ClipmapUpdateQueue {
+    pending: Vec<QueuedJob>,
+    next_id: u64,
+    frame: u64,
+}
+
+impl ClipmapUpdateQueue {
+    pub fn push(&mut self, job: ClipmapJob) {
+        self.pending.push(QueuedJob {
+            id: self.next_id,
+            frame: self.frame,
+            job,
+        });
+        self.next_id += 1;
+    }
+}
+
+pub(crate) fn retire_clipmap_jobs(mut queue: ResMut<ClipmapUpdateQueue>) {
+    queue.frame += 1;
+    let frame = queue.frame;
+    queue
+        .pending
+        .retain(|queued| frame.saturating_sub(queued.frame) < JOB_LIFETIME);
+}
+
+#[derive(Resource, Default, Clone)]
+pub struct ClipmapProbe {
+    pub request: Option<(u32, IVec2)>,
+    pub sequence: u64,
+    pub height: Arc<Mutex<f32>>,
+}
+
+impl ClipmapProbe {
+    pub fn request_height(&mut self, level: u32, texel: IVec2) {
+        self.request = Some((level, texel));
+        self.sequence += 1;
+    }
+
+    pub fn ground_height(&self) -> f32 {
+        *self.height.lock().expect("the probe height lock is never poisoned")
+    }
+}
+
+#[derive(Resource)]
+pub(crate) struct ClipmapShaders {
+    pub(crate) upsample: Handle<Shader>,
+    pub(crate) normals: Handle<Shader>,
+}
+
+#[derive(Resource, Default)]
+struct ClipmapRenderState {
+    upsample: Option<CachedComputePipelineId>,
+    normals: Option<CachedComputePipelineId>,
+    upsample_shader: Option<Handle<Shader>>,
+    normals_shader: Option<Handle<Shader>>,
+    textures: Option<ClipmapTextures>,
+    config: Option<ClipmapConfig>,
+    jobs: Vec<ClipmapJob>,
+    last_seen_id: u64,
+    probe: Option<(u32, IVec2)>,
+    probe_sequence: u64,
+    probe_height: Option<Arc<Mutex<f32>>>,
+    keepalive: Vec<(u64, Buffer)>,
+    frame: u64,
+}
+
+fn extract_clipmap_jobs(
+    queue: Extract<Res<ClipmapUpdateQueue>>,
+    probe: Extract<Res<ClipmapProbe>>,
+    shaders: Extract<Res<ClipmapShaders>>,
+    textures: Extract<Option<Res<ClipmapTextures>>>,
+    config: Extract<Option<Res<ClipmapConfig>>>,
+    mut state: ResMut<ClipmapRenderState>,
+) {
+    for queued in &queue.pending {
+        if queued.id < state.last_seen_id {
+            continue;
+        }
+        state.last_seen_id = queued.id + 1;
+        state.jobs.push(queued.job.clone());
+    }
+    if state.upsample_shader.is_none() {
+        state.upsample_shader = Some(shaders.upsample.clone());
+        state.normals_shader = Some(shaders.normals.clone());
+    }
+    if state.textures.is_none()
+        && let Some(gpu) = textures.as_deref()
+    {
+        state.textures = Some(gpu.clone());
+    }
+    if state.config.is_none()
+        && let Some(config) = config.as_deref()
+    {
+        state.config = Some(*config);
+    }
+    if probe.sequence != state.probe_sequence {
+        state.probe_sequence = probe.sequence;
+        state.probe = probe.request;
+        state.probe_height = Some(probe.height.clone());
+    }
+}
+
+fn texture_entry(binding: u32, view: &TextureView) -> BindGroupEntry<'_> {
+    BindGroupEntry {
+        binding,
+        resource: BindingResource::TextureView(view),
+    }
+}
+
+fn uniform_entry(binding: u32, buffer: &Buffer) -> BindGroupEntry<'_> {
+    BindGroupEntry {
+        binding,
+        resource: buffer.as_entire_binding(),
+    }
+}
+
+fn sampled(binding: u32) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::COMPUTE,
+        ty: BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable: false },
+            view_dimension: TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+fn storage(binding: u32, format: TextureFormat) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::COMPUTE,
+        ty: BindingType::StorageTexture {
+            access: StorageTextureAccess::WriteOnly,
+            format,
+            view_dimension: TextureViewDimension::D2,
+        },
+        count: None,
+    }
+}
+
+fn uniform(binding: u32, size: u64) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::COMPUTE,
+        ty: BindingType::Buffer {
+            ty: BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: BufferSize::new(size),
+        },
+        count: None,
+    }
+}
+
+fn upsample_layout() -> BindGroupLayoutDescriptor {
+    BindGroupLayoutDescriptor {
+        label: "clipmap_upsample".into(),
+        entries: vec![
+            storage(0, TextureFormat::Rg32Float),
+            sampled(1),
+            sampled(2),
+            sampled(3),
+            uniform(4, ClipmapUpdateParams::min_size().get()),
+        ],
+    }
+}
+
+fn normals_layout() -> BindGroupLayoutDescriptor {
+    BindGroupLayoutDescriptor {
+        label: "clipmap_normals".into(),
+        entries: vec![
+            storage(0, TextureFormat::Rgba8Unorm),
+            sampled(1),
+            sampled(2),
+            uniform(3, ClipmapNormalParams::min_size().get()),
+        ],
+    }
+}
+
+fn pipeline_descriptor(
+    label: &'static str,
+    shader: Handle<Shader>,
+    layout: BindGroupLayoutDescriptor,
+    entry_point: &'static str,
+) -> ComputePipelineDescriptor {
+    ComputePipelineDescriptor {
+        label: Some(label.into()),
+        layout: vec![layout],
+        immediate_size: 0,
+        shader,
+        shader_defs: vec![],
+        entry_point: Some(entry_point.into()),
+        zero_initialize_workgroup_memory: false,
+        constants: vec![],
+    }
+}
+
+fn encode_uniform<T>(value: &T) -> Vec<u8>
+where
+    T: ShaderType + bevy::render::render_resource::encase::internal::WriteInto,
+{
+    let mut buffer = UniformBuffer::new(Vec::new());
+    buffer
+        .write(value)
+        .expect("clipmap uniforms always encode");
+    buffer.into_inner()
+}
+
+fn uniform_buffer(
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    label: &'static str,
+    bytes: &[u8],
+) -> Buffer {
+    let buffer = device.create_buffer(&BufferDescriptor {
+        label: Some(label),
+        size: bytes.len() as u64,
+        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&buffer, 0, bytes);
+    buffer
+}
+
+fn dispatch(
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    pipeline: &bevy::render::render_resource::ComputePipeline,
+    bind_group: &BindGroup,
+    groups: [u32; 2],
+) {
+    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
+        label: Some("clipmap_update"),
+    });
+    {
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+            label: Some("clipmap_update"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        pass.dispatch_workgroups(groups[0], groups[1], 1);
+    }
+    queue.submit([encoder.finish()]);
+}
+
+fn groups_for(extent: u32) -> u32 {
+    extent.div_ceil(WORKGROUP).max(1)
+}
+
+fn run_job(
+    job: &ClipmapJob,
+    textures: &ClipmapTextures,
+    config: &ClipmapConfig,
+    images: &RenderAssets<GpuImage>,
+    upsample: &bevy::render::render_resource::ComputePipeline,
+    normals: &bevy::render::render_resource::ComputePipeline,
+    upsample_layout: &bevy::render::render_resource::BindGroupLayout,
+    normals_layout: &bevy::render::render_resource::BindGroupLayout,
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    keepalive: &mut Vec<(u64, Buffer)>,
+    frame: u64,
+) {
+    let level = job.level as usize;
+    let Some(elevation) = images.get(&textures.elevation[level]) else {
+        return;
+    };
+    let coarse_handle = textures
+        .elevation
+        .get(level + 1)
+        .cloned()
+        .unwrap_or_else(|| textures.coarse_fallback.clone());
+    let Some(coarse) = images.get(&coarse_handle) else {
+        return;
+    };
+    let Some(normals_image) = images.get(&textures.normals[level]) else {
+        return;
+    };
+    let Some(height_image) = images.get(&job.height_map) else {
+        return;
+    };
+    let Some(control_image) = images.get(&job.control_map) else {
+        return;
+    };
+
+    let normal_size = config.n * 2;
+    let params = ClipmapUpdateParams {
+        grid_origin: job.grid_origin,
+        coarse_origin: job.coarse_origin,
+        rect: job.rect,
+        level: job.level,
+        direct: job.direct as u32,
+        texture_size: config.n,
+        normal_size,
+        spacing: job.spacing,
+        residual_gain: job.residual_gain,
+        pad: Vec2::ZERO,
+        height_field: job.height_field,
+        control_field: job.control_field,
+    };
+    let update_buffer = uniform_buffer(
+        device,
+        queue,
+        "clipmap_update_params",
+        &encode_uniform(&params),
+    );
+    let upsample_group = device.create_bind_group(
+        "clipmap_upsample",
+        upsample_layout,
+        &[
+            texture_entry(0, &elevation.texture_view),
+            texture_entry(1, &coarse.texture_view),
+            texture_entry(2, &height_image.texture_view),
+            texture_entry(3, &control_image.texture_view),
+            uniform_entry(4, &update_buffer),
+        ],
+    );
+    dispatch(
+        device,
+        queue,
+        upsample,
+        &upsample_group,
+        [groups_for(job.rect.z as u32), groups_for(job.rect.w as u32)],
+    );
+
+    let x0 = (job.rect.x * 2).clamp(0, normal_size as i32);
+    let y0 = (job.rect.y * 2).clamp(0, normal_size as i32);
+    let w = (job.rect.z * 2).min(normal_size as i32 - x0).max(0);
+    let h = (job.rect.w * 2).min(normal_size as i32 - y0).max(0);
+    if w == 0 || h == 0 {
+        keepalive.push((frame, update_buffer));
+        return;
+    }
+    let coarse_spacing = if job.level + 1 < config.levels {
+        job.spacing * 2.0
+    } else {
+        job.spacing
+    };
+    let normal_params = ClipmapNormalParams {
+        grid_origin: job.grid_origin,
+        coarse_origin: job.coarse_origin,
+        rect: IVec4::new(x0, y0, w, h),
+        spacing: job.spacing,
+        coarse_spacing,
+        normal_size: normal_size as f32,
+        pad: 0.0,
+    };
+    let normal_buffer = uniform_buffer(
+        device,
+        queue,
+        "clipmap_normal_params",
+        &encode_uniform(&normal_params),
+    );
+    let normals_group = device.create_bind_group(
+        "clipmap_normals",
+        normals_layout,
+        &[
+            texture_entry(0, &normals_image.texture_view),
+            texture_entry(1, &elevation.texture_view),
+            texture_entry(2, &coarse.texture_view),
+            uniform_entry(3, &normal_buffer),
+        ],
+    );
+    dispatch(
+        device,
+        queue,
+        normals,
+        &normals_group,
+        [groups_for(w as u32), groups_for(h as u32)],
+    );
+    keepalive.push((frame, update_buffer));
+    keepalive.push((frame, normal_buffer));
+}
+
+fn run_clipmap_updates(
+    mut state: ResMut<ClipmapRenderState>,
+    images: Res<RenderAssets<GpuImage>>,
+    pipeline_cache: Res<PipelineCache>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+) {
+    state.frame += 1;
+    let frame = state.frame;
+    state
+        .keepalive
+        .retain(|(kept, _)| *kept + KEEPALIVE_FRAMES >= frame);
+    if state.upsample.is_none() {
+        let (Some(upsample_shader), Some(normals_shader)) =
+            (state.upsample_shader.clone(), state.normals_shader.clone())
+        else {
+            return;
+        };
+        state.upsample = Some(pipeline_cache.queue_compute_pipeline(pipeline_descriptor(
+            "clipmap_upsample",
+            upsample_shader,
+            upsample_layout(),
+            "upsample_clipmap",
+        )));
+        state.normals = Some(pipeline_cache.queue_compute_pipeline(pipeline_descriptor(
+            "clipmap_normals",
+            normals_shader,
+            normals_layout(),
+            "compute_clipmap_normals",
+        )));
+    }
+    let (Some(upsample_id), Some(normals_id)) = (state.upsample, state.normals) else {
+        return;
+    };
+    let (Some(upsample), Some(normals)) = (
+        pipeline_cache.get_compute_pipeline(upsample_id),
+        pipeline_cache.get_compute_pipeline(normals_id),
+    ) else {
+        return;
+    };
+    let upsample_layout = pipeline_cache.get_bind_group_layout(&upsample_layout());
+    let normals_layout = pipeline_cache.get_bind_group_layout(&normals_layout());
+    let (Some(textures), Some(config)) = (state.textures.clone(), state.config) else {
+        return;
+    };
+    if state.jobs.is_empty() {
+        return;
+    }
+    let count = state.jobs.len().min(MAX_JOBS_PER_FRAME);
+    let jobs: Vec<ClipmapJob> = state.jobs.drain(..count).collect();
+    for job in &jobs {
+        run_job(
+            job,
+            &textures,
+            &config,
+            &images,
+            upsample,
+            normals,
+            &upsample_layout,
+            &normals_layout,
+            &device,
+            &queue,
+            &mut state.keepalive,
+            frame,
+        );
+    }
+}
+
+fn probe_clipmap_height(
+    mut state: ResMut<ClipmapRenderState>,
+    images: Res<RenderAssets<GpuImage>>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+) {
+    let Some((level, texel)) = state.probe.take() else {
+        return;
+    };
+    let Some(shared) = state.probe_height.clone() else {
+        return;
+    };
+    let Some(textures) = state.textures.clone() else {
+        return;
+    };
+    let Some(handle) = textures.elevation.get(level as usize) else {
+        return;
+    };
+    let Some(elevation) = images.get(handle) else {
+        return;
+    };
+    let buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("clipmap_probe"),
+        size: PROBE_BYTES,
+        usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
+        label: Some("clipmap_probe"),
+    });
+    encoder.copy_texture_to_buffer(
+        TexelCopyTextureInfo {
+            texture: &elevation.texture,
+            mip_level: 0,
+            origin: Origin3d {
+                x: texel.x as u32,
+                y: texel.y as u32,
+                z: 0,
+            },
+            aspect: TextureAspect::All,
+        },
+        TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(PROBE_BYTES as u32),
+                rows_per_image: Some(1),
+            },
+        },
+        Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit([encoder.finish()]);
+    let frame = state.frame;
+    let mapped = buffer.clone();
+    buffer.map_async(MapMode::Read, 0..8, move |result| {
+        if result.is_err() {
+            return;
+        }
+        let view = mapped
+            .get_mapped_range(0..8)
+            .expect("the probe buffer maps after a copy");
+        let zf = f32::from_le_bytes([view[0], view[1], view[2], view[3]]);
+        if let Ok(mut height) = shared.lock() {
+            *height = zf;
+        }
+        drop(view);
+        mapped.unmap();
+    });
+    state.keepalive.push((frame, buffer));
+}
+
+pub struct ClipmapUpdatePlugin;
+
+impl Plugin for ClipmapUpdatePlugin {
+    fn build(&self, _app: &mut App) {}
+
+    fn finish(&self, app: &mut App) {
+        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+            return;
+        };
+        render_app
+            .init_resource::<ClipmapRenderState>()
+            .add_systems(ExtractSchedule, extract_clipmap_jobs)
+            .add_systems(
+                Render,
+                (run_clipmap_updates, probe_clipmap_height)
+                    .in_set(RenderSystems::PrepareResources)
+                    .chain(),
+            );
+    }
+}

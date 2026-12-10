@@ -1,4 +1,4 @@
-use bevy::prelude::UVec2;
+use bevy::prelude::{IVec2, Image, UVec2, Vec2, Vec4};
 
 pub const VT_TILE_INNER: u32 = 128;
 pub const VT_TILE_BORDER: u32 = 1;
@@ -152,6 +152,175 @@ impl BitmaskTileAllocator {
     }
 }
 
+pub const VT_LOD_LEVELS: u8 = 2;
+
+pub fn vt_tile_world_size(lod: u8) -> f32 {
+    let metres_per_pixel = match lod {
+        0 => VT_LOD0_METRES_PER_PIXEL,
+        _ => VT_LOD1_METRES_PER_PIXEL.sqrt(),
+    };
+    VT_TILE_INNER as f32 * metres_per_pixel
+}
+
+pub fn vt_world_tile_at(world_pos: Vec2, lod: u8) -> IVec2 {
+    let size = vt_tile_world_size(lod) as i32;
+    IVec2::new(
+        world_pos.x.floor().div_euclid(size as f32) as i32,
+        world_pos.y.floor().div_euclid(size as f32) as i32,
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VatEntryKind {
+    Empty,
+    Tile { lod: u8 },
+    Flat { height: f32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VatEntry {
+    pub pool: TileAddr,
+    pub kind: VatEntryKind,
+}
+
+impl VatEntry {
+    pub const EMPTY: VatEntry = VatEntry {
+        pool: TileAddr { x: 0, y: 0 },
+        kind: VatEntryKind::Empty,
+    };
+
+    pub fn tile(pool: TileAddr, lod: u8) -> Self {
+        Self {
+            pool,
+            kind: VatEntryKind::Tile { lod },
+        }
+    }
+
+    pub fn flat(pool: TileAddr, height: f32) -> Self {
+        Self {
+            pool,
+            kind: VatEntryKind::Flat { height },
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        matches!(self.kind, VatEntryKind::Empty)
+    }
+
+    pub fn to_texel(self) -> Vec4 {
+        match self.kind {
+            VatEntryKind::Empty => Vec4::ZERO,
+            VatEntryKind::Tile { lod } => Vec4::new(
+                self.pool.x as f32 + 1.0,
+                self.pool.y as f32 + 1.0,
+                lod as f32,
+                1.0,
+            ),
+            VatEntryKind::Flat { height } => Vec4::new(0.0, 0.0, height, 2.0),
+        }
+    }
+
+    pub fn from_texel(texel: Vec4) -> Self {
+        match texel.w as u32 {
+            1 => Self {
+                pool: TileAddr::new((texel.x - 1.0).round() as u16, (texel.y - 1.0).round() as u16),
+                kind: VatEntryKind::Tile { lod: texel.z as u8 },
+            },
+            2 => Self {
+                pool: TileAddr::new(0, 0),
+                kind: VatEntryKind::Flat { height: texel.z },
+            },
+            _ => Self::EMPTY,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct VirtualAddressTable {
+    pub layout: VatLayout,
+    pub world_min: IVec2,
+    pub span: u32,
+    entries: Vec<VatEntry>,
+}
+
+impl VirtualAddressTable {
+    pub fn new(layout: VatLayout, world_min: IVec2, span: u32) -> Self {
+        Self {
+            layout,
+            world_min,
+            span,
+            entries: vec![VatEntry::EMPTY; (span as usize) * (span as usize)],
+        }
+    }
+
+    fn slot(&self, world_tile: IVec2) -> Option<usize> {
+        let dx = world_tile.x - self.world_min.x;
+        let dy = world_tile.y - self.world_min.y;
+        if dx < 0 || dy < 0 || dx >= self.span as i32 || dy >= self.span as i32 {
+            return None;
+        }
+        Some(dy as usize * self.span as usize + dx as usize)
+    }
+
+    pub fn lookup(&self, world_pos: Vec2) -> VatEntry {
+        let tile = vt_world_tile_at(world_pos, 0);
+        self.slot(tile).map(|i| self.entries[i]).unwrap_or(VatEntry::EMPTY)
+    }
+
+    pub fn insert(&mut self, world_pos: Vec2, entry: VatEntry) -> bool {
+        let lod = match entry.kind {
+            VatEntryKind::Tile { lod } => lod,
+            _ => 0,
+        };
+        let tile = vt_world_tile_at(world_pos, lod);
+        let coverage = if lod == 0 { 1 } else { 2 };
+        let base = IVec2::new(tile.x * coverage, tile.y * coverage);
+        let mut wrote = false;
+        for dy in 0..coverage {
+            for dx in 0..coverage {
+                if let Some(slot) = self.slot(base + IVec2::new(dx, dy)) {
+                    self.entries[slot] = entry;
+                    wrote = true;
+                }
+            }
+        }
+        wrote
+    }
+
+    pub fn remove(&mut self, world_pos: Vec2) -> bool {
+        let tile = vt_world_tile_at(world_pos, 0);
+        match self.slot(tile) {
+            Some(slot) => {
+                self.entries[slot] = VatEntry::EMPTY;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn write_into(&self, image: &mut Image) {
+        let data = image.data.as_mut().expect("vat image data");
+        for (i, entry) in self.entries.iter().enumerate() {
+            for (k, value) in entry.to_texel().to_array().iter().enumerate() {
+                let offset = (i * 4 + k) * 4;
+                data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+    }
+
+    pub fn read_from(&mut self, image: &Image) {
+        let data = image.data.as_ref().expect("vat image data");
+        for (i, entry) in self.entries.iter_mut().enumerate() {
+            let mut parts = [0.0f32; 4];
+            for (k, value) in parts.iter_mut().enumerate() {
+                let offset = (i * 4 + k) * 4;
+                *value = f32::from_le_bytes(data[offset..offset + 4].try_into().unwrap());
+            }
+            *entry = VatEntry::from_texel(Vec4::from_array(parts));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,5 +418,86 @@ mod tests {
         assert_eq!(alloc.grid(), 63);
         let alloc = BitmaskTileAllocator::for_pool(1024);
         assert_eq!(alloc.grid(), 7);
+    }
+
+    #[test]
+    fn world_tile_mapping_uses_lod_tile_sizes() {
+        assert_eq!(vt_tile_world_size(0), 128.0);
+        assert_eq!(vt_tile_world_size(1), 256.0);
+        assert_eq!(vt_world_tile_at(Vec2::new(129.0, -1.0), 0), IVec2::new(1, -1));
+        assert_eq!(vt_world_tile_at(Vec2::new(513.0, 1025.0), 1), IVec2::new(2, 4));
+    }
+
+    #[test]
+    fn vat_entry_texels_round_trip() {
+        let entries = [
+            VatEntry::EMPTY,
+            VatEntry::tile(TileAddr::new(3, 61), 0),
+            VatEntry::tile(TileAddr::new(62, 0), 1),
+            VatEntry::flat(TileAddr::new(0, 0), 12.5),
+        ];
+        for entry in entries {
+            assert_eq!(VatEntry::from_texel(entry.to_texel()), entry);
+        }
+    }
+
+    #[test]
+    fn vat_lookup_and_window_bounds() {
+        let layout = VatLayout::new(2048);
+        let mut vat = VirtualAddressTable::new(layout, IVec2::new(-4, -4), 8);
+        assert!(vat.lookup(Vec2::new(0.0, 0.0)).is_empty());
+        assert!(vat.insert(Vec2::new(0.0, 0.0), VatEntry::tile(TileAddr::new(1, 1), 0)));
+        assert_eq!(
+            vat.lookup(Vec2::new(100.0, 0.0)),
+            VatEntry::tile(TileAddr::new(1, 1), 0)
+        );
+        assert!(vat.lookup(Vec2::new(100.0, -100.0)).is_empty());
+        assert!(vat.lookup(Vec2::new(100_000.0, 0.0)).is_empty());
+        assert!(!vat.insert(Vec2::new(100_000.0, 0.0), VatEntry::tile(TileAddr::new(2, 2), 0)));
+        assert!(vat.remove(Vec2::new(0.0, 0.0)));
+        assert!(vat.lookup(Vec2::new(0.0, 0.0)).is_empty());
+    }
+
+    #[test]
+    fn lod1_entry_covers_four_lod0_slots() {
+        let layout = VatLayout::new(2048);
+        let mut vat = VirtualAddressTable::new(layout, IVec2::ZERO, 8);
+        let entry = VatEntry::tile(TileAddr::new(5, 5), 1);
+        assert!(vat.insert(Vec2::new(600.0, 600.0), entry));
+        for (x, y) in [(512.0, 512.0), (700.0, 512.0), (512.0, 700.0), (700.0, 700.0)] {
+            assert_eq!(vat.lookup(Vec2::new(x, y)), entry);
+        }
+        assert!(vat.lookup(Vec2::new(800.0, 600.0)).is_empty());
+    }
+
+    #[test]
+    fn vat_image_round_trips_through_texels() {
+        let layout = VatLayout::new(1024);
+        let mut vat = VirtualAddressTable::new(layout, IVec2::ZERO, 4);
+        vat.insert(Vec2::new(0.0, 0.0), VatEntry::tile(TileAddr::new(2, 3), 0));
+        vat.insert(Vec2::new(128.0, 0.0), VatEntry::flat(TileAddr::new(0, 0), -0.25));
+        let mut image = Image::new(
+            bevy::render::render_resource::Extent3d {
+                width: vat.span,
+                height: vat.span,
+                depth_or_array_layers: 1,
+            },
+            bevy::render::render_resource::TextureDimension::D2,
+            vec![0u8; (vat.span as usize) * (vat.span as usize) * 16],
+            bevy::render::render_resource::TextureFormat::Rgba32Float,
+            bevy::asset::RenderAssetUsages::RENDER_WORLD,
+        );
+        vat.write_into(&mut image);
+        let mut restored = VirtualAddressTable::new(layout, IVec2::ZERO, 4);
+        restored.read_from(&image);
+        assert_eq!(
+            restored.lookup(Vec2::new(0.0, 0.0)),
+            VatEntry::tile(TileAddr::new(2, 3), 0)
+        );
+        assert_eq!(
+            restored.lookup(Vec2::new(128.0, 0.0)),
+            VatEntry::flat(TileAddr::new(0, 0), -0.25)
+        );
+        assert!(restored.lookup(Vec2::new(256.0, 0.0)).is_empty());
     }
 }

@@ -1,15 +1,20 @@
 pub mod constants;
 pub mod density;
 pub mod noise_vol;
+pub mod pool;
 pub mod tables;
 pub mod types;
 
 pub use constants::{
-    CELLS_PER_AXIS, CORNERS_PADDED, DENSITY_TEXELS, EDGE_OWNER_OFFSET, EDGE_OWNER_SLOT,
-    LOD_BLOCK_METRES, LOD_VOXEL_METRES, MARGIN_VOXELS, MAX_FLAT_SPOTS, MAX_INDICES_PER_BLOCK,
-    MAX_POOL_BLOCKS, MAX_TRIANGLES_PER_CELL, MAX_VERTICES_PER_BLOCK, METHOD3_UNIQUE_EDGES,
-    VERTEX_ID_VOLUME, VOXELS_PER_AXIS, density_texel, edge_owner, lod_block_metres,
-    lod_voxel_metres, vertex_id_texel,
+    CELLS_PER_AXIS, CELLS_PER_BLOCK, CORNERS_PADDED, DENSITY_TEXELS, EDGE_OWNER_OFFSET,
+    EDGE_OWNER_SLOT, LOD_BLOCK_METRES, LOD_VOXEL_METRES, MARGIN_VOXELS, MAX_FLAT_SPOTS,
+    MAX_INDICES_PER_BLOCK, MAX_POOL_BLOCKS, MAX_TRIANGLES_PER_CELL, MAX_VERTICES_PER_BLOCK,
+    METHOD3_UNIQUE_EDGES, VERTEX_ID_VOLUME, VOXELS_PER_AXIS, density_texel, edge_owner,
+    lod_block_metres, lod_voxel_metres, vertex_id_texel,
+};
+pub use pool::{
+    Acquire, BlockKey, VoxelPool, pack_cell_word, unpack_cell_low, unpack_cell_x, unpack_cell_y,
+    unpack_cell_z,
 };
 pub use tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST, RAY_DIRS_32};
 pub use types::{DensityParams, FlatSpotZone, IndirectArgs, TerrainVertex, VoxelBlockUniform};
@@ -28,12 +33,28 @@ pub use noise_vol::{
 
 #[cfg(test)]
 mod shader_sync {
-    use super::constants::{CELLS_PER_AXIS, CORNERS_PADDED, MARGIN_VOXELS, VOXELS_PER_AXIS};
+    use super::constants::{CELLS_PER_AXIS, CELLS_PER_BLOCK, CORNERS_PADDED, MARGIN_VOXELS, VOXELS_PER_AXIS};
+    use super::pool::{
+        CELL_WORD_LOW_MASK, CELL_WORD_X_SHIFT, CELL_WORD_Y_SHIFT, CELL_WORD_Z_SHIFT,
+    };
     use super::tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST};
     use crate::wesl_probe::{MC_TABLES, MC_TYPES, constant};
 
     fn shader_constant(name: &str) -> u32 {
         constant(MC_TYPES, name) as u32
+    }
+
+    fn shader_unsigned(name: &str) -> u32 {
+        let prefix = format!("const {name}: u32 = ");
+        let line = MC_TYPES
+            .lines()
+            .find(|line| line.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("{name} is declared in the shader"));
+        line[prefix.len()..]
+            .trim_end_matches(';')
+            .trim_end_matches('u')
+            .parse()
+            .expect("an unsigned constant")
     }
 
     fn shader_case_counts() -> Vec<u32> {
@@ -83,6 +104,27 @@ mod shader_sync {
         assert_eq!(rows.len(), 256);
         for case in 0..256 {
             assert_eq!(rows[case].to_vec(), EDGE_CONNECT_LIST[case].to_vec(), "case {case}");
+        }
+    }
+
+    #[test]
+    fn the_shader_packs_cell_words_with_the_same_bit_layout() {
+        assert_eq!(shader_constant("CELLS_PER_BLOCK"), CELLS_PER_BLOCK);
+        assert_eq!(shader_unsigned("CELL_WORD_Z_SHIFT"), CELL_WORD_Z_SHIFT);
+        assert_eq!(shader_unsigned("CELL_WORD_Y_SHIFT"), CELL_WORD_Y_SHIFT);
+        assert_eq!(shader_unsigned("CELL_WORD_X_SHIFT"), CELL_WORD_X_SHIFT);
+        assert_eq!(shader_unsigned("CELL_WORD_LOW_MASK"), CELL_WORD_LOW_MASK);
+        for name in [
+            "pack_cell_word",
+            "cell_word_x",
+            "cell_word_y",
+            "cell_word_z",
+            "cell_word_low",
+        ] {
+            assert!(
+                MC_TYPES.contains(&format!("fn {name}(")),
+                "{name} is missing from the shader"
+            );
         }
     }
 }

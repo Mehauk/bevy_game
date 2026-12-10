@@ -2,6 +2,11 @@ const VOXELS_PER_AXIS: i32 = 32;
 const MARGIN_VOXELS: i32 = 6;
 const CORNERS_PADDED: i32 = 45;
 const CELLS_PER_AXIS: i32 = 33;
+const CELLS_PER_BLOCK: i32 = 35937;
+const CELL_WORD_Z_SHIFT: u32 = 24u;
+const CELL_WORD_Y_SHIFT: u32 = 16u;
+const CELL_WORD_X_SHIFT: u32 = 8u;
+const CELL_WORD_LOW_MASK: u32 = 255u;
 
 struct TerrainVertex {
     ws_coord_ambo: vec4<f32>,
@@ -47,4 +52,24 @@ fn density_texel_of(voxel: vec3<u32>) -> vec3<u32> {
 
 fn vertex_id_texel_of(owner: vec3<u32>, slot: u32) -> vec3<u32> {
     return vec3<u32>(owner.x * 3u + slot, owner.y, owner.z);
+}
+
+fn pack_cell_word(z: u32, y: u32, x: u32, low: u32) -> u32 {
+    return (z << CELL_WORD_Z_SHIFT) | (y << CELL_WORD_Y_SHIFT) | (x << CELL_WORD_X_SHIFT) | low;
+}
+
+fn cell_word_x(word: u32) -> u32 {
+    return (word >> CELL_WORD_X_SHIFT) & CELL_WORD_LOW_MASK;
+}
+
+fn cell_word_y(word: u32) -> u32 {
+    return (word >> CELL_WORD_Y_SHIFT) & CELL_WORD_LOW_MASK;
+}
+
+fn cell_word_z(word: u32) -> u32 {
+    return word >> CELL_WORD_Z_SHIFT;
+}
+
+fn cell_word_low(word: u32) -> u32 {
+    return word & CELL_WORD_LOW_MASK;
 }

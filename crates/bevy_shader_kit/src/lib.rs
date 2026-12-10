@@ -55,9 +55,12 @@ pub use marching_cubes::{
 };
 pub use math::{f16_bits, f16_value, height_blend_factor, lerp, smoothstep};
 pub use shading::{
-    TRIPLANAR_BUMP_CENTER, TRIPLANAR_TIGHT_FLOOR, TRIPLANAR_TIGHT_SHARPNESS, TriplanarBump,
-    TriplanarCoords, triplanar_bump_along_x, triplanar_bump_along_y, triplanar_bump_along_z,
-    triplanar_bump_sample, triplanar_coords, triplanar_tangent_bump, triplanar_weights_tight,
+    PERTURB_AMPLITUDES, PERTURB_FREQUENCIES, STRATA_AMPLITUDES, STRATA_FREQUENCIES, STRATA_GAIN,
+    STRATA_POWER, TRIPLANAR_BUMP_CENTER, TRIPLANAR_TIGHT_FLOOR, TRIPLANAR_TIGHT_SHARPNESS,
+    TriplanarBump, TriplanarCoords, marble_band, marble_tint, marble_warp,
+    rock_normal_perturbation, triplanar_bump_along_x, triplanar_bump_along_y,
+    triplanar_bump_along_z, triplanar_bump_sample, triplanar_coords, triplanar_tangent_bump,
+    triplanar_weights_tight,
 };
 pub use fft::{
     CHOP_FADE, CHOP_LOOP_PERIOD, CHOP_TILE_SIZE, FftBandConfig, FftBakeReceiver, FftBakedBand,

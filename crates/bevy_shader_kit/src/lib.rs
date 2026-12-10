@@ -55,9 +55,11 @@ pub use marching_cubes::{
 };
 pub use math::{f16_bits, f16_value, height_blend_factor, lerp, smoothstep};
 pub use shading::{
-    PERTURB_AMPLITUDES, PERTURB_FREQUENCIES, STRATA_AMPLITUDES, STRATA_FREQUENCIES, STRATA_GAIN,
-    STRATA_POWER, TRIPLANAR_BUMP_CENTER, TRIPLANAR_TIGHT_FLOOR, TRIPLANAR_TIGHT_SHARPNESS,
-    TriplanarBump, TriplanarCoords, marble_band, marble_tint, marble_warp,
+    CLIMATE_NOISE_OCTAVES, ClimateLut, DEFAULT_NOISE_FREQUENCY, DEFAULT_SLOPE_BIAS,
+    PATCH_WEIGHT, PERTURB_AMPLITUDES, PERTURB_FREQUENCIES, RAPID_WEIGHT, RAPID_Y_FREQUENCY,
+    RAPID_Y_SEED, STRATA_AMPLITUDES, STRATA_FREQUENCIES, STRATA_GAIN, STRATA_POWER,
+    TRIPLANAR_BUMP_CENTER, TRIPLANAR_TIGHT_FLOOR, TRIPLANAR_TIGHT_SHARPNESS, TriplanarBump,
+    TriplanarCoords, climate_altitude, climate_blend_u, marble_band, marble_tint, marble_warp,
     rock_normal_perturbation, triplanar_bump_along_x, triplanar_bump_along_y,
     triplanar_bump_along_z, triplanar_bump_sample, triplanar_coords, triplanar_tangent_bump,
     triplanar_weights_tight,

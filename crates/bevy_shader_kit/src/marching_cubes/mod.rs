@@ -42,7 +42,7 @@ pub use render::{
     CROSSFADE_DEPTH_BIAS, LAND_PALETTE_BINDING, NOISE_BINDING_FIRST, NORMAL_LOCATION,
     NORMAL_OFFSET, PARAMS_BINDING, ROCK_PALETTE_BINDING, VOXEL_COORD_ATTRIBUTE,
     VOXEL_NORMAL_ATTRIBUTE, VOXEL_RENDER_SHADER_PATH, VoxelMaterial, VoxelMaterialExt,
-    VoxelRenderParams, voxel_dummy_mesh, voxel_vertex_layout,
+    VoxelRenderParams, force_voxel_vertex_layout, voxel_dummy_mesh, voxel_vertex_layout,
 };
 pub use tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST, RAY_DIRS_32};
 pub use types::{DensityParams, FlatSpotZone, IndirectArgs, TerrainVertex, VoxelBlockUniform};

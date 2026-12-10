@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use bevy::{
+    pbr::MaterialPlugin,
     prelude::*,
     render::{
         Extract, ExtractSchedule, Render, RenderApp, RenderSystems, render_asset::RenderAssets,
@@ -25,6 +26,7 @@ use crate::marching_cubes::pool::{
     BlockKey, MAX_BLOCKS_BUILT_PER_FRAME, VoxelScratch, VoxelSlotBuffers, vertex_id_scratch_image,
 };
 use crate::marching_cubes::readback::IndexCountReadbacks;
+use crate::marching_cubes::render::VoxelMaterial;
 use crate::marching_cubes::types::{DensityParams, VoxelBlockUniform};
 
 pub type IndexCountReport = (BlockKey, usize, u32);
@@ -312,7 +314,8 @@ impl Plugin for MarchingCubesPlugin {
                 vertex_ids: images.add(vertex_id_scratch_image()),
             }
         };
-        app.init_resource::<VoxelDensitySource>()
+        app.add_plugins(MaterialPlugin::<VoxelMaterial>::default())
+            .init_resource::<VoxelDensitySource>()
             .init_resource::<VoxelBuildQueue>()
             .insert_resource(scratch_images)
             .insert_resource(shaders);

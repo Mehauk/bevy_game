@@ -32,10 +32,12 @@ impl Plugin for StreamingPlugin {
                     clipmap::setup_clipmaps,
                     clipmap::stream_clipmaps,
                     bevy_shader_kit::place_clipmap_levels,
+                    voxel::setup_voxel_draw,
                     voxel::apply_voxel_index_counts,
                     voxel::plan_voxel_blocks,
                     voxel::queue_voxel_builds,
                     voxel::advance_voxel_crossfades,
+                    voxel::sync_voxel_blocks,
                     voxel::note_voxel_telemetry,
                 )
                     .chain()

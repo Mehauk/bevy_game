@@ -8,6 +8,8 @@ import package::shaders::shading::climate_lut::ClimateLut;
 import package::shaders::shading::terrain_shade::{terrain_detail_fade, terrain_surface_shade};
 import package::shaders::surface::palette::SurfacePalette;
 
+const CROSSFADE_DEPTH_BIAS: f32 = -0.002;
+
 struct VoxelRenderParams {
     viewer_position_and_fade: vec4<f32>,
     block_center_and_lod: vec4<f32>,
@@ -54,6 +56,9 @@ fn vertex(input: VoxelVertex) -> VertexOutput {
     let position = input.coord_and_ao.xyz;
     out.world_position = vec4<f32>(position, 1.0);
     out.position = position_world_to_clip(position);
+    if (params.viewer_position_and_fade.w < 1.0) {
+        out.position.z = out.position.z + CROSSFADE_DEPTH_BIAS * out.position.w;
+    }
     out.world_normal = normalize(input.normal_and_pad.xyz);
 @if(VERTEX_UVS_A)
     out.uv = vec2<f32>(0.0);

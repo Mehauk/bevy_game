@@ -2,13 +2,17 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use bevy::camera::primitives::{Aabb, Frustum};
+use bevy::camera::visibility::{NoAutoAabb, NoFrustumCulling};
 use bevy::prelude::*;
+use bevy::render::batching::NoAutomaticBatching;
+use bevy_shader_kit::ClimateLut;
 use bevy_shader_kit::marching_cubes::{
     Acquire, BlockKey, CAVE_THRESHOLD, DensityFields, DensityParams, FlatSpotArray, FlatSpotZone,
-    MAX_FLAT_SPOTS, VoxelBuildQueue, VoxelDensitySource, VoxelPool, lod_block_metres,
-    lod_voxel_metres,
+    MAX_FLAT_SPOTS, MAX_POOL_BLOCKS, VoxelBuildQueue, VoxelDensitySource, VoxelMaterial,
+    VoxelMaterialExt, VoxelPool, VoxelRenderParams, lod_block_metres, lod_voxel_metres,
+    voxel_dummy_mesh,
 };
-use bevy_shader_kit::{WorldField, WorldGridSpec};
+use bevy_shader_kit::{TerrainPalettes, WorldField, WorldGridSpec};
 
 use super::GeologyViewer;
 use crate::{
@@ -185,10 +189,11 @@ pub fn candidates_around(
     candidates
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Crossfade {
     pub cell: [i32; 3],
-    pub from_lod: u32,
+    pub outgoing: Vec<BlockKey>,
+    pub incoming_lod: u32,
     pub elapsed: f32,
 }
 
@@ -224,28 +229,59 @@ impl VoxelStreamer {
                 self.to_build.push(candidate.key);
             }
         }
-        self.desired = candidates.iter().map(|candidate| candidate.key).collect();
+        let arrived: Vec<BlockKey> = candidates.iter().map(|candidate| candidate.key).collect();
+        self.note_lods(&arrived);
+        self.desired = arrived;
+        for fade in &self.crossfades {
+            for outgoing in &fade.outgoing {
+                if !self.desired.contains(outgoing) && self.pool.slot_of(*outgoing).is_some() {
+                    self.desired.push(*outgoing);
+                }
+            }
+        }
         let wanted: HashSet<BlockKey> = self.desired.iter().copied().collect();
         self.pool.forget_invisible(|key| wanted.contains(&key));
         self.to_build.retain(|key| self.pool.slot_of(*key).is_some());
-        self.note_lods(candidates);
+        let pool = &self.pool;
+        self.crossfades.retain(|fade| {
+            !fade.finished()
+                && fade
+                    .outgoing
+                    .iter()
+                    .any(|key| pool.slot_of(*key).is_some())
+        });
     }
 
-    fn note_lods(&mut self, candidates: &[Candidate]) {
-        let mut lod_at_cell: HashMap<[i32; 3], u32> = HashMap::new();
-        for candidate in candidates {
-            lod_at_cell.insert(crossfade_cell(candidate.key), candidate.key.lod);
+    fn note_lods(&mut self, arrived: &[BlockKey]) {
+        let mut held_at_cell: HashMap<[i32; 3], Vec<BlockKey>> = HashMap::new();
+        for key in &self.desired {
+            held_at_cell
+                .entry(crossfade_cell(*key))
+                .or_default()
+                .push(*key);
         }
-        for (cell, lod) in &lod_at_cell {
-            let previous = self.lod_at_cell.get(cell).copied();
-            if previous.is_some_and(|previous| previous != *lod) {
-                self.crossfades.retain(|fade| fade.cell != *cell);
-                self.crossfades.push(Crossfade {
-                    cell: *cell,
-                    from_lod: previous.unwrap_or(*lod),
-                    elapsed: 0.0,
-                });
-            }
+        let mut lod_at_cell: HashMap<[i32; 3], u32> = HashMap::new();
+        for key in arrived {
+            lod_at_cell.insert(crossfade_cell(*key), key.lod);
+        }
+        let changed: Vec<([i32; 3], u32)> = lod_at_cell
+            .iter()
+            .filter(|(cell, lod)| {
+                self.lod_at_cell
+                    .get(*cell)
+                    .is_some_and(|previous| previous != *lod)
+            })
+            .map(|(cell, lod)| (*cell, *lod))
+            .collect();
+        for (cell, lod) in changed {
+            let outgoing = held_at_cell.remove(&cell).unwrap_or_default();
+            self.crossfades.retain(|fade| fade.cell != cell);
+            self.crossfades.push(Crossfade {
+                cell,
+                outgoing,
+                incoming_lod: lod,
+                elapsed: 0.0,
+            });
         }
         self.lod_at_cell = lod_at_cell;
     }
@@ -273,6 +309,18 @@ impl VoxelStreamer {
         self.crossfades
             .iter()
             .find(|fade| fade.cell == cell)
+            .map(Crossfade::alpha)
+    }
+
+    pub fn fade_for(&self, key: BlockKey) -> Option<f32> {
+        let cell = crossfade_cell(key);
+        self.crossfades
+            .iter()
+            .find(|fade| {
+                fade.cell == cell
+                    && fade.incoming_lod == key.lod
+                    && !fade.outgoing.contains(&key)
+            })
             .map(Crossfade::alpha)
     }
 }
@@ -423,6 +471,152 @@ pub fn note_voxel_telemetry(
         dispatched: health.dispatched,
         in_flight: health.in_flight,
     };
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SlotDraw {
+    entity: Entity,
+    key: BlockKey,
+    visible: bool,
+}
+
+#[derive(Resource)]
+pub struct VoxelDrawRig {
+    pub mesh: Handle<Mesh>,
+    shared: VoxelMaterialExt,
+    materials: Vec<Option<Handle<VoxelMaterial>>>,
+    draws: Vec<Option<SlotDraw>>,
+}
+
+impl VoxelDrawRig {
+    fn material(
+        &mut self,
+        slot: usize,
+        materials: &mut Assets<VoxelMaterial>,
+    ) -> Handle<VoxelMaterial> {
+        if let Some(handle) = &self.materials[slot] {
+            return handle.clone();
+        }
+        let handle = materials.add(VoxelMaterial {
+            base: StandardMaterial {
+                cull_mode: None,
+                ..default()
+            },
+            extension: self.shared.clone(),
+        });
+        self.materials[slot] = Some(handle.clone());
+        handle
+    }
+}
+
+pub fn setup_voxel_draw(
+    mut commands: Commands,
+    macro_world: Option<Res<MacroWorld>>,
+    existing: Option<Res<VoxelDrawRig>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    if existing.is_some() {
+        return;
+    }
+    let Some(macro_world) = macro_world else {
+        return;
+    };
+    let palettes = TerrainPalettes::default();
+    commands.insert_resource(VoxelDrawRig {
+        mesh: meshes.add(voxel_dummy_mesh()),
+        shared: VoxelMaterialExt {
+            climate: ClimateLut::new(MIN_ELEVATION, MAX_ELEVATION),
+            climate_lut: macro_world.climate.clone(),
+            noise_a: macro_world.noise.textures[0].clone(),
+            noise_b: macro_world.noise.textures[1].clone(),
+            noise_c: macro_world.noise.textures[2].clone(),
+            noise_d: macro_world.noise.textures[3].clone(),
+            land_palette: palettes.land,
+            rock_palette: palettes.rock,
+            ..default()
+        },
+        materials: vec![None; MAX_POOL_BLOCKS as usize],
+        draws: vec![None; MAX_POOL_BLOCKS as usize],
+    });
+}
+
+fn visibility(visible: bool) -> Visibility {
+    if visible {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    }
+}
+
+pub fn sync_voxel_blocks(
+    viewer: Res<GeologyViewer>,
+    streamer: Res<VoxelStreamer>,
+    mut rig: ResMut<VoxelDrawRig>,
+    mut commands: Commands,
+    mut materials: ResMut<Assets<VoxelMaterial>>,
+) {
+    let mut wanted: HashSet<usize> = HashSet::new();
+    for key in &streamer.desired {
+        let Some(slot) = streamer.pool.slot_of(*key) else {
+            continue;
+        };
+        wanted.insert(slot);
+        let fade = streamer.fade_for(*key).unwrap_or(1.0);
+        let params = VoxelRenderParams::for_block(viewer.position, key_center(*key), key.lod, fade);
+        let handle = rig.material(slot, &mut materials);
+        if let Some(mut material) = materials.get_mut(&handle) {
+            let mode = if fade < 1.0 {
+                AlphaMode::Blend
+            } else {
+                AlphaMode::Opaque
+            };
+            if material.base.alpha_mode != mode {
+                material.base.alpha_mode = mode;
+            }
+            if material.extension.params != params {
+                material.extension.params = params;
+            }
+        }
+        let visible = streamer.pool.index_count(slot) > 0;
+        match rig.draws[slot] {
+            Some(draw) if draw.key == *key && draw.visible == visible => {}
+            Some(draw) if draw.key == *key => {
+                commands.entity(draw.entity).insert(visibility(visible));
+                rig.draws[slot] = Some(SlotDraw { visible, ..draw });
+            }
+            Some(draw) => {
+                commands.entity(draw.entity).despawn();
+                rig.draws[slot] = None;
+            }
+            None => {}
+        }
+        if rig.draws[slot].is_none() {
+            let entity = commands
+                .spawn((
+                    Name::new(format!("Voxel Block {slot}")),
+                    Mesh3d(rig.mesh.clone()),
+                    MeshMaterial3d(handle),
+                    visibility(visible),
+                    NoFrustumCulling,
+                    NoAutomaticBatching,
+                    NoAutoAabb,
+                ))
+                .id();
+            rig.draws[slot] = Some(SlotDraw {
+                entity,
+                key: *key,
+                visible,
+            });
+        }
+    }
+    for (slot, draw) in rig.draws.iter_mut().enumerate() {
+        if wanted.contains(&slot) {
+            continue;
+        }
+        if let Some(draw) = draw.take() {
+            commands.entity(draw.entity).despawn();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -678,13 +872,149 @@ mod tests {
         streamer.plan(&coarse);
         assert_eq!(streamer.crossfades.len(), 1);
         let cell = streamer.crossfades[0].cell;
-        assert_eq!(streamer.crossfades[0].from_lod, 0);
+        assert_eq!(streamer.crossfades[0].outgoing, vec![key_at(at, 0)]);
+        assert_eq!(streamer.crossfades[0].incoming_lod, 2);
         assert_eq!(streamer.fade_alpha(cell).unwrap(), 0.0);
         streamer.advance(CROSSFADE_SECONDS * 0.5);
         assert!((streamer.fade_alpha(cell).unwrap() - 0.5).abs() < 0.01);
         streamer.advance(CROSSFADE_SECONDS);
         assert!(streamer.crossfades.is_empty());
         assert_eq!(streamer.fade_alpha(cell), None);
+    }
+
+    #[test]
+    fn the_outgoing_block_survives_until_its_replacement_has_faded_in() {
+        let at = Vec3::new(80.0, 0.0, 80.0);
+        let near = vec![Candidate {
+            key: key_at(at, 0),
+            distance: 1.0,
+        }];
+        let coarse = vec![Candidate {
+            key: key_at(at, 2),
+            distance: 1.0,
+        }];
+        let mut streamer = VoxelStreamer::default();
+        streamer.plan(&near);
+        streamer.plan(&coarse);
+        assert!(streamer.pool.slot_of(key_at(at, 0)).is_some());
+        assert_eq!(streamer.fade_for(key_at(at, 2)), Some(0.0));
+        assert_eq!(streamer.fade_for(key_at(at, 0)), None);
+        streamer.advance(CROSSFADE_SECONDS);
+        streamer.plan(&coarse);
+        assert!(streamer.crossfades.is_empty());
+        assert!(streamer.pool.slot_of(key_at(at, 0)).is_none());
+        assert_eq!(streamer.desired, vec![key_at(at, 2)]);
+    }
+
+    #[test]
+    fn a_wanted_block_gets_an_entity_once_it_has_triangles() {
+        let blocks = candidates_around(
+            Vec3::ZERO,
+            &sampler_with(1.0),
+            &flat_ground,
+            &always_visible,
+            3,
+        );
+        let mut streamer = VoxelStreamer::default();
+        streamer.plan(&blocks);
+        streamer.note_index_count(blocks[0].key, 12);
+        let rig = VoxelDrawRig {
+            mesh: Handle::default(),
+            shared: VoxelMaterialExt::default(),
+            materials: vec![None; MAX_POOL_BLOCKS as usize],
+            draws: vec![None; MAX_POOL_BLOCKS as usize],
+        };
+        let mut app = App::new();
+        app.add_plugins(AssetPlugin::default())
+            .insert_resource(streamer)
+            .insert_resource(rig)
+            .insert_resource(GeologyViewer::default())
+            .init_asset::<VoxelMaterial>();
+        let sync = app.world_mut().register_system(sync_voxel_blocks);
+        app.world_mut().run_system(sync).unwrap();
+        let world = app.world();
+        let rig = world.resource::<VoxelDrawRig>();
+        assert_eq!(rig.draws.iter().filter(|draw| draw.is_some()).count(), blocks.len());
+        assert_eq!(
+            rig.materials.iter().filter(|material| material.is_some()).count(),
+            blocks.len()
+        );
+        let visible = world
+            .iter_entities()
+            .filter(|entity| entity.get::<Visibility>() == Some(&Visibility::Visible))
+            .count();
+        assert_eq!(visible, 1);
+    }
+
+    #[test]
+    fn a_slot_keeps_one_material_for_whatever_block_it_holds() {
+        let mut app = App::new();
+        app.add_plugins(AssetPlugin::default())
+            .init_asset::<VoxelMaterial>();
+        let mut rig = VoxelDrawRig {
+            mesh: Handle::default(),
+            shared: VoxelMaterialExt::default(),
+            materials: vec![None; 2],
+            draws: vec![None; 2],
+        };
+        let (first, again, other) = {
+            let mut materials = app.world_mut().resource_mut::<Assets<VoxelMaterial>>();
+            (
+                rig.material(0, &mut materials),
+                rig.material(0, &mut materials),
+                rig.material(1, &mut materials),
+            )
+        };
+        assert_eq!(first, again);
+        assert_ne!(first, other);
+        assert_eq!(app.world().resource::<Assets<VoxelMaterial>>().len(), 2);
+    }
+
+    #[test]
+    fn a_block_that_leaves_the_view_loses_its_entity() {
+        let blocks = candidates_around(
+            Vec3::ZERO,
+            &sampler_with(1.0),
+            &flat_ground,
+            &always_visible,
+            3,
+        );
+        let mut streamer = VoxelStreamer::default();
+        streamer.plan(&blocks);
+        for key in &streamer.desired.clone() {
+            let slot = streamer.pool.slot_of(*key).expect("a held slot");
+            streamer.pool.record_index_count(slot, 12);
+        }
+        let rig = VoxelDrawRig {
+            mesh: Handle::default(),
+            shared: VoxelMaterialExt::default(),
+            materials: vec![None; MAX_POOL_BLOCKS as usize],
+            draws: vec![None; MAX_POOL_BLOCKS as usize],
+        };
+        let mut app = App::new();
+        app.add_plugins(AssetPlugin::default())
+            .insert_resource(streamer)
+            .insert_resource(rig)
+            .insert_resource(GeologyViewer::default())
+            .init_asset::<VoxelMaterial>();
+        let sync = app.world_mut().register_system(sync_voxel_blocks);
+        app.world_mut().run_system(sync).unwrap();
+        let entities = |app: &App| {
+            app.world()
+                .iter_entities()
+                .filter(|entity| entity.get::<MeshMaterial3d<VoxelMaterial>>().is_some())
+                .count()
+        };
+        assert_eq!(entities(&app), blocks.len());
+        let held = app.world().resource::<VoxelStreamer>().desired[0];
+        app.world_mut()
+            .resource_mut::<VoxelStreamer>()
+            .plan(&[Candidate {
+                key: held,
+                distance: 1.0,
+            }]);
+        app.world_mut().run_system(sync).unwrap();
+        assert_eq!(entities(&app), 1);
     }
 
     #[test]

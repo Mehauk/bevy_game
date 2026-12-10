@@ -1,10 +1,13 @@
 use bevy::{
     asset::RenderAssetUsages,
-    mesh::{Mesh, MeshVertexAttribute, PrimitiveTopology, VertexBufferLayout},
-    pbr::{ExtendedMaterial, MaterialExtension},
+    mesh::{Mesh, MeshVertexAttribute, MeshVertexBufferLayoutRef, PrimitiveTopology, VertexBufferLayout},
+    pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
     reflect::Reflect,
-    render::render_resource::{AsBindGroup, ShaderType, VertexAttribute, VertexFormat, VertexStepMode},
+    render::render_resource::{
+        AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+        VertexAttribute, VertexFormat, VertexStepMode,
+    },
     shader::ShaderRef,
 };
 
@@ -36,7 +39,7 @@ pub const VOXEL_NORMAL_ATTRIBUTE: MeshVertexAttribute =
 pub const CROSSFADE_DEPTH_BIAS: f32 = -0.002;
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, ShaderType, Reflect)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
 pub struct VoxelRenderParams {
     pub viewer_position_and_fade: Vec4,
     pub block_center_and_lod: Vec4,
@@ -90,6 +93,24 @@ impl MaterialExtension for VoxelMaterialExt {
     fn deferred_fragment_shader() -> ShaderRef {
         VOXEL_RENDER_SHADER_PATH.into()
     }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn specialize(
+        _pipeline: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        force_voxel_vertex_layout(descriptor);
+        Ok(())
+    }
 }
 
 pub type VoxelMaterial = ExtendedMaterial<StandardMaterial, VoxelMaterialExt>;
@@ -111,6 +132,10 @@ pub fn voxel_vertex_layout() -> VertexBufferLayout {
             },
         ],
     }
+}
+
+pub fn force_voxel_vertex_layout(descriptor: &mut RenderPipelineDescriptor) {
+    descriptor.vertex.buffers = vec![voxel_vertex_layout()];
 }
 
 pub fn voxel_dummy_mesh() -> Mesh {
@@ -202,6 +227,32 @@ mod tests {
             assert_eq!(got.offset, want.offset);
             assert_eq!(got.shader_location, want.shader_location);
         }
+    }
+
+    #[test]
+    fn the_pipeline_is_told_to_read_the_pool_vertex_layout() {
+        let mut descriptor = RenderPipelineDescriptor::default();
+        force_voxel_vertex_layout(&mut descriptor);
+        assert_eq!(descriptor.vertex.buffers, vec![voxel_vertex_layout()]);
+    }
+
+    #[test]
+    fn the_crossfade_bias_is_the_one_the_shader_applies() {
+        let declared = VOXEL_RENDER
+            .lines()
+            .find(|line| line.starts_with("const CROSSFADE_DEPTH_BIAS"))
+            .expect("the shader declares the crossfade bias");
+        let value: f32 = declared
+            .split('=')
+            .nth(1)
+            .expect("an assignment")
+            .trim()
+            .trim_end_matches(';')
+            .parse()
+            .expect("a numeric bias");
+        assert_eq!(value, CROSSFADE_DEPTH_BIAS);
+        assert!(value < 0.0, "a fading block must win the depth test");
+        assert!(VOXEL_RENDER.contains("CROSSFADE_DEPTH_BIAS * out.position.w"));
     }
 
     #[test]

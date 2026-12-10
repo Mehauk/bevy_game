@@ -14,9 +14,8 @@ struct VoxelRenderParams {
 }
 
 struct VoxelVertex {
-    @location(0) position: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) ao: f32,
+    @location(0) coord_and_ao: vec4<f32>,
+    @location(1) normal_and_pad: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
@@ -52,9 +51,10 @@ var<uniform> rock_palette: SurfacePalette;
 @vertex
 fn vertex(input: VoxelVertex) -> VertexOutput {
     var out: VertexOutput;
-    out.world_position = vec4<f32>(input.position, 1.0);
-    out.position = position_world_to_clip(input.position);
-    out.world_normal = normalize(input.normal);
+    let position = input.coord_and_ao.xyz;
+    out.world_position = vec4<f32>(position, 1.0);
+    out.position = position_world_to_clip(position);
+    out.world_normal = normalize(input.normal_and_pad.xyz);
 @if(VERTEX_UVS_A)
     out.uv = vec2<f32>(0.0);
 @if(VERTEX_UVS_B)
@@ -62,7 +62,7 @@ fn vertex(input: VoxelVertex) -> VertexOutput {
 @if(VERTEX_TANGENTS)
     out.world_tangent = vec4<f32>(1.0, 0.0, 0.0, 1.0);
 @if(VERTEX_COLORS)
-    out.color = vec4<f32>(input.ao, input.ao, input.ao, 1.0);
+    out.color = vec4<f32>(input.coord_and_ao.w, input.coord_and_ao.w, input.coord_and_ao.w, 1.0);
     return out;
 }
 

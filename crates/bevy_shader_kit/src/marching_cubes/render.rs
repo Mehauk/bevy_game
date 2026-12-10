@@ -1,5 +1,6 @@
 use bevy::{
-    mesh::VertexBufferLayout,
+    asset::RenderAssetUsages,
+    mesh::{Mesh, MeshVertexAttribute, PrimitiveTopology, VertexBufferLayout},
     pbr::{ExtendedMaterial, MaterialExtension},
     prelude::*,
     reflect::Reflect,
@@ -22,12 +23,15 @@ pub const NOISE_BINDING_FIRST: u32 = 104;
 pub const LAND_PALETTE_BINDING: u32 = 108;
 pub const ROCK_PALETTE_BINDING: u32 = 109;
 
-pub const POSITION_OFFSET: u64 = 0;
-pub const OCCLUSION_OFFSET: u64 = 12;
+pub const COORD_OFFSET: u64 = 0;
 pub const NORMAL_OFFSET: u64 = 16;
-pub const POSITION_LOCATION: u32 = 0;
+pub const COORD_LOCATION: u32 = 0;
 pub const NORMAL_LOCATION: u32 = 1;
-pub const OCCLUSION_LOCATION: u32 = 2;
+
+pub const VOXEL_COORD_ATTRIBUTE: MeshVertexAttribute =
+    MeshVertexAttribute::new("VoxelCoord", 47, VertexFormat::Float32x4);
+pub const VOXEL_NORMAL_ATTRIBUTE: MeshVertexAttribute =
+    MeshVertexAttribute::new("VoxelNormal", 48, VertexFormat::Float32x4);
 
 pub const CROSSFADE_DEPTH_BIAS: f32 = -0.002;
 
@@ -96,22 +100,24 @@ pub fn voxel_vertex_layout() -> VertexBufferLayout {
         step_mode: VertexStepMode::Vertex,
         attributes: vec![
             VertexAttribute {
-                format: VertexFormat::Float32x3,
-                offset: POSITION_OFFSET,
-                shader_location: POSITION_LOCATION,
+                format: VertexFormat::Float32x4,
+                offset: COORD_OFFSET,
+                shader_location: COORD_LOCATION,
             },
             VertexAttribute {
-                format: VertexFormat::Float32x3,
+                format: VertexFormat::Float32x4,
                 offset: NORMAL_OFFSET,
                 shader_location: NORMAL_LOCATION,
             },
-            VertexAttribute {
-                format: VertexFormat::Float32,
-                offset: OCCLUSION_OFFSET,
-                shader_location: OCCLUSION_LOCATION,
-            },
         ],
     }
+}
+
+pub fn voxel_dummy_mesh() -> Mesh {
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    mesh.insert_attribute(VOXEL_COORD_ATTRIBUTE, vec![Vec4::ZERO]);
+    mesh.insert_attribute(VOXEL_NORMAL_ATTRIBUTE, vec![Vec4::ZERO]);
+    mesh
 }
 
 #[cfg(test)]
@@ -119,6 +125,7 @@ mod tests {
     use super::*;
     use crate::marching_cubes::types::TerrainVertex;
     use crate::wesl_probe::{bindings, VOXEL_RENDER};
+    use bevy::mesh::MeshVertexBufferLayouts;
 
     fn binding_of(declaration: &str) -> u32 {
         let mut pending = None;
@@ -170,14 +177,31 @@ mod tests {
         assert_eq!(TERRAIN_VERTEX_BYTES, TerrainVertex::min_size().get());
         let layout = voxel_vertex_layout();
         assert_eq!(layout.array_stride, TERRAIN_VERTEX_BYTES);
-        assert_eq!(layout.attributes.len(), 3);
+        assert_eq!(layout.attributes.len(), 2);
+        let mut packed = 0;
         for attribute in &layout.attributes {
-            let end = attribute.offset + attribute.format.size();
-            assert!(end <= TERRAIN_VERTEX_BYTES, "an attribute runs past the vertex");
+            assert_eq!(attribute.offset, packed, "a mesh packs attributes densely");
+            packed += attribute.format.size();
+            assert!(packed <= TERRAIN_VERTEX_BYTES, "an attribute runs past the vertex");
         }
-        assert!(VOXEL_RENDER.contains("@location(0) position: vec3<f32>"));
-        assert!(VOXEL_RENDER.contains("@location(1) normal: vec3<f32>"));
-        assert!(VOXEL_RENDER.contains("@location(2) ao: f32"));
+        assert_eq!(packed, TERRAIN_VERTEX_BYTES);
+        assert!(VOXEL_RENDER.contains("@location(0) coord_and_ao: vec4<f32>"));
+        assert!(VOXEL_RENDER.contains("@location(1) normal_and_pad: vec4<f32>"));
+    }
+
+    #[test]
+    fn the_dummy_mesh_derives_the_pool_vertex_layout() {
+        let expected = voxel_vertex_layout();
+        let mut layouts = MeshVertexBufferLayouts::default();
+        let derived = voxel_dummy_mesh().get_mesh_vertex_buffer_layout(&mut layouts);
+        let derived = derived.0.layout();
+        assert_eq!(derived.array_stride, expected.array_stride);
+        assert_eq!(derived.attributes.len(), expected.attributes.len());
+        for (got, want) in derived.attributes.iter().zip(&expected.attributes) {
+            assert_eq!(got.format, want.format);
+            assert_eq!(got.offset, want.offset);
+            assert_eq!(got.shader_location, want.shader_location);
+        }
     }
 
     #[test]

@@ -442,6 +442,18 @@ mod tests {
     }
 
     #[test]
+    fn vat_texel_flags_match_the_shader_contract() {
+        assert_eq!(VatEntry::EMPTY.to_texel(), Vec4::ZERO);
+        let tile = VatEntry::tile(TileAddr::new(0, 0), 1).to_texel();
+        assert_eq!(tile.w, 1.0);
+        assert!(tile.x >= 1.0 && tile.y >= 1.0);
+        assert_eq!(tile.z, 1.0);
+        let flat = VatEntry::flat(TileAddr::new(9, 9), 3.5).to_texel();
+        assert_eq!(flat.w, 2.0);
+        assert_eq!(flat.z, 3.5);
+    }
+
+    #[test]
     fn vat_lookup_and_window_bounds() {
         let layout = VatLayout::new(2048);
         let mut vat = VirtualAddressTable::new(layout, IVec2::new(-4, -4), 8);

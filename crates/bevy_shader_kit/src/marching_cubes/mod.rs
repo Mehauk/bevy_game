@@ -1,6 +1,18 @@
+pub mod constants;
 pub mod density;
 pub mod noise_vol;
+pub mod tables;
+pub mod types;
 
+pub use constants::{
+    CELLS_PER_AXIS, CORNERS_PADDED, DENSITY_TEXELS, EDGE_OWNER_OFFSET, EDGE_OWNER_SLOT,
+    LOD_BLOCK_METRES, LOD_VOXEL_METRES, MARGIN_VOXELS, MAX_FLAT_SPOTS, MAX_INDICES_PER_BLOCK,
+    MAX_POOL_BLOCKS, MAX_TRIANGLES_PER_CELL, MAX_VERTICES_PER_BLOCK, METHOD3_UNIQUE_EDGES,
+    VERTEX_ID_VOLUME, VOXELS_PER_AXIS, density_texel, edge_owner, lod_block_metres,
+    lod_voxel_metres, vertex_id_texel,
+};
+pub use tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST, RAY_DIRS_32};
+pub use types::{DensityParams, FlatSpotZone, IndirectArgs, TerrainVertex, VoxelBlockUniform};
 pub use density::{
     CAVE_FREQUENCY, CAVE_GAIN, CAVE_THRESHOLD, CAVE_WIDTH, FLAT_SPOT_BLEND, FLOOR_GAIN, FLOOR_RAMP,
     RELIEF_FLOOR, RIDGE_MIX, SHELF_STEP, TERRACE_GATE, TERRACE_STEP, WARP_LOW_FREQUENCY,
@@ -13,3 +25,64 @@ pub use noise_vol::{
     noise_octave_channel, noise_octave_volume, noise_texel_value, noise_volume_image,
     noise_volume_texels, noise_weight_sum,
 };
+
+#[cfg(test)]
+mod shader_sync {
+    use super::constants::{CELLS_PER_AXIS, CORNERS_PADDED, MARGIN_VOXELS, VOXELS_PER_AXIS};
+    use super::tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST};
+    use crate::wesl_probe::{MC_TABLES, MC_TYPES, constant};
+
+    fn shader_constant(name: &str) -> u32 {
+        constant(MC_TYPES, name) as u32
+    }
+
+    fn shader_case_counts() -> Vec<u32> {
+        let declared = MC_TABLES
+            .find("const CASE_TO_NUMPOLYS")
+            .expect("the case table is declared in the shader");
+        let body = &MC_TABLES[declared..];
+        let closed = body.find(");").expect("the case table closes");
+        body[..closed]
+            .lines()
+            .skip(1)
+            .flat_map(|line| line.trim_end_matches(',').split(", "))
+            .map(|token| token.trim().trim_end_matches('u').parse::<u32>().expect("a case count"))
+            .collect()
+    }
+
+    fn shader_rows() -> Vec<[i32; 5]> {
+        MC_TABLES
+            .lines()
+            .filter(|line| line.starts_with("    array<i32, 5>("))
+            .map(|line| {
+                let inner = line
+                    .trim()
+                    .trim_start_matches("array<i32, 5>(")
+                    .trim_end_matches("),");
+                let values: Vec<i32> = inner
+                    .split(", ")
+                    .map(|token| token.parse::<i32>().expect("an edge triple"))
+                    .collect();
+                [values[0], values[1], values[2], values[3], values[4]]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_shader_grid_constants_match_the_rust_ones() {
+        assert_eq!(shader_constant("VOXELS_PER_AXIS"), VOXELS_PER_AXIS);
+        assert_eq!(shader_constant("MARGIN_VOXELS"), MARGIN_VOXELS);
+        assert_eq!(shader_constant("CORNERS_PADDED"), CORNERS_PADDED);
+        assert_eq!(shader_constant("CELLS_PER_AXIS"), CELLS_PER_AXIS);
+    }
+
+    #[test]
+    fn the_shader_carries_the_same_tables_as_the_rust_side() {
+        assert_eq!(shader_case_counts(), CASE_TO_NUMPOLYS.to_vec());
+        let rows = shader_rows();
+        assert_eq!(rows.len(), 256);
+        for case in 0..256 {
+            assert_eq!(rows[case].to_vec(), EDGE_CONNECT_LIST[case].to_vec(), "case {case}");
+        }
+    }
+}

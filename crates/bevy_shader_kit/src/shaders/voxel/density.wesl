@@ -24,7 +24,7 @@ struct FlatSpotZone {
     inner_radius: f32,
     outer_radius: f32,
     height: f32,
-    pad: array<f32, 3>,
+    pad: vec2<f32>,
 }
 
 fn density_relief(control: vec4<f32>) -> f32 {

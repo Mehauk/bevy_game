@@ -1,5 +1,7 @@
 pub(crate) const NOISE3D: &str = include_str!("shaders/voxel/noise3d.wesl");
 pub(crate) const DENSITY: &str = include_str!("shaders/voxel/density.wesl");
+pub(crate) const MC_TYPES: &str = include_str!("shaders/voxel/mc_types.wesl");
+pub(crate) const MC_TABLES: &str = include_str!("shaders/voxel/mc_tables.wesl");
 pub(crate) const TRIPLANAR: &str = include_str!("shaders/math/triplanar.wesl");
 pub(crate) const ROCK_DETAIL: &str = include_str!("shaders/shading/rock_detail.wesl");
 pub(crate) const CLIMATE_LUT: &str = include_str!("shaders/shading/climate_lut.wesl");

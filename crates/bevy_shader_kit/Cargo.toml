@@ -21,6 +21,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
 [dev-dependencies]
 wesl = "0.6.0"
 png = "0.17"
+naga = { version = "30.0.1", features = ["wgsl-in"] }
 bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_asset",
     "bevy_image",

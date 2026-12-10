@@ -2222,6 +2222,7 @@ name = "bevy_shader_kit"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "naga",
  "png 0.17.16",
  "wesl",
 ]

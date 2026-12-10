@@ -1,6 +1,7 @@
 pub mod constants;
 pub mod density;
 pub mod density_pass;
+pub mod extract_pass;
 pub mod noise_vol;
 pub mod pool;
 pub mod tables;
@@ -17,6 +18,10 @@ pub use constants::{
 pub use density_pass::{
     BUILD_DENSITIES_SHADER_PATH, DENSITY_FORMAT, DENSITY_WORKGROUP, DensityFields, DensityInputs,
     DensityPass, FlatSpotArray, density_groups, density_scratch_image,
+};
+pub use extract_pass::{
+    CELLS_WORKGROUP, CellsInputs, CellsPass, MC_CELLS_SHADER_PATH, MC_PREP_INDIRECT_SHADER_PATH,
+    PrepInputs, PrepPass, cells_groups,
 };
 pub use pool::{
     Acquire, BlockKey, VoxelPool, pack_cell_word, unpack_cell_low, unpack_cell_x, unpack_cell_y,
@@ -39,12 +44,20 @@ pub use noise_vol::{
 
 #[cfg(test)]
 mod shader_sync {
-    use super::constants::{CELLS_PER_AXIS, CELLS_PER_BLOCK, CORNERS_PADDED, MARGIN_VOXELS, VOXELS_PER_AXIS};
+    use super::constants::{
+        CELLS_PER_AXIS, CELLS_PER_BLOCK, CORNERS_PADDED, CORNER_OFFSETS, EDGE_CORNERS,
+        EDGE_OWNER_OFFSET, EDGE_OWNER_SLOT, MARGIN_VOXELS, MAX_VERTICES_PER_BLOCK,
+        METHOD3_UNIQUE_EDGES, VOXELS_PER_AXIS,
+    };
     use super::pool::{
-        CELL_WORD_LOW_MASK, CELL_WORD_X_SHIFT, CELL_WORD_Y_SHIFT, CELL_WORD_Z_SHIFT,
+        CELL_WORD_LOW_MASK, CELL_WORD_X_SHIFT, CELL_WORD_Y_SHIFT, CELL_WORD_Z_SHIFT, COUNTER_BYTES,
+        COUNTER_NONEMPTY, COUNTER_VERTS, COUNTER_WORDS, DISPATCH_CELLS, DISPATCH_VERTS,
+        THREADS_PER_WORKGROUP,
     };
     use super::tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST};
-    use crate::wesl_probe::{MC_TABLES, MC_TYPES, constant};
+    use crate::wesl_probe::{
+        MC_PREP_INDIRECT, MC_TABLES, MC_TYPES, constant, u32_list, vec_rows,
+    };
 
     fn shader_constant(name: &str) -> u32 {
         constant(MC_TYPES, name) as u32
@@ -111,6 +124,37 @@ mod shader_sync {
         for case in 0..256 {
             assert_eq!(rows[case].to_vec(), EDGE_CONNECT_LIST[case].to_vec(), "case {case}");
         }
+    }
+
+    #[test]
+    fn the_shader_carries_the_same_corner_and_edge_tables() {
+        let corners: Vec<Vec<i32>> = CORNER_OFFSETS.iter().map(|row| row.to_vec()).collect();
+        assert_eq!(vec_rows(MC_TYPES, "MC_CORNER_OFFSETS", 3), corners);
+        let edges: Vec<Vec<i32>> = EDGE_CORNERS
+            .iter()
+            .map(|row| row.iter().map(|value| *value as i32).collect())
+            .collect();
+        assert_eq!(vec_rows(MC_TYPES, "MC_EDGE_CORNERS", 2), edges);
+        let owners: Vec<Vec<i32>> = EDGE_OWNER_OFFSET.iter().map(|row| row.to_vec()).collect();
+        assert_eq!(vec_rows(MC_TYPES, "MC_EDGE_OWNER_OFFSET", 3), owners);
+        assert_eq!(u32_list(MC_TYPES, "MC_EDGE_OWNER_SLOT"), EDGE_OWNER_SLOT.to_vec());
+        assert_eq!(u32_list(MC_TYPES, "MC_OWNED_EDGES"), METHOD3_UNIQUE_EDGES.to_vec());
+    }
+
+    #[test]
+    fn the_shader_counts_counters_where_the_rust_side_does() {
+        assert_eq!(shader_unsigned("COUNTER_NONEMPTY"), COUNTER_NONEMPTY as u32);
+        assert_eq!(shader_unsigned("COUNTER_VERTS"), COUNTER_VERTS as u32);
+        assert_eq!(shader_unsigned("DISPATCH_VERTS"), DISPATCH_VERTS as u32);
+        assert_eq!(shader_unsigned("DISPATCH_CELLS"), DISPATCH_CELLS as u32);
+        assert_eq!(shader_unsigned("COUNTER_WORDS"), COUNTER_WORDS as u32);
+        assert_eq!(COUNTER_WORDS * 4, COUNTER_BYTES as usize);
+        assert_eq!(
+            shader_unsigned("MAX_VERTICES_PER_BLOCK"),
+            MAX_VERTICES_PER_BLOCK
+        );
+        assert!(MC_PREP_INDIRECT
+            .contains(&format!("const THREADS_PER_WORKGROUP: u32 = {THREADS_PER_WORKGROUP}u;")));
     }
 
     #[test]

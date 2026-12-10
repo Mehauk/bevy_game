@@ -1,5 +1,17 @@
 use std::collections::{HashMap, HashSet};
 
+use bevy::{
+    asset::RenderAssetUsages,
+    prelude::*,
+    render::{
+        render_resource::{
+            Buffer, BufferDescriptor, BufferUsages, Extent3d, TextureDimension, TextureFormat,
+            TextureUsages,
+        },
+        renderer::{RenderDevice, RenderQueue},
+    },
+};
+
 use crate::marching_cubes::constants::{
     CELLS_PER_BLOCK, DENSITY_TEXELS, MAX_INDICES_PER_BLOCK, MAX_POOL_BLOCKS,
     MAX_VERTICES_PER_BLOCK, VERTEX_ID_VOLUME,
@@ -19,6 +31,90 @@ pub const NONEMPTY_CELLS_BYTES: u64 = CELLS_PER_BLOCK as u64 * INDEX_BYTES;
 pub const VERT_REQUEST_BYTES: u64 = 3 * CELLS_PER_BLOCK as u64 * INDEX_BYTES;
 pub const COUNTER_WORDS: usize = 8;
 pub const COUNTER_BYTES: u64 = COUNTER_WORDS as u64 * INDEX_BYTES;
+pub const COUNTER_NONEMPTY: usize = 0;
+pub const COUNTER_VERTS: usize = 1;
+pub const DISPATCH_VERTS: usize = 2;
+pub const DISPATCH_CELLS: usize = 5;
+pub const THREADS_PER_WORKGROUP: u32 = 64;
+pub const DISPATCH_VERTS_BYTES: u64 = DISPATCH_VERTS as u64 * INDEX_BYTES;
+pub const DISPATCH_CELLS_BYTES: u64 = DISPATCH_CELLS as u64 * INDEX_BYTES;
+
+pub fn indirect_dispatch_groups(items: u32) -> u32 {
+    items.div_ceil(THREADS_PER_WORKGROUP)
+}
+
+pub const VERTEX_ID_FORMAT: TextureFormat = TextureFormat::R32Uint;
+
+pub fn vertex_id_scratch_image() -> Image {
+    let mut image = Image::new_fill(
+        Extent3d {
+            width: VERTEX_ID_VOLUME[0],
+            height: VERTEX_ID_VOLUME[1],
+            depth_or_array_layers: VERTEX_ID_VOLUME[2],
+        },
+        TextureDimension::D3,
+        &[0u8; 4],
+        VERTEX_ID_FORMAT,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_descriptor.usage |= TextureUsages::STORAGE_BINDING;
+    image
+}
+
+pub struct VoxelScratch {
+    pub nonempty_cells: Buffer,
+    pub vert_requests: Buffer,
+    pub counters: Buffer,
+}
+
+impl VoxelScratch {
+    pub fn new(device: &RenderDevice, queue: &RenderQueue) -> Self {
+        Self {
+            nonempty_cells: zeroed_buffer(
+                device,
+                queue,
+                "mc_nonempty_cells",
+                NONEMPTY_CELLS_BYTES,
+                BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            ),
+            vert_requests: zeroed_buffer(
+                device,
+                queue,
+                "mc_vert_requests",
+                VERT_REQUEST_BYTES,
+                BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            ),
+            counters: zeroed_buffer(
+                device,
+                queue,
+                "mc_counters",
+                COUNTER_BYTES,
+                BufferUsages::STORAGE | BufferUsages::INDIRECT | BufferUsages::COPY_DST,
+            ),
+        }
+    }
+
+    pub fn reset(&self, queue: &RenderQueue) {
+        queue.write_buffer(&self.counters, 0, &[0u8; COUNTER_BYTES as usize]);
+    }
+}
+
+fn zeroed_buffer(
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    label: &'static str,
+    bytes: u64,
+    usage: BufferUsages,
+) -> Buffer {
+    let buffer = device.create_buffer(&BufferDescriptor {
+        label: Some(label),
+        size: bytes,
+        usage,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&buffer, 0, &vec![0u8; bytes as usize]);
+    buffer
+}
 pub const POOL_MEMORY_BYTES: u64 = MAX_POOL_BLOCKS as u64
     * (SLOT_VERTEX_BUFFER_BYTES + SLOT_INDEX_BUFFER_BYTES + INDIRECT_ARGS_BYTES);
 
@@ -300,6 +396,34 @@ mod tests {
         assert_eq!(NONEMPTY_CELLS_BYTES, 143_748);
         assert_eq!(VERT_REQUEST_BYTES, 431_244);
         assert_eq!(COUNTER_BYTES, 32);
+    }
+
+    #[test]
+    fn the_indirect_dispatch_rounds_up_to_whole_workgroups() {
+        assert_eq!(indirect_dispatch_groups(0), 0);
+        assert_eq!(indirect_dispatch_groups(1), 1);
+        assert_eq!(indirect_dispatch_groups(THREADS_PER_WORKGROUP), 1);
+        assert_eq!(indirect_dispatch_groups(THREADS_PER_WORKGROUP + 1), 2);
+        assert_eq!(indirect_dispatch_groups(CELLS_PER_BLOCK), 562);
+    }
+
+    #[test]
+    fn the_counter_words_hold_both_dispatch_triples() {
+        assert_eq!(COUNTER_NONEMPTY + 1, COUNTER_VERTS);
+        assert_eq!(COUNTER_VERTS + 1, DISPATCH_VERTS);
+        assert_eq!(DISPATCH_VERTS + 3, DISPATCH_CELLS);
+        assert_eq!(DISPATCH_CELLS + 3, COUNTER_WORDS);
+    }
+
+    #[test]
+    fn the_vertex_id_scratch_is_a_packed_r32uint_volume() {
+        let image = vertex_id_scratch_image();
+        let descriptor = &image.texture_descriptor;
+        assert_eq!(descriptor.size.width, VERTEX_ID_VOLUME[0]);
+        assert_eq!(descriptor.size.height, VERTEX_ID_VOLUME[1]);
+        assert_eq!(descriptor.size.depth_or_array_layers, VERTEX_ID_VOLUME[2]);
+        assert_eq!(descriptor.format, VERTEX_ID_FORMAT);
+        assert!(descriptor.usage.contains(TextureUsages::STORAGE_BINDING));
     }
 
     #[test]

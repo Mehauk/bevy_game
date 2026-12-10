@@ -3,6 +3,9 @@ pub(crate) const DENSITY: &str = include_str!("shaders/voxel/density.wesl");
 pub(crate) const MC_TYPES: &str = include_str!("shaders/voxel/mc_types.wesl");
 pub(crate) const MC_TABLES: &str = include_str!("shaders/voxel/mc_tables.wesl");
 pub(crate) const BUILD_DENSITIES: &str = include_str!("shaders/voxel/build_densities.wesl");
+pub(crate) const MC_CELLS: &str = include_str!("shaders/voxel/mc_cells.wesl");
+pub(crate) const MC_PREP_INDIRECT: &str =
+    include_str!("shaders/voxel/mc_prep_indirect.wesl");
 pub(crate) const TRIPLANAR: &str = include_str!("shaders/math/triplanar.wesl");
 pub(crate) const ROCK_DETAIL: &str = include_str!("shaders/shading/rock_detail.wesl");
 pub(crate) const CLIMATE_LUT: &str = include_str!("shaders/shading/climate_lut.wesl");
@@ -39,6 +42,47 @@ pub(crate) fn struct_fields<'a>(source: &'a str, name: &str) -> Vec<&'a str> {
         .skip(1)
         .filter_map(|line| line.split(':').next())
         .map(str::trim)
+        .collect()
+}
+
+pub(crate) fn table_body<'a>(source: &'a str, name: &str) -> &'a str {
+    let declared = source
+        .find(&format!("const {name}"))
+        .unwrap_or_else(|| panic!("{name} is missing from the shader"));
+    let body = &source[declared..];
+    &body[..body.find(");").expect("a closed table")]
+}
+
+pub(crate) fn vec_rows(source: &str, name: &str, arity: usize) -> Vec<Vec<i32>> {
+    let mut rows = Vec::new();
+    for line in table_body(source, name).lines().skip(1) {
+        let line = line.trim();
+        let (Some(open), Some(close)) = (line.find('('), line.rfind(')')) else {
+            continue;
+        };
+        let values: Vec<i32> = line[open + 1..close]
+            .split(',')
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+            .map(|token| token.parse().expect("a table entry"))
+            .collect();
+        if values.is_empty() {
+            continue;
+        }
+        assert_eq!(values.len(), arity, "{name} holds rows of {arity}");
+        rows.push(values);
+    }
+    assert!(!rows.is_empty(), "{name} parsed no rows");
+    rows
+}
+
+pub(crate) fn u32_list(source: &str, name: &str) -> Vec<u32> {
+    let body = table_body(source, name);
+    let tail = &body[body.find('(').expect("an opened table") + 1..];
+    tail.split(',')
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .map(|token| token.trim_end_matches('u').parse().expect("an unsigned entry"))
         .collect()
 }
 

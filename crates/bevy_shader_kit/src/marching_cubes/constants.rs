@@ -31,6 +31,42 @@ pub const EDGE_OWNER_OFFSET: [[i32; 3]; 12] = [
 
 pub const EDGE_OWNER_SLOT: [u32; 12] = [1, 0, 1, 0, 1, 0, 1, 0, 2, 2, 2, 2];
 
+pub const CORNER_OFFSETS: [[i32; 3]; 8] = [
+    [0, 0, 0],
+    [0, 1, 0],
+    [1, 1, 0],
+    [1, 0, 0],
+    [0, 0, 1],
+    [0, 1, 1],
+    [1, 1, 1],
+    [1, 0, 1],
+];
+
+pub const EDGE_CORNERS: [[u32; 2]; 12] = [
+    [0, 1],
+    [1, 2],
+    [2, 3],
+    [3, 0],
+    [4, 5],
+    [5, 6],
+    [6, 7],
+    [7, 4],
+    [0, 4],
+    [1, 5],
+    [2, 6],
+    [3, 7],
+];
+
+pub fn corner_case(inside: [bool; 8]) -> usize {
+    let mut case = 0;
+    for (corner, inside) in inside.iter().enumerate() {
+        if *inside {
+            case |= 1 << corner;
+        }
+    }
+    case
+}
+
 pub const LOD_EROSION_FACTOR: f32 = 0.35;
 
 pub fn density_texel(voxel: [u32; 3]) -> [u32; 3] {
@@ -206,6 +242,33 @@ mod tests {
         }
         assert_eq!(texels.len(), owners.len());
         assert!(shared > 0, "no edge is shared between two cells");
+    }
+
+    #[test]
+    fn every_edge_is_owned_by_the_cell_corner_it_starts_at() {
+        for edge in 0..12 {
+            let [first, second] = EDGE_CORNERS[edge];
+            let a = CORNER_OFFSETS[first as usize];
+            let b = CORNER_OFFSETS[second as usize];
+            let shared = [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].min(b[2]),
+            ];
+            assert_eq!(
+                EDGE_OWNER_OFFSET[edge], shared,
+                "edge {edge} is not owned by the cell its corners share"
+            );
+        }
+    }
+
+    #[test]
+    fn the_case_bits_follow_the_corner_numbering() {
+        assert_eq!(corner_case([false; 8]), 0);
+        assert_eq!(corner_case([true; 8]), 255);
+        assert_eq!(corner_case([true, false, false, false, false, false, false, false]), 1);
+        assert_eq!(corner_case([false, false, false, true, false, false, false, false]), 1 << 3);
+        assert_eq!(corner_case([false, false, false, false, false, false, false, true]), 1 << 7);
     }
 
     #[test]

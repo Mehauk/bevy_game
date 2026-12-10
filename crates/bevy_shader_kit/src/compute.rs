@@ -97,6 +97,19 @@ pub(crate) fn storage_3d(binding: u32, format: TextureFormat) -> BindGroupLayout
     }
 }
 
+pub(crate) fn storage(binding: u32, size: u64) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::COMPUTE,
+        ty: BindingType::Buffer {
+            ty: BufferBindingType::Storage { read_only: false },
+            has_dynamic_offset: false,
+            min_binding_size: BufferSize::new(size),
+        },
+        count: None,
+    }
+}
+
 pub(crate) fn uniform(binding: u32, size: u64) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry {
         binding,

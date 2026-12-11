@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use bevy::render::render_resource::ShaderType;
 
 use super::cdlod::{CdlodPatch, cdlod_select_lod};
 
@@ -34,6 +35,36 @@ struct Node {
 pub struct QuadtreeOutput {
     pub patches: Vec<CdlodPatch>,
     pub overflowed: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, ShaderType)]
+pub struct QuadtreeUniform {
+    pub world_size: f32,
+    pub root_size: f32,
+    pub lod_base: f32,
+    pub pad0: f32,
+    pub camera: Vec2,
+    pub max_level: u32,
+    pub node_limit: u32,
+    pub roots_per_axis: u32,
+    pub pad1: u32,
+}
+
+impl QuadtreeUniform {
+    pub fn new(config: &QuadtreeConfig, camera: Vec2) -> Self {
+        Self {
+            world_size: config.world_size,
+            root_size: config.root_size,
+            lod_base: config.lod_base,
+            pad0: 0.0,
+            camera,
+            max_level: config.max_level,
+            node_limit: config.node_limit_per_level as u32,
+            roots_per_axis: (config.world_size / config.root_size).max(1.0) as u32,
+            pad1: 0,
+        }
+    }
 }
 
 pub fn quadtree_traverse(config: &QuadtreeConfig, camera: Vec2) -> QuadtreeOutput {
@@ -89,6 +120,7 @@ pub fn quadtree_traverse(config: &QuadtreeConfig, camera: Vec2) -> QuadtreeOutpu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::water_mesh::cdlod::CDLOD_GRID_SIZE;
 
     fn config() -> QuadtreeConfig {
         QuadtreeConfig {
@@ -163,5 +195,35 @@ mod tests {
         };
         let output = quadtree_traverse(&config, Vec2::ZERO);
         assert!(output.overflowed);
+    }
+
+    #[test]
+    fn the_uniform_matches_the_shader_struct() {
+        assert_eq!(QuadtreeUniform::min_size().get(), 40);
+        let source = include_str!("../shaders/water/cdlod_quadtree.wesl");
+        for field in [
+            "world_size",
+            "root_size",
+            "lod_base",
+            "camera",
+            "max_level",
+            "node_limit",
+            "roots_per_axis",
+        ] {
+            assert!(source.contains(&format!("{field}:")));
+        }
+        let uniform = QuadtreeUniform::new(&config(), Vec2::new(1.0, 2.0));
+        assert_eq!(uniform.roots_per_axis, 4);
+        assert_eq!(uniform.node_limit, 256);
+    }
+
+    #[test]
+    fn the_shader_limits_match_the_cpu_config() {
+        let source = include_str!("../shaders/water/cdlod_quadtree.wesl");
+        let limit = QuadtreeConfig::default().node_limit_per_level;
+        assert!(source.contains(&format!("const QT_MAX_NODES: u32 = {limit}u;")));
+        let sides = CDLOD_GRID_SIZE - 1;
+        let indices = sides * sides * 6;
+        assert!(source.contains(&format!("const QT_PATCH_INDEX_COUNT: u32 = {indices}u;")));
     }
 }

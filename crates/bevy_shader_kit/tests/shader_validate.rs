@@ -193,6 +193,7 @@ fn every_self_contained_entry_point_validates_as_wgsl() {
         "voxel/mc_prep_indirect",
         "voxel/mc_vertices",
         "voxel/mc_indices",
+        "water/cdlod_quadtree",
     ] {
         assert!(
             checked.iter().any(|name| name == expected),

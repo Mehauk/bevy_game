@@ -123,7 +123,7 @@ mod tests {
             size: 64.0,
             level: 0,
         };
-        let right = CdlodPatch {
+        let _right = CdlodPatch {
             origin: Vec2::new(64.0, 0.0),
             size: 64.0,
             level: 0,

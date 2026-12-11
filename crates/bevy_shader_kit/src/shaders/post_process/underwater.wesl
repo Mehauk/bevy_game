@@ -32,7 +32,7 @@ const FLAT_RAY: f32 = 1.0e-4;
 const NO_CROSSING: f32 = 1.0e6;
 
 fn surface_height(p: vec2<f32>, time: f32) -> f32 {
-    let legacy = swell_height(settings.swells, p, time);
+    let legacy = swell_height(settings.swells, p, time, 0.0);
     let span = p - view.world_position.xz;
     let reach = min(1.0, SLOPE_CLAMP / max(length(span), 1.0e-4));
     let fft = settings.fft_swell_height + dot(settings.fft_swell_slope, span * reach);

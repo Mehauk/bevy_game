@@ -93,9 +93,9 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     }
     @if(!WATER_FFT) {
         let swell_atten = 1.0 - smoothstep(32.0, 60.0, length(swell_rest - view.world_position.xz));
-        disp = swell_offset(swells, swell_rest, water.time) * swell_atten;
+        disp = swell_offset(swells, swell_rest, water.time, water.swell_edge_length) * swell_atten;
         @if(VERTEX_NORMALS && !SKINNED) {
-            wave_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), swell_normal(swells, swell_rest, water.time), swell_atten));
+            wave_normal = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), swell_normal(swells, swell_rest, water.time, water.swell_edge_length), swell_atten));
         }
     }
     let wake = wake_effects(swell_rest, water.time);

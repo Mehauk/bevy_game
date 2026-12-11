@@ -198,6 +198,8 @@ pub struct WaterParams {
     pub wave_energy: f32,
     pub refraction: f32,
     pub optics: WaterOptics,
+    pub swell_edge_length: f32,
+    pub pad0: f32,
 }
 
 impl Default for WaterParams {
@@ -212,6 +214,8 @@ impl Default for WaterParams {
             wave_energy: 0.35,
             refraction: 0.35,
             optics: WaterOptics::default(),
+            swell_edge_length: 0.0,
+            pad0: 0.0,
         }
     }
 }
@@ -417,24 +421,25 @@ impl SwellSet {
             .sum()
     }
 
-    pub fn offset_at(&self, x: f32, z: f32, time: f32) -> Vec3 {
+    pub fn offset_at(&self, x: f32, z: f32, time: f32, edge_len: f32) -> Vec3 {
         let point = Vec2::new(x, z);
         let mut offset = Vec3::ZERO;
         for wave in self.waves.iter().take(self.count as usize) {
             let phase = (TAU / wave.wavelength) * (wave.direction.dot(point) - wave.speed * time);
             let (s, c) = phase.sin_cos();
-            let horizontal = wave.steepness * wave.amplitude * c;
+            let amplitude = wave.amplitude * nyquist_wave_damp(wave.wavelength, edge_len);
+            let horizontal = wave.steepness * amplitude * c;
             offset += Vec3::new(
                 wave.direction.x * horizontal,
-                wave.amplitude * s,
+                amplitude * s,
                 wave.direction.y * horizontal,
             );
         }
         offset
     }
 
-    pub fn height_at(&self, x: f32, z: f32, time: f32) -> f32 {
-        gerstner_height(|x, z| self.offset_at(x, z, time), x, z)
+    pub fn height_at(&self, x: f32, z: f32, time: f32, edge_len: f32) -> f32 {
+        gerstner_height(|x, z| self.offset_at(x, z, time, edge_len), x, z)
     }
 }
 
@@ -449,6 +454,13 @@ pub(crate) fn gerstner_height(
 
 pub fn shore_vert_damp(rest_depth: f32) -> f32 {
     smoothstep(0.0, SHOAL_DEPTH, rest_depth)
+}
+
+pub fn nyquist_wave_damp(wavelength: f32, edge_len: f32) -> f32 {
+    if edge_len <= 0.0 {
+        return 1.0;
+    }
+    smoothstep(2.0 * edge_len, 4.0 * edge_len, wavelength)
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -681,7 +693,7 @@ mod tests {
 
     #[test]
     fn params_uniform_embeds_the_shared_optics() {
-        assert_eq!(WaterParams::min_size().get(), 160);
+        assert_eq!(WaterParams::min_size().get(), 176);
         let source = include_str!("shaders/water/types.wesl");
         assert!(source.contains("optics: WaterOptics,"));
     }
@@ -751,7 +763,7 @@ mod tests {
 
     #[test]
     fn flat_set_rests_on_the_surface() {
-        assert_eq!(SwellSet::default().height_at(3.0, -7.0, 2.0), 0.0);
+        assert_eq!(SwellSet::default().height_at(3.0, -7.0, 2.0, 0.0), 0.0);
     }
 
     #[test]
@@ -774,16 +786,66 @@ mod tests {
             ],
             ..default()
         };
-        assert!(set.height_at(0.0, 0.0, 0.0).abs() < 1e-6, "phase zero sits flat");
-        let crest = set.height_at(2.0, 0.0, 0.0);
+        assert!(set.height_at(0.0, 0.0, 0.0, 0.0).abs() < 1e-6, "phase zero sits flat");
+        let crest = set.height_at(2.0, 0.0, 0.0, 0.0);
         assert!((crest - 0.2).abs() < 1e-5, "quarter wavelength is the crest, got {crest}");
-        assert!((set.height_at(-2.0, 0.0, 0.0) + 0.2).abs() < 1e-5, "opposite side is the trough");
+        assert!((set.height_at(-2.0, 0.0, 0.0, 0.0) + 0.2).abs() < 1e-5, "opposite side is the trough");
     }
 
     #[test]
     fn shore_vert_damp_rises_with_depth() {
         assert!(shore_vert_damp(0.0) < shore_vert_damp(2.0));
         assert!(shore_vert_damp(2.0) < shore_vert_damp(8.0));
+    }
+
+    #[test]
+    fn nyquist_damp_spans_full_to_none_over_the_edge_band() {
+        assert_eq!(nyquist_wave_damp(8.0, 1.0), 1.0);
+        assert_eq!(nyquist_wave_damp(2.0, 1.0), 0.0);
+        assert_eq!(nyquist_wave_damp(1.0, 1.0), 0.0);
+        assert_eq!(nyquist_wave_damp(5.0, 0.0), 1.0);
+        let mut previous = -1.0;
+        for step in 0..=20 {
+            let damp = nyquist_wave_damp(2.0 + step as f32 * 0.1, 1.0);
+            assert!(damp >= previous - 1e-6, "the damp must rise with wavelength");
+            previous = damp;
+        }
+    }
+
+    #[test]
+    fn nyquist_damp_scales_with_the_edge_length() {
+        assert_eq!(nyquist_wave_damp(3.0, 2.0), 0.0);
+        assert_eq!(nyquist_wave_damp(8.0, 2.0), 1.0);
+        assert!((nyquist_wave_damp(6.0, 2.0) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_coarse_edge_erases_the_short_wave() {
+        let short = SwellWave {
+            direction: Vec2::X,
+            amplitude: 0.5,
+            wavelength: 3.0,
+            speed: 0.0,
+            steepness: 0.0,
+            pad0: 0.0,
+            pad1: 0.0,
+        };
+        let set = SwellSet {
+            count: 1,
+            waves: [short, default(), default(), default()],
+            ..default()
+        };
+        assert!(
+            set.height_at(0.75, 0.0, 0.0, 2.0).abs() < 1e-6,
+            "a 3 m wave cannot survive a 2 m mesh"
+        );
+        assert!(set.height_at(0.75, 0.0, 0.0, 0.0) > 0.4);
+    }
+
+    #[test]
+    fn the_shader_mirrors_the_nyquist_band() {
+        let source = include_str!("shaders/water/swell_types.wesl");
+        assert!(source.contains("smoothstep(2.0 * edge_len, 4.0 * edge_len, wavelength)"));
     }
 
     #[test]
@@ -802,7 +864,7 @@ mod tests {
             waves: [steep, default(), default(), default()],
             ..default()
         };
-        let offset = set.offset_at(1.0, 0.0, 0.0);
+        let offset = set.offset_at(1.0, 0.0, 0.0, 0.0);
         assert!(offset.x.abs() > 1e-3, "steepness slides the surface along the wave");
         assert!(offset.z.abs() < 1e-6, "a x-direction swell never slides sideways");
     }
@@ -953,7 +1015,7 @@ mod tests {
     fn params_carry_the_refraction_strength() {
         let source = include_str!("shaders/water/types.wesl");
         assert!(source.contains("refraction: f32,"));
-        assert_eq!(WaterParams::min_size().get(), 160);
+        assert_eq!(WaterParams::min_size().get(), 176);
     }
 
     #[test]

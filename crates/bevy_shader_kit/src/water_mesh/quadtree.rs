@@ -47,7 +47,7 @@ pub fn quadtree_traverse(config: &QuadtreeConfig, camera: Vec2) -> QuadtreeOutpu
     }
     let origin = Vec2::splat(-config.world_size * 0.5);
 
-    for level in 0..=config.max_level {
+    for _level in 0..=config.max_level {
         let mut next: Vec<Node> = Vec::new();
         let mut emitted_at_level = 0usize;
         for node in &current {

@@ -10,6 +10,8 @@ struct WaterParams {
     wave_energy: f32,
     refraction: f32,
     optics: WaterOptics,
+    swell_edge_length: f32,
+    pad0: f32,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)

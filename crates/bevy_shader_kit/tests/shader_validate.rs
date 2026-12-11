@@ -194,6 +194,7 @@ fn every_self_contained_entry_point_validates_as_wgsl() {
         "voxel/mc_vertices",
         "voxel/mc_indices",
         "water/cdlod_quadtree",
+        "water/subd_ocean",
     ] {
         assert!(
             checked.iter().any(|name| name == expected),

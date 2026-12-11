@@ -9,6 +9,6 @@ pub use cdlod::{
 };
 pub use quadtree::{QuadtreeConfig, QuadtreeOutput, QuadtreeUniform, quadtree_traverse};
 pub use subdivision::{
-    SUBD_MAX_LEVEL, SUBD_ROOT_KEY, SubdOp, subd_apply, subd_area_mass, subd_children,
-    subd_level, subd_parent, subd_prefix_sort, subd_sibling, subd_sort,
+    SUBD_MAX_LEVEL, SUBD_ROOT_KEY, SubdOp, subd_apply, subd_area_mass, subd_children, subd_level,
+    subd_op_code, subd_parent, subd_prefix_sort, subd_sibling, subd_sort,
 };

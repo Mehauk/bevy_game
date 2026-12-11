@@ -10,6 +10,14 @@ pub enum SubdOp {
     Keep,
 }
 
+pub fn subd_op_code(op: SubdOp) -> u32 {
+    match op {
+        SubdOp::Merge => 0,
+        SubdOp::Subdivide => 1,
+        SubdOp::Keep => 2,
+    }
+}
+
 pub fn subd_level(key: u32) -> u32 {
     (u32::BITS - key.leading_zeros()) - 1
 }
@@ -178,6 +186,19 @@ mod tests {
         subd_sort(&mut keys);
         assert_eq!(keys, vec![0b11, 0b1000, 0b1001, 0b1101]);
         assert_eq!(keys[1] ^ 1, keys[2]);
+    }
+
+    #[test]
+    fn the_shader_mirrors_the_key_algebra_constants() {
+        assert_eq!(subd_op_code(SubdOp::Merge), 0);
+        assert_eq!(subd_op_code(SubdOp::Subdivide), 1);
+        assert_eq!(subd_op_code(SubdOp::Keep), 2);
+        let source = include_str!("../shaders/water/subd_ocean.wesl");
+        assert!(source.contains(&format!("const SUBD_MAX_LEVEL: u32 = {SUBD_MAX_LEVEL}u;")));
+        assert!(source.contains(&format!("const SUBD_ROOT_KEY: u32 = {SUBD_ROOT_KEY}u;")));
+        assert!(source.contains("const SUBD_OP_MERGE: u32 = 0u;"));
+        assert!(source.contains("const SUBD_OP_SUBDIVIDE: u32 = 1u;"));
+        assert!(source.contains("const SUBD_OP_KEEP: u32 = 2u;"));
     }
 
     #[test]

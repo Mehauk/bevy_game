@@ -1,5 +1,7 @@
+pub mod barycentric;
 pub mod cdlod;
 pub mod quadtree;
+pub mod screen_space;
 pub mod subdivision;
 
 pub use cdlod::{

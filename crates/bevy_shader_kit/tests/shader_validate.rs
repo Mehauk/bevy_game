@@ -196,6 +196,7 @@ fn every_self_contained_entry_point_validates_as_wgsl() {
         "water/cdlod_quadtree",
         "water/subd_ocean",
         "water/subd_sort",
+        "water/screen_space_grid",
     ] {
         assert!(
             checked.iter().any(|name| name == expected),

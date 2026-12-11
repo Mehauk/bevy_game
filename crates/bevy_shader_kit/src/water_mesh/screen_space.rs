@@ -82,6 +82,15 @@ mod tests {
     }
 
     #[test]
+    fn the_shader_mirrors_the_grid_math() {
+        let source = include_str!("../shaders/water/screen_space_grid.wesl");
+        assert!(source.contains("vertex_id / 2u + ((vertex_id & 0x2u) >> 1u)"));
+        assert!(source.contains("instance_id + (vertex_id & 0x1u)"));
+        assert!(source.contains(&format!("const SS_TILE: u32 = {SCREEN_SPACE_TILE}u;")));
+        assert!(source.contains("const SS_MASK_BIT: u32 = 0x80000000u;"));
+    }
+
+    #[test]
     fn tile_categorization_finds_only_masked_tiles() {
         let width = 16;
         let height = 16;

@@ -170,6 +170,31 @@ pub fn vt_world_tile_at(world_pos: Vec2, lod: u8) -> IVec2 {
     )
 }
 
+pub fn vt_dry_count(values: [f32; 4]) -> u32 {
+    values.iter().filter(|&&value| value <= 0.0).count() as u32
+}
+
+pub fn vt_bilinear_live(values: [f32; 4], blend: Vec2) -> f32 {
+    let weights = [
+        (1.0 - blend.x) * (1.0 - blend.y),
+        blend.x * (1.0 - blend.y),
+        (1.0 - blend.x) * blend.y,
+        blend.x * blend.y,
+    ];
+    let mut total = 0.0;
+    let mut sum = 0.0;
+    for index in 0..4 {
+        if values[index] > 0.0 {
+            total += weights[index];
+            sum += weights[index] * values[index];
+        }
+    }
+    if total <= 0.0 {
+        return 0.0;
+    }
+    sum / total
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VatEntryKind {
     Empty,
@@ -511,5 +536,27 @@ mod tests {
             VatEntry::flat(TileAddr::new(0, 0), -0.25)
         );
         assert!(restored.lookup(Vec2::new(256.0, 0.0)).is_empty());
+    }
+
+    #[test]
+    fn dry_count_counts_only_non_positive_taps() {
+        assert_eq!(vt_dry_count([1.0, 2.0, 3.0, 4.0]), 0);
+        assert_eq!(vt_dry_count([1.0, 0.0, -1.0, 2.0]), 2);
+        assert_eq!(vt_dry_count([0.0, 0.0, 0.0, 0.0]), 4);
+    }
+
+    #[test]
+    fn live_bilinear_renormalizes_around_dry_taps() {
+        let all_live = vt_bilinear_live([1.0, 3.0, 3.0, 5.0], Vec2::splat(0.5));
+        assert!((all_live - 3.0).abs() < 1e-5);
+        let one_dry = vt_bilinear_live([1.0, 3.0, 3.0, 0.0], Vec2::splat(0.5));
+        assert!((one_dry - 7.0 / 3.0).abs() < 1e-5);
+        assert_eq!(vt_bilinear_live([0.0, 0.0, 0.0, 0.0], Vec2::splat(0.5)), 0.0);
+    }
+
+    #[test]
+    fn the_shader_clip_counts_four_dry_taps() {
+        let source = include_str!("shaders/water/vt.wesl");
+        assert!(source.contains("vt_dry_count(taps.values) == 4u"));
     }
 }

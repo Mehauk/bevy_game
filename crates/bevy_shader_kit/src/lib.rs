@@ -113,8 +113,8 @@ pub use params::{
 pub use water_vt::{
     BitmaskTileAllocator, TileAddr, VatEntry, VatEntryKind, VatLayout, VirtualAddressTable,
     VT_LOD0_METRES_PER_PIXEL, VT_LOD1_METRES_PER_PIXEL, VT_LOD_LEVELS, VT_MAX_GRID, VT_POOL_MAX,
-    VT_POOL_MIN, VT_TILE_BORDER, VT_TILE_INNER, VT_TILE_STRIDE, vt_pool_size_is_valid,
-    vt_tile_world_size, vt_tiles_per_row, vt_world_tile_at,
+    VT_POOL_MIN, VT_TILE_BORDER, VT_TILE_INNER, VT_TILE_STRIDE, vt_bilinear_live, vt_dry_count,
+    vt_pool_size_is_valid, vt_tile_world_size, vt_tiles_per_row, vt_world_tile_at,
 };
 pub use water::{
     COAST_LAP_DEPTH, COAST_SHORE_ZONE, COAST_SLOPE_FLOOR, COAST_WOBBLE, KELVIN_SLOPE, MAX_RIPPLES,
@@ -122,7 +122,7 @@ pub use water::{
     MAX_WAKES, RippleSet, RippleWave, SHOAL_DEPTH,
     SwellSet, SwellWave, WakeHead, WakeNode, WakeSet, WakeSurge,
     WaterCaustics, WaterCoast, WaterDye, WorldField, WaterDetail, WaterMaterial, WaterMaterialExt,
-    WaterMaterialKey, WaterOptics, WaterParams, shore_vert_damp,
+    WaterMaterialKey, WaterOptics, WaterParams, nyquist_wave_damp, shore_vert_damp,
     water_shader_defs,
 };
 

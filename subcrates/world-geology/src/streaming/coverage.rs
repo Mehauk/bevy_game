@@ -9,7 +9,7 @@ use bevy::{
 use bevy_shader_kit::marching_cubes::BlockKey;
 
 use super::voxel::{VoxelStreamer, block_metres, key_origin};
-use crate::{WORLD_MIN, WORLD_SIZE};
+use crate::{MacroWorld, WORLD_MIN, WORLD_SIZE};
 
 pub const COVERAGE_CELLS: u32 = 512;
 pub const EMPTY_BOTTOM: f32 = 1.0e6;
@@ -31,7 +31,27 @@ fn cell_index(x: u32, z: u32) -> usize {
     (z * COVERAGE_CELLS + x) as usize * 2
 }
 
-pub fn stamp_spans(spans: &mut [f32], blocks: impl Iterator<Item = BlockKey>) {
+const CUT_SLOP: f32 = 2.0;
+
+fn cell_height_range(ground: &dyn Fn(f32, f32) -> f32, x: f32, z: f32) -> (f32, f32) {
+    let step = coverage_cell_metres() * 0.5;
+    let mut low = f32::MAX;
+    let mut high = f32::MIN;
+    for dz in 0..3 {
+        for dx in 0..3 {
+            let height = ground(x + step * dx as f32, z + step * dz as f32);
+            low = low.min(height);
+            high = high.max(height);
+        }
+    }
+    (low, high)
+}
+
+pub fn stamp_spans(
+    spans: &mut [f32],
+    blocks: impl Iterator<Item = BlockKey>,
+    ground: &dyn Fn(f32, f32) -> f32,
+) {
     let cell = coverage_cell_metres();
     for key in blocks {
         let origin = key_origin(key);
@@ -45,9 +65,16 @@ pub fn stamp_spans(spans: &mut [f32], blocks: impl Iterator<Item = BlockKey>) {
                 if x < 0 || z < 0 || x >= COVERAGE_CELLS as i64 || z >= COVERAGE_CELLS as i64 {
                     continue;
                 }
+                let corner = Vec2::splat(WORLD_MIN) + Vec2::new(x as f32, z as f32) * cell;
+                let (low, high) = cell_height_range(ground, corner.x, corner.y);
+                let bottom = origin.y.max(low);
+                let top = (origin.y + size).min(high);
+                if bottom > top {
+                    continue;
+                }
                 let index = cell_index(x as u32, z as u32);
-                spans[index] = spans[index].min(origin.y);
-                spans[index + 1] = spans[index + 1].max(origin.y + size);
+                spans[index] = spans[index].min(bottom - CUT_SLOP);
+                spans[index + 1] = spans[index + 1].max(top + CUT_SLOP);
             }
         }
     }
@@ -117,6 +144,7 @@ pub fn setup_coverage(mut images: ResMut<Assets<Image>>, mut coverage: ResMut<Vo
 
 pub fn publish_voxel_coverage(
     streamer: Res<VoxelStreamer>,
+    world: Res<MacroWorld>,
     mut coverage: ResMut<VoxelCoverage>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -127,7 +155,11 @@ pub fn publish_voxel_coverage(
     }
     coverage.stamp = stamp;
     coverage.spans = empty_spans();
-    stamp_spans(&mut coverage.spans, blocks.into_iter());
+    stamp_spans(
+        &mut coverage.spans,
+        blocks.into_iter(),
+        &|x, z| world.ground_height(x, z),
+    );
     let data: Vec<u8> = coverage
         .spans
         .iter()
@@ -157,43 +189,71 @@ mod tests {
     fn an_unstamped_cell_spans_no_height_at_all() {
         let spans = empty_spans();
         let index = cell_of(0.0, 0.0);
-        assert!(spans[index] > spans[index + 1]);
+        assert_eq!(spans[index], EMPTY_BOTTOM);
+        assert_eq!(spans[index + 1], EMPTY_TOP);
+    }
+
+    fn flat(height: f32) -> impl Fn(f32, f32) -> f32 {
+        move |_, _| height
     }
 
     #[test]
-    fn a_drawn_block_stamps_its_whole_footprint() {
+    fn a_drawn_block_cuts_only_where_the_ground_crosses_it() {
         let mut spans = empty_spans();
-        stamp_spans(&mut spans, [BlockKey::new([0, 0, 0], 2)].into_iter());
+        stamp_spans(
+            &mut spans,
+            [BlockKey::new([0, 0, 0], 2)].into_iter(),
+            &flat(8.0),
+        );
         let index = cell_of(0.0, 0.0);
-        assert_eq!(spans[index], 0.0);
-        assert_eq!(spans[index + 1], block_metres(2));
+        assert_eq!(spans[index], 8.0 - CUT_SLOP);
+        assert_eq!(spans[index + 1], 8.0 + CUT_SLOP);
         let far_corner = cell_of(block_metres(2) - 1.0, block_metres(2) - 1.0);
-        assert_eq!(spans[far_corner], 0.0);
+        assert_eq!(spans[far_corner], 8.0 - CUT_SLOP);
         let beside = cell_of(block_metres(2), 0.0);
         assert!(spans[beside] > spans[beside + 1]);
+    }
+
+    #[test]
+    fn a_cell_the_ground_never_reaches_keeps_the_clipmap() {
+        let mut spans = empty_spans();
+        stamp_spans(
+            &mut spans,
+            [BlockKey::new([0, 0, 0], 0)].into_iter(),
+            &flat(500.0),
+        );
+        let index = cell_of(0.0, 0.0);
+        assert_eq!(spans[index], EMPTY_BOTTOM);
+        assert_eq!(spans[index + 1], EMPTY_TOP);
     }
 
     #[test]
     fn stacked_blocks_widen_one_cell_whichever_order_they_arrive() {
         let lower = BlockKey::new([0, 0, 0], 0);
         let upper = BlockKey::new([0, 32, 0], 0);
+        let slope = |x: f32, _: f32| if x < 8.0 { 8.0 } else { 24.0 };
         for order in [[lower, upper], [upper, lower]] {
             let mut spans = empty_spans();
-            stamp_spans(&mut spans, order.into_iter());
+            stamp_spans(&mut spans, order.into_iter(), &slope);
             let index = cell_of(0.0, 0.0);
-            assert_eq!(spans[index], 0.0);
-            assert_eq!(spans[index + 1], block_metres(0) * 2.0);
+            assert_eq!(spans[index], 8.0 - CUT_SLOP);
+            assert_eq!(spans[index + 1], 24.0 + CUT_SLOP);
         }
     }
 
     #[test]
     fn restamping_clears_cells_the_blocks_left() {
         let mut spans = empty_spans();
-        stamp_spans(&mut spans, [BlockKey::new([0, 0, 0], 0)].into_iter());
+        stamp_spans(
+            &mut spans,
+            [BlockKey::new([0, 0, 0], 0)].into_iter(),
+            &flat(8.0),
+        );
         spans = empty_spans();
-        stamp_spans(&mut spans, [].into_iter());
+        stamp_spans(&mut spans, [].into_iter(), &flat(8.0));
         let index = cell_of(0.0, 0.0);
-        assert!(spans[index] > spans[index + 1]);
+        assert_eq!(spans[index], EMPTY_BOTTOM);
+        assert_eq!(spans[index + 1], EMPTY_TOP);
     }
 
     #[test]

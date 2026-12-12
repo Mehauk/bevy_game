@@ -12,6 +12,8 @@ import package::shaders::math::field2d::{WorldField, field2d_load_rgba};
 import package::shaders::shading::climate_lut::ClimateLut;
 import package::shaders::shading::terrain_shade::{terrain_detail_fade, terrain_surface_shade};
 import package::shaders::surface::palette::SurfacePalette;
+import package::shaders::voxel::density::{FlatSpotZone, density_probe};
+import package::shaders::voxel::mc_types::MAX_FLAT_SPOTS;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
 var<uniform> level: ClipmapLevelParams;
@@ -61,6 +63,21 @@ var<uniform> coverage_field: WorldField;
 @group(constants::MATERIAL_BIND_GROUP) @binding(115)
 var<uniform> cutout: ClipmapCutout;
 
+@group(constants::MATERIAL_BIND_GROUP) @binding(116)
+var voxel_control: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(117)
+var voxel_height: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(118)
+var<uniform> control_field: WorldField;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(119)
+var<uniform> height_field: WorldField;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(120)
+var<uniform> flat_spots: array<FlatSpotZone, MAX_FLAT_SPOTS>;
+
 fn clipmap_volumetric_cutout(world: vec3<f32>) -> bool {
     if (cutout.reach <= 0.0) {
         return false;
@@ -69,7 +86,24 @@ fn clipmap_volumetric_cutout(world: vec3<f32>) -> bool {
         return false;
     }
     let span = field2d_load_rgba(voxel_coverage, coverage_field, world.xz).rg;
-    return world.y >= span.x && world.y <= span.y;
+    if (!(world.y >= span.x && world.y <= span.y)) {
+        return false;
+    }
+    let probe = density_probe(
+        voxel_control,
+        voxel_height,
+        control_field,
+        height_field,
+        noise_volume_a,
+        noise_volume_b,
+        noise_volume_c,
+        noise_volume_d,
+        flat_spots,
+        cutout.flat_spot_count,
+        world,
+        cutout.floor_y,
+    );
+    return probe.x >= 0.0 || probe.y > 0.0;
 }
 
 @vertex

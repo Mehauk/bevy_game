@@ -8,9 +8,10 @@ use bevy_shader_kit::{
 
 use super::GeologyViewer;
 use super::coverage::VoxelCoverage;
+use super::voxel::{density_fields, density_params, flat_spot_array};
 use crate::{
     BASE_GRID_SPACING, CLIPMAP_LEVELS, CLIPMAP_M, CLIPMAP_N, MacroWorld, MAX_ELEVATION,
-    MIN_ELEVATION, TRANSITION_DIVISOR, WORLD_MIN, WORLD_SIZE,
+    MIN_ELEVATION, SkyrimWorldConfig, TRANSITION_DIVISOR, WORLD_MIN, WORLD_SIZE,
 };
 
 const DIRECT_LEVELS_FROM: u32 = 7;
@@ -147,6 +148,7 @@ fn level_params(
 pub fn setup_clipmaps(
     mut commands: Commands,
     macro_world: Option<Res<MacroWorld>>,
+    world_config: Res<SkyrimWorldConfig>,
     existing: Option<Res<ClipmapRig>>,
     coverage: Res<VoxelCoverage>,
     mut images: ResMut<Assets<Image>>,
@@ -167,6 +169,8 @@ pub fn setup_clipmaps(
         inv_size: macro_world.spec.inv_size,
     };
     let palettes = TerrainPalettes::default();
+    let fields = density_fields(&macro_world.spec);
+    let density = density_params(&world_config);
     let shared = ClipmapMaterialExt {
         climate: ClimateLut::new(MIN_ELEVATION, MAX_ELEVATION),
         climate_lut: macro_world.climate.clone(),
@@ -180,8 +184,14 @@ pub fn setup_clipmaps(
         coverage_field: field,
         cutout: ClipmapCutout {
             reach: super::voxel::cutout_reach(),
-            pad: Vec2::ZERO,
+            floor_y: MIN_ELEVATION,
+            flat_spot_count: density.flat_spot_count,
         },
+        voxel_control: macro_world.control.clone(),
+        voxel_height: macro_world.height.clone(),
+        control_field: fields.control,
+        height_field: fields.height,
+        flat_spots: flat_spot_array(&world_config.flat_spots),
         ..default()
     };
     let mut levels = Vec::new();

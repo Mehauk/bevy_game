@@ -27,7 +27,8 @@ struct ClipmapUpdateParams {
 
 struct ClipmapCutout {
     reach: f32,
-    pad: vec2<f32>,
+    floor_y: f32,
+    flat_spot_count: u32,
 }
 
 struct ClipmapNormalParams {

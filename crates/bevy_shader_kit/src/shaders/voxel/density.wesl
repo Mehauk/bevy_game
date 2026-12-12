@@ -163,3 +163,31 @@ fn density_light(
     density += density_floor_fill(ws.y, hard_floor_y);
     return density;
 }
+
+fn density_probe(
+    control_map: texture_2d<f32>,
+    height_map: texture_2d<f32>,
+    control_field: WorldField,
+    height_field: WorldField,
+    v0: texture_3d<f32>,
+    v1: texture_3d<f32>,
+    v2: texture_3d<f32>,
+    v3: texture_3d<f32>,
+    flat_spots: array<FlatSpotZone, MAX_FLAT_SPOTS>,
+    flat_spot_count: u32,
+    ws: vec3<f32>,
+    hard_floor_y: f32,
+) -> vec2<f32> {
+    let control = field2d_sample_rgba(control_map, control_field, ws.xz);
+    let base_height = field2d_sample_r(height_map, height_field, ws.xz);
+    let relief = density_relief(control);
+    let terracing = density_terrace_blend(control);
+    let plane = density_shelf(density_plane(ws, base_height, relief), DENSITY_TERRACE_STEP, terracing);
+    let warped = ws + density_warp(v0, v1, v2, v3, ws, control.b);
+    let detail = fbm_9_octaves(v0, v1, v2, v3, warped) * control.g * control.a;
+    var density = plane + density_shelf(detail, DENSITY_SHELF_STEP, terracing);
+    density += density_floor_fill(ws.y, hard_floor_y);
+    let carve = density_cave_carve(v0, v1, v2, v3, warped, control.a);
+    let solid = density_flattened(flat_spots, flat_spot_count, ws, relief, density - carve);
+    return vec2<f32>(solid, carve);
+}

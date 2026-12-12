@@ -12,6 +12,7 @@ use bevy::{
 };
 
 use crate::clipmap::footprints::{Footprint, interior_fill, ring};
+use crate::marching_cubes::FlatSpotArray;
 use crate::clipmap::types::{ClipmapConfig, ClipmapLevelParams};
 use crate::shading::ClimateLut;
 use crate::surface::SurfacePalette;
@@ -24,14 +25,16 @@ pub const CLIPMAP_RENDER_SHADER_PATH: &str =
 #[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
 pub struct ClipmapCutout {
     pub reach: f32,
-    pub pad: Vec2,
+    pub floor_y: f32,
+    pub flat_spot_count: u32,
 }
 
 impl Default for ClipmapCutout {
     fn default() -> Self {
         Self {
             reach: 0.0,
-            pad: Vec2::ZERO,
+            floor_y: 0.0,
+            flat_spot_count: 0,
         }
     }
 }
@@ -68,6 +71,16 @@ pub struct ClipmapMaterialExt {
     pub coverage_field: WorldField,
     #[uniform(115)]
     pub cutout: ClipmapCutout,
+    #[texture(116, sample_type = "float", filterable = false)]
+    pub voxel_control: Handle<Image>,
+    #[texture(117, sample_type = "float", filterable = false)]
+    pub voxel_height: Handle<Image>,
+    #[uniform(118)]
+    pub control_field: WorldField,
+    #[uniform(119)]
+    pub height_field: WorldField,
+    #[uniform(120)]
+    pub flat_spots: FlatSpotArray,
 }
 
 impl Default for ClipmapMaterialExt {
@@ -97,6 +110,11 @@ impl Default for ClipmapMaterialExt {
             coverage: Handle::default(),
             coverage_field: WorldField::default(),
             cutout: ClipmapCutout::default(),
+            voxel_control: Handle::default(),
+            voxel_height: Handle::default(),
+            control_field: WorldField::default(),
+            height_field: WorldField::default(),
+            flat_spots: FlatSpotArray::default(),
         }
     }
 }
@@ -312,6 +330,6 @@ mod tests {
 
     #[test]
     fn the_cutout_uniform_is_the_size_its_wgsl_struct_declares() {
-        assert_eq!(ClipmapCutout::min_size().get(), 16);
+        assert_eq!(ClipmapCutout::min_size().get(), 12);
     }
 }

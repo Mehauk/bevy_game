@@ -203,6 +203,7 @@ fn every_self_contained_entry_point_validates_as_wgsl() {
         "water/swe_velocity",
         "water/swe_particles",
         "water/foam_sim",
+        "water/surface_wave",
     ] {
         assert!(
             checked.iter().any(|name| name == expected),

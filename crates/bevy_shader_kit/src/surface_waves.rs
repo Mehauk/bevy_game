@@ -221,6 +221,18 @@ mod tests {
     }
 
     #[test]
+    fn the_shader_mirrors_the_wave_update() {
+        let shader = include_str!("shaders/water/surface_wave.wesl");
+        assert!(shader.contains(
+            "sw_sim.damping * (held + sw_sim.beta * (held - older) + sw_sim.alpha * (sum - 4.0 * held))"
+        ));
+        assert!(shader.contains("textureLoad(sw_boundary, cell, 0).x > 0.0"));
+        assert!(shader.contains("return here_value;"));
+        assert!(shader.contains("cell + vec2<i32>(sw_sim.offset_x, sw_sim.offset_y)"));
+        assert!(shader.contains("((cell.x % size) + size) % size"));
+    }
+
+    #[test]
     fn the_toroidal_sample_wraps_around() {
         let mut field = SurfaceWaveField::new(8, SurfaceWaveParams::default());
         field.domain = SurfaceWaveDomain::Toroidal;

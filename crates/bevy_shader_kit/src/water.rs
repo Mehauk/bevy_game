@@ -661,7 +661,7 @@ mod tests {
         let water = include_str!("shaders/water/water.wesl");
         assert!(
             water.contains(
-                "sky_reflection(reflection_eye(view.camera_position.xyz, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics)"
+                "sky_reflection(reflection_eye(view.world_position, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics)"
             ),
             "water.wesl must route the reflection through the sphere-corrected eye"
         );

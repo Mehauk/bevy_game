@@ -4,6 +4,7 @@ use bevy::prelude::*;
 use bevy_shader_kit::{NoiseVolumes, WorldGridSpec, create_noise_volumes};
 
 pub mod streaming;
+pub mod viewer;
 pub mod world;
 
 pub use world::{

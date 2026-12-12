@@ -384,6 +384,15 @@ pub fn swe_compact_particles(particles: &mut SWEParticles) {
     particles.alive = keep;
 }
 
+pub fn swe_apply_wind(grid: &mut SWEGrid, stress_over_rho: Vec2, dt: f32) {
+    for cell in 0..grid.depth.len() {
+        if grid.depth[cell] > 1.0e-3 {
+            let gain = dt / grid.depth[cell].max(0.01);
+            grid.velocity[cell] += stress_over_rho * gain;
+        }
+    }
+}
+
 pub fn swe_step_with_particles(grid: &mut SWEGrid, particles: &mut SWEParticles, rain: &[f32]) {
     swe_compute_walls(grid);
     swe_create_particles(grid, particles);
@@ -651,6 +660,7 @@ mod tests {
         assert!(height.contains("east - west + north - south"));
         let velocity = include_str!("shaders/water/swe_velocity.wesl");
         assert!(velocity.contains("swe.gravity * swe.time_step / swe.texel"));
+        assert!(velocity.contains("swe.time_step / max(depth, 0.01)"));
         assert!(height.contains("swe_wf_x[cell + 1u] == 0u"));
         assert!(height.contains("swe_wf_y[cell] == 0u"));
         let particles = include_str!("shaders/water/swe_particles.wesl");
@@ -739,6 +749,53 @@ mod tests {
             grid.velocity.iter().all(|v| v.is_finite()) && grid.depth.iter().all(|d| d.is_finite()),
             "the seeded field stays finite"
         );
+    }
+
+    #[test]
+    fn wind_setup_tilts_a_closed_basin_downwind() {
+        let mut grid = SWEGrid::new(64, 8, SWEParams::default());
+        grid.depth = vec![1.0; 64 * 8];
+        let wind = vec2(3.0e-3, 0.0);
+        let dt = grid.params.time_step;
+        let rain = vec![0.0; 64 * 8];
+        for _ in 0..6000 {
+            swe_apply_wind(&mut grid, wind, dt);
+            swe_step(&mut grid, &rain);
+        }
+        let mut windward = 0.0f32;
+        let mut leeward = 0.0f32;
+        for y in 0..8 {
+            for x in 0..8 {
+                windward += grid.depth[y * 64 + x];
+            }
+            for x in 56..64 {
+                leeward += grid.depth[y * 64 + x];
+            }
+        }
+        windward /= 64.0;
+        leeward /= 64.0;
+        assert!(
+            leeward > windward + 0.002,
+            "wind must pile water on the leeward shore: {leeward} vs {windward}"
+        );
+    }
+
+    #[test]
+    fn rain_fills_a_dry_bowl() {
+        let mut grid = SWEGrid::new(16, 16, SWEParams::default());
+        for y in 0..16 {
+            for x in 0..16 {
+                let d = (x as f32 - 7.5).abs().max((y as f32 - 7.5).abs());
+                let cell = grid.index(x, y);
+                grid.terrain[cell] = (d - 4.0).max(0.0);
+            }
+        }
+        let rain = vec![0.02; 256];
+        for _ in 0..600 {
+            swe_step(&mut grid, &rain);
+        }
+        let centre = grid.depth[grid.index(8, 8)];
+        assert!(centre > 0.01, "rain collects in the bowl: {centre}");
     }
 
     #[test]

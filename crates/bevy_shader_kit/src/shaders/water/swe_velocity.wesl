@@ -3,6 +3,8 @@ struct SweSim {
     texel: f32,
     time_step: f32,
     damping: f32,
+    wind_x: f32,
+    wind_y: f32,
     width: u32,
     height: u32,
     substeps: u32,
@@ -75,6 +77,11 @@ fn swe_advect(@builtin(global_invocation_id) gid: vec3<u32>) {
         advected.y = 0.0;
     } else {
         advected.y -= scale * (swe_eta(here) - swe_eta(vec2<i32>(here.x, here.y - 1)));
+    }
+    let depth = textureLoad(swe_depth, here, 0).x;
+    if (depth > 1.0e-3) {
+        let gain = swe.time_step / max(depth, 0.01);
+        advected += vec2<f32>(swe.wind_x, swe.wind_y) * gain;
     }
     textureStore(swe_velocity_out, here, vec4<f32>(advected, 0.0, 0.0));
 }

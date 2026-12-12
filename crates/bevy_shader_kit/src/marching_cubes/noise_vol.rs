@@ -31,11 +31,11 @@ impl NoiseVolumes {
 }
 
 pub fn noise_amplitude(octave: usize) -> f32 {
-    0.5f32.powi(octave as i32 + 1)
+    0.5f32.powi(NOISE_OCTAVES as i32 - octave as i32)
 }
 
 pub fn noise_weight_sum(octaves: usize) -> f32 {
-    (0..octaves).map(noise_amplitude).sum()
+    1.0 - 0.5f32.powi(octaves as i32)
 }
 
 pub fn noise_octave_volume(octave: usize) -> usize {

@@ -15,6 +15,7 @@ pub(crate) mod compute;
 pub mod debug;
 pub mod discovery;
 pub mod grid;
+pub mod height_capture;
 pub mod marching_cubes;
 pub mod params;
 pub mod fft;

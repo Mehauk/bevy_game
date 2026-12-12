@@ -9,9 +9,6 @@ pub const WARP_LOW_OFFSET: f32 = 14.0;
 pub const WARP_MED_OFFSET: f32 = 2.5;
 pub const FLOOR_RAMP: f32 = 3.0;
 pub const FLOOR_GAIN: f32 = 40.0;
-pub const TERRACE_GATE: f32 = 0.6;
-pub const TERRACE_STEP: f32 = 7.0;
-pub const SHELF_STEP: f32 = 1.5;
 pub const CAVE_FREQUENCY: f32 = 0.025;
 pub const CAVE_THRESHOLD: f32 = 0.2;
 pub const CAVE_WIDTH: f32 = 0.35;
@@ -29,15 +26,6 @@ pub fn relief_scale(control_relief: f32) -> f32 {
 
 pub fn density_plane(base_height: f32, y: f32, relief: f32) -> f32 {
     (base_height - y) / relief
-}
-
-pub fn shelf(value: f32, step: f32, blend: f32) -> f32 {
-    let snapped = (value / step + 0.5).floor() * step;
-    value + (snapped - value) * blend
-}
-
-pub fn terrace_blend(control_relief: f32) -> f32 {
-    smoothstep(TERRACE_GATE, 1.0, control_relief)
 }
 
 pub fn floor_fill(hard_floor_y: f32, y: f32) -> f32 {
@@ -78,9 +66,6 @@ mod tests {
             ("DENSITY_WARP_MED_OFFSET", WARP_MED_OFFSET),
             ("DENSITY_FLOOR_RAMP", FLOOR_RAMP),
             ("DENSITY_FLOOR_GAIN", FLOOR_GAIN),
-            ("DENSITY_TERRACE_GATE", TERRACE_GATE),
-            ("DENSITY_TERRACE_STEP", TERRACE_STEP),
-            ("DENSITY_SHELF_STEP", SHELF_STEP),
             ("DENSITY_CAVE_FREQUENCY", CAVE_FREQUENCY),
             ("DENSITY_CAVE_THRESHOLD", CAVE_THRESHOLD),
             ("DENSITY_CAVE_WIDTH", CAVE_WIDTH),
@@ -126,34 +111,6 @@ mod tests {
         let steep = density_plane(120.0, 119.0, 1.0);
         let gentle = density_plane(120.0, 119.0, RELIEF_FLOOR);
         assert!(gentle > steep, "flat ground must out-scale its noise term");
-    }
-
-    #[test]
-    fn shelves_snap_to_multiples_and_are_idempotent() {
-        for sample in [-16.4f32, -0.2, 0.0, 0.7, 3.4, 6.9, 41.25] {
-            let once = shelf(sample, TERRACE_STEP, 1.0);
-            assert!(
-                same((once / TERRACE_STEP).fract(), 0.0),
-                "{sample} did not land on a shelf, got {once}"
-            );
-            assert!((once - sample).abs() <= TERRACE_STEP * 0.5 + 1.0e-4);
-            assert!(same(shelf(once, TERRACE_STEP, 1.0), once), "terracing twice must not move");
-            assert!(same(shelf(sample, TERRACE_STEP, 0.0), sample), "no blend must be no change");
-        }
-    }
-
-    #[test]
-    fn terracing_only_reaches_rough_ground() {
-        assert_eq!(terrace_blend(0.0), 0.0);
-        assert_eq!(terrace_blend(TERRACE_GATE), 0.0);
-        assert!(same(terrace_blend(1.0), 1.0));
-        let mut previous = -1.0;
-        for step in 0..=20 {
-            let relief = step as f32 / 20.0;
-            let blend = terrace_blend(relief);
-            assert!(blend >= previous, "rougher ground must terrace at least as much");
-            previous = blend;
-        }
     }
 
     #[test]

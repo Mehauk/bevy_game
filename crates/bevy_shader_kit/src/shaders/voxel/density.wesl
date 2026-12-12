@@ -9,9 +9,6 @@ const DENSITY_WARP_LOW_OFFSET: f32 = 14.0;
 const DENSITY_WARP_MED_OFFSET: f32 = 2.5;
 const DENSITY_FLOOR_RAMP: f32 = 3.0;
 const DENSITY_FLOOR_GAIN: f32 = 40.0;
-const DENSITY_TERRACE_GATE: f32 = 0.6;
-const DENSITY_TERRACE_STEP: f32 = 7.0;
-const DENSITY_SHELF_STEP: f32 = 1.5;
 const DENSITY_CAVE_FREQUENCY: f32 = 0.025;
 const DENSITY_CAVE_THRESHOLD: f32 = 0.2;
 const DENSITY_CAVE_WIDTH: f32 = 0.35;
@@ -34,14 +31,6 @@ fn density_relief(control: vec4<f32>) -> f32 {
 
 fn density_plane(ws: vec3<f32>, base_height: f32, relief: f32) -> f32 {
     return (base_height - ws.y) / relief;
-}
-
-fn density_shelf(value: f32, step: f32, blend: f32) -> f32 {
-    return mix(value, floor(value / step + 0.5) * step, blend);
-}
-
-fn density_terrace_blend(control: vec4<f32>) -> f32 {
-    return smoothstep(DENSITY_TERRACE_GATE, 1.0, control.r);
 }
 
 fn density_floor_fill(ws_y: f32, hard_floor_y: f32) -> f32 {
@@ -130,11 +119,10 @@ fn density_full(
     let control = field2d_sample_rgba(control_map, control_field, ws.xz);
     let base_height = field2d_sample_r(height_map, height_field, ws.xz);
     let relief = density_relief(control);
-    let terracing = density_terrace_blend(control);
-    let plane = density_shelf(density_plane(ws, base_height, relief), DENSITY_TERRACE_STEP, terracing);
+    let plane = density_plane(ws, base_height, relief);
     let warped = ws + density_warp(v0, v1, v2, v3, ws, control.b);
     let detail = fbm_9_octaves(v0, v1, v2, v3, warped) * control.g * control.a;
-    var density = plane + density_shelf(detail, DENSITY_SHELF_STEP, terracing);
+    var density = plane + detail;
     density += density_floor_fill(ws.y, hard_floor_y);
     density -= density_cave_carve(v0, v1, v2, v3, warped, control.a);
     return density;
@@ -155,11 +143,10 @@ fn density_light(
     let control = field2d_sample_rgba(control_map, control_field, ws.xz);
     let base_height = field2d_sample_r(height_map, height_field, ws.xz);
     let relief = density_relief(control);
-    let terracing = density_terrace_blend(control);
-    let plane = density_shelf(density_plane(ws, base_height, relief), DENSITY_TERRACE_STEP, terracing);
+    let plane = density_plane(ws, base_height, relief);
     let warped = ws + density_warp(v0, v1, v2, v3, ws, control.b);
     let detail = fbm_6_octaves(v0, v1, v2, v3, warped) * control.g * control.a;
-    var density = plane + density_shelf(detail, DENSITY_SHELF_STEP, terracing);
+    var density = plane + detail;
     density += density_floor_fill(ws.y, hard_floor_y);
     return density;
 }
@@ -181,11 +168,10 @@ fn density_probe(
     let control = field2d_sample_rgba(control_map, control_field, ws.xz);
     let base_height = field2d_sample_r(height_map, height_field, ws.xz);
     let relief = density_relief(control);
-    let terracing = density_terrace_blend(control);
-    let plane = density_shelf(density_plane(ws, base_height, relief), DENSITY_TERRACE_STEP, terracing);
+    let plane = density_plane(ws, base_height, relief);
     let warped = ws + density_warp(v0, v1, v2, v3, ws, control.b);
     let detail = fbm_9_octaves(v0, v1, v2, v3, warped) * control.g * control.a;
-    var density = plane + density_shelf(detail, DENSITY_SHELF_STEP, terracing);
+    var density = plane + detail;
     density += density_floor_fill(ws.y, hard_floor_y);
     let carve = density_cave_carve(v0, v1, v2, v3, warped, control.a);
     let solid = density_flattened(flat_spots, flat_spot_count, ws, relief, density - carve);

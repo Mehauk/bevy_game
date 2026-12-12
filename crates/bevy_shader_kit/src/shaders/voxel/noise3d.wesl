@@ -72,15 +72,15 @@ fn fbm_9_octaves(
     p: vec3<f32>,
 ) -> f32 {
     var sum = 0.0;
-    sum += 0.5 * fbm_octave(v0, p, 4.03, 0);
-    sum += 0.25 * fbm_octave(v1, p, 1.96, 0);
-    sum += 0.125 * fbm_octave(v2, p, 1.01, 0);
-    sum += 0.0625 * fbm_octave(v3, p, 0.49, 0);
+    sum += 0.001953125 * fbm_octave(v0, p, 4.03, 0);
+    sum += 0.00390625 * fbm_octave(v1, p, 1.96, 0);
+    sum += 0.0078125 * fbm_octave(v2, p, 1.01, 0);
+    sum += 0.015625 * fbm_octave(v3, p, 0.49, 0);
     sum += 0.03125 * fbm_octave(v0, p, 0.25, 1);
-    sum += 0.015625 * fbm_octave(v1, p, 0.123, 1);
-    sum += 0.0078125 * fbm_octave(v2, p, 0.061, 1);
-    sum += 0.00390625 * fbm_octave(v3, LOW_OCTAVE_ROT_0 * p, 0.031, 1);
-    sum += 0.001953125 * fbm_octave(v0, LOW_OCTAVE_ROT_1 * p, 0.015, 2);
+    sum += 0.0625 * fbm_octave(v1, p, 0.123, 1);
+    sum += 0.125 * fbm_octave(v2, p, 0.061, 1);
+    sum += 0.25 * fbm_octave(v3, LOW_OCTAVE_ROT_0 * p, 0.031, 1);
+    sum += 0.5 * fbm_octave(v0, LOW_OCTAVE_ROT_1 * p, 0.015, 2);
     return sum / FBM_NINE_WEIGHT_SUM;
 }
 
@@ -92,11 +92,11 @@ fn fbm_6_octaves(
     p: vec3<f32>,
 ) -> f32 {
     var sum = 0.0;
-    sum += 0.5 * fbm_octave(v0, p, 4.03, 0);
-    sum += 0.25 * fbm_octave(v1, p, 1.96, 0);
-    sum += 0.125 * fbm_octave(v2, p, 1.01, 0);
-    sum += 0.0625 * fbm_octave(v3, p, 0.49, 0);
-    sum += 0.03125 * fbm_octave(v0, p, 0.25, 1);
-    sum += 0.015625 * fbm_octave(v1, p, 0.123, 1);
+    sum += 0.015625 * fbm_octave(v0, p, 4.03, 0);
+    sum += 0.03125 * fbm_octave(v1, p, 1.96, 0);
+    sum += 0.0625 * fbm_octave(v2, p, 1.01, 0);
+    sum += 0.125 * fbm_octave(v3, p, 0.49, 0);
+    sum += 0.25 * fbm_octave(v0, p, 0.25, 1);
+    sum += 0.5 * fbm_octave(v1, p, 0.123, 1);
     return sum / FBM_SIX_WEIGHT_SUM;
 }

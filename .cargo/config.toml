@@ -1,2 +1,3 @@
 [alias]
 ticket-watch = "run --bin ticket_watcher --features watcher"
+water-demo = "run -p world_water --bin water_demo --features world_water/demo"

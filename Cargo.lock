@@ -8177,6 +8177,7 @@ name = "world_water"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "bevy_brp_extras",
  "bevy_shader_kit",
  "bevy_splines",
 ]

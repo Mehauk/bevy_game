@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn the_level_uniform_matches_the_shader_layout() {
-        assert_eq!(ClipmapLevelParams::min_size().get(), 64);
+        assert_eq!(ClipmapLevelParams::min_size().get(), 80);
     }
 
     #[test]

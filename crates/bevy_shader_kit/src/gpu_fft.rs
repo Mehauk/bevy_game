@@ -374,6 +374,31 @@ mod tests {
     }
 
     #[test]
+    fn the_shader_mirrors_the_fft_synth_math() {
+        let source = include_str!("shaders/water/fft_synth.wesl");
+        for needle in [
+            "0.008",
+            "0.74",
+            "0.07",
+            "9.81",
+            "round(omega / delta)",
+            "peak_k",
+            "h0re * cs - h0im * sn",
+            "dx_re",
+            "dy_re",
+        ] {
+            assert!(
+                source.contains(needle),
+                "fft_synth.wesl is missing the `{needle}` mirror"
+            );
+        }
+        assert_eq!(PHILLIPS_GAIN, 0.008);
+        assert_eq!(PM_PEAK_FACTOR, 0.74);
+        assert_eq!(PM_SPREAD, 0.07);
+        assert_eq!(GRAVITY, 9.81);
+    }
+
+    #[test]
     fn the_field_repeats_after_the_loop_period() {
         let spec = spectrum(12.0);
         let start = synthesize(&spec, 0.0, 5);

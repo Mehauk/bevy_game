@@ -207,6 +207,7 @@ fn every_self_contained_entry_point_validates_as_wgsl() {
         "water/water_prepass",
         "water/hex_tiling",
         "water/lean",
+        "water/fft_synth",
     ] {
         assert!(
             checked.iter().any(|name| name == expected),

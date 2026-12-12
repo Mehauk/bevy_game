@@ -25,6 +25,7 @@ pub mod shading;
 pub mod shader_override;
 pub mod sky;
 pub mod surface;
+pub mod surface_waves;
 pub mod underwater;
 pub mod viewer;
 pub mod water;

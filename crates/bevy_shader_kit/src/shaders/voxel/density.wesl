@@ -124,7 +124,7 @@ fn density_full(
     let relief = density_relief(control);
     let plane = density_plane(ws, base_height, relief);
     let warped = ws + density_warp(v0, v1, v2, v3, ws, control.b);
-    let detail = fbm_9_octaves(v0, v1, v2, v3, warped) * control.g * control.a;
+    let detail = fbm_6_octaves(v0, v1, v2, v3, warped) * control.g * control.a;
     var density = plane + detail;
     density += density_floor_fill(ws.y, hard_floor_y);
     density -= density_cave_carve(v0, v1, v2, v3, warped, control.a, base_height - ws.y);
@@ -173,7 +173,7 @@ fn density_probe(
     let relief = density_relief(control);
     let plane = density_plane(ws, base_height, relief);
     let warped = ws + density_warp(v0, v1, v2, v3, ws, control.b);
-    let detail = fbm_9_octaves(v0, v1, v2, v3, warped) * control.g * control.a;
+    let detail = fbm_6_octaves(v0, v1, v2, v3, warped) * control.g * control.a;
     var density = plane + detail;
     density += density_floor_fill(ws.y, hard_floor_y);
     let carve = density_cave_carve(v0, v1, v2, v3, warped, control.a, base_height - ws.y);

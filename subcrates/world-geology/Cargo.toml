@@ -10,6 +10,7 @@ default = ["standalone"]
 standalone = [
     "dep:bevy_brp_extras",
     "bevy/bevy_anti_alias",
+    "bevy/bevy_camera_controller",
     "bevy/bevy_gizmos",
     "bevy/bevy_gizmos_render",
     "bevy/bevy_picking",
@@ -24,6 +25,7 @@ standalone = [
     "bevy/bevy_winit",
     "bevy/default_font",
     "bevy/file_watcher",
+    "bevy/free_camera",
     "bevy/multi_threaded",
 ]
 

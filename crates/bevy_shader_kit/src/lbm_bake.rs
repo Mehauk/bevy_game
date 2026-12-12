@@ -94,6 +94,276 @@ pub fn lbm_stability_clamp(h: &mut f32, u: &mut f32, v: &mut f32, params: &LbmPa
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LbmBoundary {
+    Fluid,
+    NoSlip,
+    FreeSlip,
+    Inflow,
+    Outflow,
+}
+
+const LBM_MIRROR_X: [usize; 9] = [0, 5, 4, 3, 2, 1, 8, 7, 6];
+const LBM_MIRROR_Y: [usize; 9] = [0, 1, 8, 7, 6, 5, 4, 3, 2];
+
+pub struct LbmGrid {
+    pub width: usize,
+    pub height: usize,
+    pub params: LbmParams,
+    pub bed: Vec<f32>,
+    pub boundary: Vec<LbmBoundary>,
+    pub obstacle: Vec<bool>,
+    pub inflow_velocity: Vec2,
+    pub outflow_depth: f32,
+    pub depth: Vec<f32>,
+    pub velocity: Vec<Vec2>,
+    f: Vec<[f32; 9]>,
+    f_eq: Vec<[f32; 9]>,
+    f_new: Vec<[f32; 9]>,
+}
+
+impl LbmGrid {
+    pub fn new(width: usize, height: usize, params: LbmParams) -> Self {
+        let cells = width * height;
+        Self {
+            width,
+            height,
+            params,
+            bed: vec![0.0; cells],
+            boundary: vec![LbmBoundary::Fluid; cells],
+            obstacle: vec![false; cells],
+            inflow_velocity: vec2(0.05, 0.0),
+            outflow_depth: 0.05,
+            depth: vec![0.0; cells],
+            velocity: vec![Vec2::ZERO; cells],
+            f: vec![[0.0; 9]; cells],
+            f_eq: vec![[0.0; 9]; cells],
+            f_new: vec![[0.0; 9]; cells],
+        }
+    }
+
+    pub fn index(&self, x: usize, y: usize) -> usize {
+        y * self.width + x
+    }
+
+    pub fn is_solid(&self, index: usize) -> bool {
+        self.obstacle[index]
+            || matches!(
+                self.boundary[index],
+                LbmBoundary::NoSlip | LbmBoundary::FreeSlip
+            )
+    }
+
+    pub fn initialize(&mut self, depth: f32) {
+        for cell in 0..self.width * self.height {
+            if self.is_solid(cell) {
+                self.depth[cell] = 0.0;
+                continue;
+            }
+            self.depth[cell] = depth;
+            self.velocity[cell] = Vec2::ZERO;
+            self.f[cell] = lbm_equilibrium(depth, 0.0, 0.0, &self.params);
+        }
+    }
+
+    pub fn total_mass(&self) -> f32 {
+        self.depth.iter().sum()
+    }
+
+    pub fn step(&mut self) {
+        self.update_feq();
+        self.stream_and_collide();
+        self.apply_boundaries();
+        self.macroscopic_and_clamp();
+    }
+
+    fn update_feq(&mut self) {
+        let cells = self.width * self.height;
+        for cell in 0..cells {
+            if self.is_solid(cell) || self.depth[cell] <= 0.0 {
+                self.f_eq[cell] = [0.0; 9];
+                continue;
+            }
+            let velocity = self.velocity[cell];
+            self.f_eq[cell] = lbm_equilibrium(
+                self.depth[cell],
+                velocity.x,
+                velocity.y,
+                &self.params,
+            );
+        }
+    }
+
+    fn bed_slope(&self, x: usize, y: usize) -> Vec2 {
+        let xm = x.saturating_sub(1);
+        let xp = (x + 1).min(self.width - 1);
+        let ym = y.saturating_sub(1);
+        let yp = (y + 1).min(self.height - 1);
+        let dx = self.bed[self.index(xp, y)] - self.bed[self.index(xm, y)];
+        let dy = self.bed[self.index(x, yp)] - self.bed[self.index(x, ym)];
+        let hx = if x == 0 || x == self.width - 1 { 1.0 } else { 0.5 };
+        let hy = if y == 0 || y == self.height - 1 { 1.0 } else { 0.5 };
+        Vec2::new(dx * hx, dy * hy)
+    }
+
+    fn cell_force(&self, x: usize, y: usize) -> Vec2 {
+        let cell = self.index(x, y);
+        let h = self.depth[cell];
+        let u = self.velocity[cell];
+        let speed = u.length();
+        let slope = self.bed_slope(x, y);
+        Vec2::new(
+            -self.params.gravity * h * slope.x - self.params.bed_friction * u.x * speed,
+            -self.params.gravity * h * slope.y - self.params.bed_friction * u.y * speed,
+        )
+    }
+
+    fn reflect_direction(&self, x: usize, y: usize, a: usize) -> usize {
+        let tx = x as i32 + LBM_D2Q9_E[a].x;
+        let ty = y as i32 + LBM_D2Q9_E[a].y;
+        if tx < 0 || ty < 0 || tx >= self.width as i32 || ty >= self.height as i32 {
+            return LBM_OPPOSITE[a];
+        }
+        let target = self.index(tx as usize, ty as usize);
+        if self.boundary[target] == LbmBoundary::FreeSlip && !self.obstacle[target] {
+            if LBM_D2Q9_E[a].x != 0 {
+                return LBM_MIRROR_X[a];
+            }
+            return LBM_MIRROR_Y[a];
+        }
+        LBM_OPPOSITE[a]
+    }
+
+    fn stream_and_collide(&mut self) {
+        let inv_tau = 1.0 / self.params.tau;
+        let e2 = self.params.lattice_speed * self.params.lattice_speed;
+        let s = self.params.time_step / (6.0 * e2);
+        for cell in &mut self.f_new {
+            *cell = [0.0; 9];
+        }
+        for y in 0..self.height {
+            for x in 0..self.width {
+                let cell = self.index(x, y);
+                if self.is_solid(cell) || self.depth[cell] <= 0.0 {
+                    continue;
+                }
+                let force = self.cell_force(x, y);
+                for a in 0..9 {
+                    let e = LBM_D2Q9_E[a];
+                    let relaxed = (1.0 - inv_tau) * self.f[cell][a]
+                        + inv_tau * self.f_eq[cell][a]
+                        + (e.x as f32 * force.x + e.y as f32 * force.y) * s;
+                    let tx = x as i32 + e.x;
+                    let ty = y as i32 + e.y;
+                    let target = if tx < 0
+                        || ty < 0
+                        || tx >= self.width as i32
+                        || ty >= self.height as i32
+                    {
+                        None
+                    } else {
+                        Some(self.index(tx as usize, ty as usize))
+                    };
+                    match target {
+                        Some(t) if !self.is_solid(t) => self.f_new[t][a] += relaxed,
+                        _ => {
+                            let dir = self.reflect_direction(x, y, a);
+                            self.f_new[cell][dir] += relaxed;
+                        }
+                    }
+                }
+            }
+        }
+        std::mem::swap(&mut self.f, &mut self.f_new);
+    }
+
+    fn zou_he(&self, cell: usize, rho: f32, ux: f32, uy: f32, unknowns: [usize; 3]) -> [f32; 9] {
+        let f = self.f[cell];
+        let eq = lbm_equilibrium(rho, ux, uy, &self.params);
+        let mut g = f;
+        for a in unknowns {
+            let opposite = LBM_OPPOSITE[a];
+            g[a] = f[opposite] + eq[a] - eq[opposite];
+        }
+        g
+    }
+
+    fn apply_boundaries(&mut self) {
+        for y in 0..self.height {
+            for x in 0..self.width {
+                let cell = self.index(x, y);
+                match self.boundary[cell] {
+                    LbmBoundary::Inflow => {
+                        let f = self.f[cell];
+                        let ux = self.inflow_velocity.x;
+                        let uy = self.inflow_velocity.y;
+                        let rho = (f[0] + f[3] + f[7] + 2.0 * (f[4] + f[5] + f[6]))
+                            / (1.0 - ux).max(1.0e-3);
+                        self.f[cell] = self.zou_he(cell, rho, ux, uy, [1, 2, 8]);
+                    }
+                    LbmBoundary::Outflow => {
+                        let f = self.f[cell];
+                        let rho = self.outflow_depth.max(1.0e-3);
+                        let ux = 1.0 - (f[0] + f[3] + f[7] + 2.0 * (f[1] + f[2] + f[8])) / rho;
+                        let uy = (f[2] + f[3] - f[7] - f[8]) / rho;
+                        self.f[cell] = self.zou_he(cell, rho, ux, uy, [5, 4, 6]);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn macroscopic_and_clamp(&mut self) {
+        let cells = self.width * self.height;
+        for cell in 0..cells {
+            if self.is_solid(cell) {
+                self.depth[cell] = 0.0;
+                self.velocity[cell] = Vec2::ZERO;
+                self.f[cell] = [0.0; 9];
+                continue;
+            }
+            let (h, u, v) = lbm_macroscopic(&self.f[cell]);
+            if h <= 0.0 || !h.is_finite() {
+                self.depth[cell] = 0.0;
+                self.velocity[cell] = Vec2::ZERO;
+                self.f[cell] = [0.0; 9];
+                continue;
+            }
+            let (mut hc, mut uc, mut vc) = (h, u, v);
+            lbm_stability_clamp(&mut hc, &mut uc, &mut vc, &self.params);
+            if uc != u || vc != v {
+                let before = lbm_equilibrium(h, u, v, &self.params);
+                let after = lbm_equilibrium(hc, uc, vc, &self.params);
+                for a in 0..9 {
+                    self.f[cell][a] += after[a] - before[a];
+                }
+            }
+            self.depth[cell] = hc;
+            self.velocity[cell] = Vec2::new(uc, vc);
+        }
+    }
+}
+
+pub struct LbmFlowMap {
+    pub width: usize,
+    pub height: usize,
+    pub depth: Vec<f32>,
+    pub flow: Vec<Vec2>,
+}
+
+pub fn bake_flow_map(grid: &mut LbmGrid, steps: usize) -> LbmFlowMap {
+    for _ in 0..steps {
+        grid.step();
+    }
+    LbmFlowMap {
+        width: grid.width,
+        height: grid.height,
+        depth: grid.depth.clone(),
+        flow: grid.velocity.clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +428,144 @@ mod tests {
             let opposite = LBM_D2Q9_E[LBM_OPPOSITE[index]];
             assert_eq!(e + opposite, IVec2::ZERO);
         }
+    }
+
+    #[test]
+    fn mirrors_flip_only_the_reflected_axis() {
+        for index in 0..9 {
+            let e = LBM_D2Q9_E[index];
+            let mx = LBM_D2Q9_E[LBM_MIRROR_X[index]];
+            let my = LBM_D2Q9_E[LBM_MIRROR_Y[index]];
+            assert_eq!(mx, IVec2::new(-e.x, e.y));
+            assert_eq!(my, IVec2::new(e.x, -e.y));
+        }
+    }
+
+    fn closed_basin() -> LbmGrid {
+        let mut grid = LbmGrid::new(32, 32, LbmParams::default());
+        for y in 0..grid.height {
+            for x in 0..grid.width {
+                if x == 0 || y == 0 || x == grid.width - 1 || y == grid.height - 1 {
+                    let cell = grid.index(x, y);
+                    grid.boundary[cell] = LbmBoundary::NoSlip;
+                }
+            }
+        }
+        grid.initialize(0.05);
+        grid
+    }
+
+    #[test]
+    fn a_closed_basin_conserves_mass_while_sloshing() {
+        let mut grid = closed_basin();
+        for y in 0..grid.height {
+            for x in 0..grid.width {
+                let cell = grid.index(x, y);
+                grid.bed[cell] = -0.0005 * x as f32;
+            }
+        }
+        let before = grid.total_mass();
+        for _ in 0..2000 {
+            grid.step();
+        }
+        let after = grid.total_mass();
+        assert!(((after - before) / before).abs() < 1.0e-4);
+        assert!(grid.depth.iter().all(|h| h.is_finite()));
+        assert!(grid.velocity.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn a_tilted_bed_settles_to_a_flat_surface() {
+        let mut grid = closed_basin();
+        for y in 0..grid.height {
+            for x in 0..grid.width {
+                let cell = grid.index(x, y);
+                grid.bed[cell] = -0.001 * x as f32;
+            }
+        }
+        for _ in 0..3000 {
+            grid.step();
+        }
+        let mut max_speed = 0.0f32;
+        for y in 1..grid.height - 1 {
+            for x in 1..grid.width - 1 {
+                max_speed = max_speed.max(grid.velocity[grid.index(x, y)].length());
+            }
+        }
+        assert!(max_speed < 0.05, "the sloshing must settle, got {max_speed}");
+        let shallow = grid.depth[grid.index(1, 16)];
+        let deep = grid.depth[grid.index(30, 16)];
+        assert!(
+            (deep - shallow - 0.029).abs() < 0.009,
+            "the free surface must flatten: deep {deep} shallow {shallow}"
+        );
+    }
+
+    #[test]
+    fn the_inflow_recovers_its_prescribed_velocity() {
+        let mut grid = LbmGrid::new(48, 24, LbmParams { tau: 0.9, ..default() });
+        for y in 0..grid.height {
+            for x in 0..grid.width {
+                if y == 0 || y == grid.height - 1 {
+                    let cell = grid.index(x, y);
+                    grid.boundary[cell] = LbmBoundary::NoSlip;
+                }
+            }
+            let west = grid.index(0, y);
+            let east = grid.index(grid.width - 1, y);
+            grid.boundary[west] = LbmBoundary::Inflow;
+            grid.boundary[east] = LbmBoundary::Outflow;
+        }
+        grid.inflow_velocity = vec2(0.05, 0.0);
+        grid.outflow_depth = 0.05;
+        grid.initialize(0.05);
+        for _ in 0..50 {
+            grid.step();
+        }
+        let probe = grid.velocity[grid.index(0, 12)];
+        assert!((probe.x - 0.05).abs() < 1.0e-3, "got {probe}");
+        assert!(probe.y.abs() < 1.0e-3);
+    }
+
+    #[test]
+    fn a_cylinder_wake_stays_finite_over_five_thousand_steps() {
+        let mut grid = LbmGrid::new(96, 48, LbmParams { tau: 0.52, ..default() });
+        for y in 0..grid.height {
+            for x in 0..grid.width {
+                if y == 0 || y == grid.height - 1 {
+                    let cell = grid.index(x, y);
+                    grid.boundary[cell] = LbmBoundary::NoSlip;
+                }
+            }
+            let west = grid.index(0, y);
+            let east = grid.index(grid.width - 1, y);
+            grid.boundary[west] = LbmBoundary::Inflow;
+            grid.boundary[east] = LbmBoundary::Outflow;
+        }
+        let centre = IVec2::new(24, 24);
+        for y in 0..grid.height {
+            for x in 0..grid.width {
+                let dx = x as i32 - centre.x;
+                let dy = y as i32 - centre.y;
+                if dx * dx + dy * dy <= 25 {
+                    let cell = grid.index(x, y);
+                    grid.obstacle[cell] = true;
+                }
+            }
+        }
+        grid.inflow_velocity = vec2(0.1, 0.0);
+        grid.outflow_depth = 0.05;
+        grid.initialize(0.05);
+        for _ in 0..5000 {
+            grid.step();
+        }
+        assert!(grid.depth.iter().all(|h| h.is_finite()));
+        assert!(grid.velocity.iter().all(|v| v.is_finite()));
+        let max_speed = grid.velocity.iter().map(|v| v.length()).fold(0.0f32, f32::max);
+        assert!(max_speed < 1.0, "the wake blew up: {max_speed}");
+        let wake = (40..80)
+            .map(|x| grid.velocity[grid.index(x, 24)].y.abs())
+            .fold(0.0f32, f32::max);
+        assert!(wake > 0.005, "the wake carries no transverse motion: {wake}");
     }
 }

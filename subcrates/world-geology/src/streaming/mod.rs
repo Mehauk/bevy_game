@@ -32,6 +32,7 @@ impl Plugin for StreamingPlugin {
             .init_resource::<voxel::VoxelStreamer>()
             .init_resource::<voxel::VoxelTelemetry>()
             .init_resource::<coverage::VoxelCoverage>()
+            .init_resource::<clipmap::ClipmapDebugTint>()
             .register_type::<voxel::VoxelTelemetry>()
             .add_systems(
                 Update,

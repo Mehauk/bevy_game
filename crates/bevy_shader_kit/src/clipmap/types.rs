@@ -18,6 +18,8 @@ pub struct ClipmapLevelParams {
     pub normal_size: f32,
     pub morph_off: f32,
     pub skirt_drop: f32,
+    pub level_index: f32,
+    pub debug_tint: f32,
 }
 
 #[repr(C)]

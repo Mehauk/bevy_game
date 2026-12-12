@@ -10,6 +10,8 @@ struct ClipmapLevelParams {
     normal_size: f32,
     morph_off: f32,
     skirt_drop: f32,
+    level_index: f32,
+    debug_tint: f32,
 }
 
 struct ClipmapUpdateParams {

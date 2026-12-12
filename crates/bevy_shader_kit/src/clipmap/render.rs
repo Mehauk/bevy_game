@@ -96,6 +96,8 @@ impl Default for ClipmapMaterialExt {
                 normal_size: 510.0,
                 morph_off: 0.0,
                 skirt_drop: 2.0,
+                level_index: 0.0,
+                debug_tint: 0.0,
             },
             elevation: Handle::default(),
             normals: Handle::default(),

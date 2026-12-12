@@ -124,6 +124,9 @@ pub fn probe_texel(viewer: Vec2, spacing: f32, n: u32) -> IVec2 {
     )
 }
 
+#[derive(Resource, Default)]
+pub struct ClipmapDebugTint(pub bool);
+
 fn level_params(
     config: &ClipmapConfig,
     level: u32,
@@ -142,6 +145,8 @@ fn level_params(
         normal_size: config.n as f32 * 2.0,
         morph_off: 0.0,
         skirt_drop: spacing * SKIRT_DROP_FACTOR,
+        level_index: level as f32,
+        debug_tint: 0.0,
     }
 }
 
@@ -244,6 +249,7 @@ pub fn stream_clipmaps(
     mut roots: Query<&mut ClipmapLevelRoot>,
     mut materials: ResMut<Assets<ClipmapMaterial>>,
     mut scene: Query<(Entity, Option<&ClipmapInterior>, &mut Visibility)>,
+    tint: Res<ClipmapDebugTint>,
 ) {
     rig.frame += 1;
     let viewer_xz = viewer.ground_xz();
@@ -294,7 +300,9 @@ pub fn stream_clipmaps(
             });
         }
         if let Some(mut material) = materials.get_mut(&rig.materials[index]) {
-            material.extension.params = level_params(&config, level, origin_world, viewer_xz);
+            let mut params = level_params(&config, level, origin_world, viewer_xz);
+            params.debug_tint = if tint.0 { 1.0 } else { 0.0 };
+            material.extension.params = params;
         }
     }
     for (_, interior, mut visibility) in &mut scene {

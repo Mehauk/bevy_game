@@ -106,6 +106,14 @@ fn clipmap_volumetric_cutout(world: vec3<f32>) -> bool {
     return probe.x >= 0.0 || probe.y > 0.0;
 }
 
+fn clipmap_level_tint(index: f32) -> vec3<f32> {
+    let i = u32(index);
+    let r = select(0.0, 1.0, (i & 1u) != 0u);
+    let g = select(0.0, 1.0, (i & 2u) != 0u);
+    let b = select(0.0, 1.0, (i & 4u) != 0u);
+    return mix(vec3<f32>(0.15, 0.15, 0.15), vec3<f32>(r, g, b), 0.85);
+}
+
 @vertex
 fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     var out: VertexOutput;
@@ -179,6 +187,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     );
     pbr_input.N = shade.normal;
     pbr_input.material.base_color = vec4<f32>(shade.albedo, 1.0);
+    if (level.debug_tint > 0.5) {
+        pbr_input.material.base_color = vec4<f32>(clipmap_level_tint(level.level_index), 1.0);
+    }
     pbr_input.material.perceptual_roughness = shade.roughness;
     pbr_input.diffuse_occlusion = vec3<f32>(shade.occlusion);
     out.color = apply_pbr_lighting(pbr_input);

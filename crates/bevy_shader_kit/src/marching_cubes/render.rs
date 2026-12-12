@@ -8,7 +8,7 @@ use bevy::{
         AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
         VertexAttribute, VertexFormat, VertexStepMode,
     },
-    shader::ShaderRef,
+    shader::{ShaderDefVal, ShaderRef},
 };
 
 use crate::marching_cubes::pool::TERRAIN_VERTEX_BYTES;
@@ -109,6 +109,7 @@ impl MaterialExtension for VoxelMaterialExt {
         _key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         force_voxel_vertex_layout(descriptor);
+        enable_vertex_ao(descriptor);
         Ok(())
     }
 }
@@ -136,6 +137,22 @@ pub fn voxel_vertex_layout() -> VertexBufferLayout {
 
 pub fn force_voxel_vertex_layout(descriptor: &mut RenderPipelineDescriptor) {
     descriptor.vertex.buffers = vec![voxel_vertex_layout()];
+}
+
+pub const AO_SHADER_DEF: &str = "VERTEX_COLORS";
+
+pub fn enable_vertex_ao(descriptor: &mut RenderPipelineDescriptor) {
+    define_in(&mut descriptor.vertex.shader_defs);
+    if let Some(fragment) = descriptor.fragment.as_mut() {
+        define_in(&mut fragment.shader_defs);
+    }
+}
+
+fn define_in(shader_defs: &mut Vec<ShaderDefVal>) {
+    let def: ShaderDefVal = AO_SHADER_DEF.into();
+    if !shader_defs.contains(&def) {
+        shader_defs.push(def);
+    }
 }
 
 pub fn voxel_dummy_mesh() -> Mesh {
@@ -234,6 +251,19 @@ mod tests {
         let mut descriptor = RenderPipelineDescriptor::default();
         force_voxel_vertex_layout(&mut descriptor);
         assert_eq!(descriptor.vertex.buffers, vec![voxel_vertex_layout()]);
+    }
+
+    #[test]
+    fn the_pipeline_defines_the_channel_that_carries_vertex_ao() {
+        assert!(VOXEL_RENDER.contains("occlusion = in.color.r"));
+        let def: ShaderDefVal = AO_SHADER_DEF.into();
+        let mut defs: Vec<ShaderDefVal> = vec![];
+        define_in(&mut defs);
+        define_in(&mut defs);
+        assert_eq!(defs.iter().filter(|got| *got == &def).count(), 1);
+        let mut descriptor = RenderPipelineDescriptor::default();
+        enable_vertex_ao(&mut descriptor);
+        assert!(descriptor.vertex.shader_defs.contains(&def));
     }
 
     #[test]

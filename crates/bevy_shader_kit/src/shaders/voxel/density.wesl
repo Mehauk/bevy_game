@@ -13,6 +13,7 @@ const DENSITY_CAVE_FREQUENCY: f32 = 0.025;
 const DENSITY_CAVE_THRESHOLD: f32 = 0.2;
 const DENSITY_CAVE_WIDTH: f32 = 0.35;
 const DENSITY_CAVE_GAIN: f32 = 8.0;
+const DENSITY_CAVE_DEPTH: f32 = 6.0;
 const DENSITY_FLAT_SPOT_BLEND: f32 = 0.9;
 const DENSITY_RIDGE_BROAD_WEIGHT: f32 = 0.6666667;
 const DENSITY_RIDGE_NARROW_WEIGHT: f32 = 0.3333333;
@@ -50,13 +51,15 @@ fn density_cave_carve(
     v3: texture_3d<f32>,
     warped: vec3<f32>,
     volumetric: f32,
+    depth: f32,
 ) -> f32 {
     if (volumetric <= DENSITY_CAVE_THRESHOLD) {
         return 0.0;
     }
     let vein = ridged_3d(v3, v0, warped * DENSITY_CAVE_FREQUENCY);
     let carved = smoothstep(1.0 - DENSITY_CAVE_WIDTH, 1.0, vein);
-    return carved * (volumetric - DENSITY_CAVE_THRESHOLD) * DENSITY_CAVE_GAIN;
+    let crust = smoothstep(0.0, DENSITY_CAVE_DEPTH, depth);
+    return carved * (volumetric - DENSITY_CAVE_THRESHOLD) * DENSITY_CAVE_GAIN * crust;
 }
 
 fn density_warp(
@@ -124,7 +127,7 @@ fn density_full(
     let detail = fbm_9_octaves(v0, v1, v2, v3, warped) * control.g * control.a;
     var density = plane + detail;
     density += density_floor_fill(ws.y, hard_floor_y);
-    density -= density_cave_carve(v0, v1, v2, v3, warped, control.a);
+    density -= density_cave_carve(v0, v1, v2, v3, warped, control.a, base_height - ws.y);
     return density;
 }
 
@@ -173,7 +176,7 @@ fn density_probe(
     let detail = fbm_9_octaves(v0, v1, v2, v3, warped) * control.g * control.a;
     var density = plane + detail;
     density += density_floor_fill(ws.y, hard_floor_y);
-    let carve = density_cave_carve(v0, v1, v2, v3, warped, control.a);
+    let carve = density_cave_carve(v0, v1, v2, v3, warped, control.a, base_height - ws.y);
     let solid = density_flattened(flat_spots, flat_spot_count, ws, relief, density - carve);
     return vec2<f32>(solid, carve);
 }

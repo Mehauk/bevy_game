@@ -13,6 +13,7 @@ pub const CAVE_FREQUENCY: f32 = 0.025;
 pub const CAVE_THRESHOLD: f32 = 0.2;
 pub const CAVE_WIDTH: f32 = 0.35;
 pub const CAVE_GAIN: f32 = 8.0;
+pub const CAVE_DEPTH: f32 = 6.0;
 pub const FLAT_SPOT_BLEND: f32 = 0.9;
 pub const RIDGE_MIX: [f32; 2] = [2.0 / 3.0, 1.0 / 3.0];
 
@@ -36,11 +37,12 @@ pub fn ridged_vein(broad: f32, narrow: f32) -> f32 {
     1.0 - (broad.abs() * RIDGE_MIX[0] + narrow.abs() * RIDGE_MIX[1])
 }
 
-pub fn cave_carve(vein: f32, volumetric: f32) -> f32 {
+pub fn cave_carve(vein: f32, volumetric: f32, depth: f32) -> f32 {
     if volumetric <= CAVE_THRESHOLD {
         return 0.0;
     }
-    smoothstep(1.0 - CAVE_WIDTH, 1.0, vein) * (volumetric - CAVE_THRESHOLD) * CAVE_GAIN
+    let crust = smoothstep(0.0, CAVE_DEPTH, depth);
+    smoothstep(1.0 - CAVE_WIDTH, 1.0, vein) * (volumetric - CAVE_THRESHOLD) * CAVE_GAIN * crust
 }
 
 pub fn warp_offset(low: Vec3A, medium: Vec3A, warp: f32) -> Vec3A {
@@ -70,6 +72,7 @@ mod tests {
             ("DENSITY_CAVE_THRESHOLD", CAVE_THRESHOLD),
             ("DENSITY_CAVE_WIDTH", CAVE_WIDTH),
             ("DENSITY_CAVE_GAIN", CAVE_GAIN),
+            ("DENSITY_CAVE_DEPTH", CAVE_DEPTH),
             ("DENSITY_FLAT_SPOT_BLEND", FLAT_SPOT_BLEND),
             ("DENSITY_RIDGE_BROAD_WEIGHT", RIDGE_MIX[0]),
             ("DENSITY_RIDGE_NARROW_WEIGHT", RIDGE_MIX[1]),
@@ -138,11 +141,13 @@ mod tests {
 
     #[test]
     fn caves_carve_only_inside_volumetric_ground() {
-        assert_eq!(cave_carve(1.0, CAVE_THRESHOLD), 0.0);
-        assert_eq!(cave_carve(1.0, 0.0), 0.0);
-        assert_eq!(cave_carve(0.0, 1.0), 0.0, "a vein far from the ridge carves nothing");
-        let weak = cave_carve(1.0, CAVE_THRESHOLD + 0.05);
-        let strong = cave_carve(1.0, 1.0);
+        let deep = CAVE_DEPTH * 4.0;
+        assert_eq!(cave_carve(1.0, CAVE_THRESHOLD, deep), 0.0);
+        assert_eq!(cave_carve(1.0, 0.0, deep), 0.0);
+        assert_eq!(cave_carve(0.0, 1.0, deep), 0.0, "a vein far from the ridge carves nothing");
+        assert_eq!(cave_carve(1.0, 1.0, 0.0), 0.0, "the surface crust must stay solid");
+        let weak = cave_carve(1.0, CAVE_THRESHOLD + 0.05, deep);
+        let strong = cave_carve(1.0, 1.0, deep);
         assert!(strong > weak, "more volumetric ground must carve deeper");
         assert!(
             strong > 5.0,

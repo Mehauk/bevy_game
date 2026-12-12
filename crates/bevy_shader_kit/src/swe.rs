@@ -238,6 +238,17 @@ mod tests {
     }
 
     #[test]
+    fn the_shaders_mirror_the_grid_algebra() {
+        let walls = include_str!("shaders/water/swe_boundaries.wesl");
+        assert!(walls.contains("terrain_left > terrain_right + depth_right"));
+        let height = include_str!("shaders/water/swe_height.wesl");
+        assert!(height.contains("if (velocity <= 0.0)"));
+        assert!(height.contains("east - west + north - south"));
+        let velocity = include_str!("shaders/water/swe_velocity.wesl");
+        assert!(velocity.contains("swe.gravity * swe.time_step / swe.texel"));
+    }
+
+    #[test]
     fn a_pile_settles_flat() {
         let mut grid = SWEGrid::new(16, 16, SWEParams::default());
         grid.depth = vec![0.5; 256];

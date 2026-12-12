@@ -198,6 +198,9 @@ fn every_self_contained_entry_point_validates_as_wgsl() {
         "water/subd_sort",
         "water/screen_space_grid",
         "water/lbm_swe",
+        "water/swe_boundaries",
+        "water/swe_height",
+        "water/swe_velocity",
     ] {
         assert!(
             checked.iter().any(|name| name == expected),

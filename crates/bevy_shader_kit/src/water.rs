@@ -646,6 +646,13 @@ pub type WaterMaterial = ExtendedMaterial<StandardMaterial, WaterMaterialExt>;
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_optics_shader_carries_the_sphere_correction() {
+        let optics = include_str!("shaders/water/optics.wesl");
+        assert!(optics.contains("sqrt(max(f * f - g, 0.0)) - f"));
+        assert!(optics.contains("ec + view_dir * t"));
+    }
+
     fn key_ext() -> WaterMaterialExt {
         WaterMaterialExt {
             optics: false,

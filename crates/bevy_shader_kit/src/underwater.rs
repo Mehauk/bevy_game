@@ -28,6 +28,9 @@ pub struct UnderwaterPostProcess {
     pub fft_swell_height: f32,
     pub fft_on: f32,
     pub fft_swell_slope: Vec2,
+    pub shaft_gain: f32,
+    pub shaft_anisotropy: f32,
+    pub shaft_range: f32,
     pub meniscus_color: Vec3,
 }
 
@@ -44,6 +47,9 @@ impl Default for UnderwaterPostProcess {
             fft_swell_height: 0.0,
             fft_on: 0.0,
             fft_swell_slope: Vec2::ZERO,
+            shaft_gain: 0.35,
+            shaft_anisotropy: 8.0,
+            shaft_range: 12.0,
             meniscus_color: Vec3::new(0.55, 0.75, 0.72),
         }
     }
@@ -71,7 +77,7 @@ mod tests {
 
     #[test]
     fn uniform_matches_the_shader_layout() {
-        assert_eq!(UnderwaterPostProcess::min_size().get(), 336);
+        assert_eq!(UnderwaterPostProcess::min_size().get(), 352);
     }
 
     #[test]
@@ -88,6 +94,9 @@ mod tests {
             "fft_swell_height:",
             "fft_on:",
             "fft_swell_slope:",
+            "shaft_gain:",
+            "shaft_anisotropy:",
+            "shaft_range:",
             "meniscus_color:",
         ] {
             assert!(

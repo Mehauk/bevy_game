@@ -19,6 +19,9 @@ struct UnderwaterSettings {
     fft_swell_height: f32,
     fft_on: f32,
     fft_swell_slope: vec2<f32>,
+    shaft_gain: f32,
+    shaft_anisotropy: f32,
+    shaft_range: f32,
     meniscus_color: vec3<f32>,
 }
 
@@ -108,13 +111,16 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let phase_value = schlick_phase(settings.optics.phase_g, dot(settings.optics.sun_direction, ray));
     let scatter_depth = max(settings.water_height - (origin.y + ray.y * span * 0.5), 0.0);
     let downwelling = exp(-extinction * scatter_depth);
+    let shaft_dot = pow(max(dot(-ray, settings.optics.sun_direction), 0.0), max(settings.shaft_anisotropy, 1.0));
+    let shaft_depth = max(settings.water_height - origin.y, 0.0);
+    let shafts = shaft_dot * exp(-shaft_depth / max(settings.shaft_range, 0.1)) * settings.shaft_gain;
     let in_scatter = beer_lambert_in_scatter(
         settings.optics.scattering,
         settings.optics.absorption,
         span,
         settings.optics.sun_illuminance * downwelling,
         settings.optics.ambient_illuminance * downwelling,
-        phase_value,
+        phase_value + shafts,
         0.0,
     );
 

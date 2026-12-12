@@ -46,6 +46,14 @@ fn sky_reflection(view_dir: vec3<f32>, normal: vec3<f32>, optics: WaterOptics) -
     return sky * fresnel_schlick(WATER_F0, max(dot(normal, view_dir), 0.0)) * damp;
 }
 
+fn sphere_corrected_eye(eye: vec3<f32>, center: vec3<f32>, radius: f32, view_dir: vec3<f32>) -> vec3<f32> {
+    let ec = eye - center;
+    let f = dot(view_dir, ec);
+    let g = dot(ec, ec) - radius * radius;
+    let t = sqrt(max(f * f - g, 0.0)) - f;
+    return ec + view_dir * t;
+}
+
 fn water_internal_fresnel(ndv: f32, cos_t: f32) -> f32 {
     return fresnel_schlick(WATER_F0, min(ndv, cos_t));
 }

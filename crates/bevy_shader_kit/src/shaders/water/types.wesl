@@ -11,7 +11,10 @@ struct WaterParams {
     refraction: f32,
     optics: WaterOptics,
     swell_edge_length: f32,
+    reflection_sphere_on: f32,
     pad0: f32,
+    pad1: f32,
+    reflection_sphere: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)

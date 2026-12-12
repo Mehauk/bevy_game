@@ -54,6 +54,15 @@ fn sphere_corrected_eye(eye: vec3<f32>, center: vec3<f32>, radius: f32, view_dir
     return ec + view_dir * t;
 }
 
+fn reflection_eye(eye: vec3<f32>, surface: vec3<f32>, view_dir: vec3<f32>, sphere: vec4<f32>, enabled: f32) -> vec3<f32> {
+    if (enabled <= 0.5) {
+        return view_dir;
+    }
+    let to_surface = normalize(surface - eye);
+    let corrected = sphere_corrected_eye(eye, sphere.xyz, sphere.w, to_surface) + sphere.xyz;
+    return normalize(corrected - surface);
+}
+
 fn water_internal_fresnel(ndv: f32, cos_t: f32) -> f32 {
     return fresnel_schlick(WATER_F0, min(ndv, cos_t));
 }

@@ -199,7 +199,10 @@ pub struct WaterParams {
     pub refraction: f32,
     pub optics: WaterOptics,
     pub swell_edge_length: f32,
+    pub reflection_sphere_on: f32,
     pub pad0: f32,
+    pub pad1: f32,
+    pub reflection_sphere: Vec4,
 }
 
 impl Default for WaterParams {
@@ -215,7 +218,10 @@ impl Default for WaterParams {
             refraction: 0.35,
             optics: WaterOptics::default(),
             swell_edge_length: 0.0,
+            reflection_sphere_on: 0.0,
             pad0: 0.0,
+            pad1: 0.0,
+            reflection_sphere: Vec4::ZERO,
         }
     }
 }
@@ -651,6 +657,14 @@ mod tests {
         let optics = include_str!("shaders/water/optics.wesl");
         assert!(optics.contains("sqrt(max(f * f - g, 0.0)) - f"));
         assert!(optics.contains("ec + view_dir * t"));
+        assert!(optics.contains("sphere_corrected_eye(eye, sphere.xyz, sphere.w, to_surface) + sphere.xyz"));
+        let water = include_str!("shaders/water/water.wesl");
+        assert!(
+            water.contains(
+                "sky_reflection(reflection_eye(view.camera_position.xyz, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics)"
+            ),
+            "water.wesl must route the reflection through the sphere-corrected eye"
+        );
     }
 
     fn key_ext() -> WaterMaterialExt {
@@ -700,7 +714,7 @@ mod tests {
 
     #[test]
     fn params_uniform_embeds_the_shared_optics() {
-        assert_eq!(WaterParams::min_size().get(), 176);
+        assert_eq!(WaterParams::min_size().get(), 192);
         let source = include_str!("shaders/water/types.wesl");
         assert!(source.contains("optics: WaterOptics,"));
     }
@@ -1022,7 +1036,7 @@ mod tests {
     fn params_carry_the_refraction_strength() {
         let source = include_str!("shaders/water/types.wesl");
         assert!(source.contains("refraction: f32,"));
-        assert_eq!(WaterParams::min_size().get(), 176);
+        assert_eq!(WaterParams::min_size().get(), 192);
     }
 
     #[test]

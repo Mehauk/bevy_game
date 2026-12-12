@@ -18,7 +18,7 @@ import package::shaders::water::flood::{flood_depth_at, flood_fade};
 import package::shaders::water::foam::{
     apply_foam_roughness, blend_foam_color, body_contact_mask, foam_noise_mask, foam_surface_tint, foam_web, shore_edge_mask, shore_foam_lip,
 };
-import package::shaders::water::optics::{sky_reflection, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
+import package::shaders::water::optics::{sky_reflection, reflection_eye, underwater_reflection, water_internal_fresnel, water_volume_in_scatter};
 import package::shaders::water::refract::{refracted_probe, refracted_uv};
 import package::shaders::water::ripples::{ripple_foam_edge, ripple_slope};
 import package::shaders::water::terrain::{terrain_gradient_at, terrain_height_at, terrain_spill_at};
@@ -207,7 +207,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     }
 
     if (front) {
-        let sky = sky_reflection(pbr_input.V, pbr_input.N, water.optics);
+        let sky = sky_reflection(reflection_eye(view.camera_position.xyz, ctx.p, pbr_input.V, water.reflection_sphere, water.reflection_sphere_on), pbr_input.N, water.optics);
         out.color = vec4<f32>(out.color.rgb + view.exposure * sky * edge_fade * (1.0 - ctx.foam), out.color.a);
     }
 

@@ -14,6 +14,7 @@ pub mod compose;
 pub(crate) mod compute;
 pub mod debug;
 pub mod discovery;
+pub mod gpu_fft;
 pub mod grid;
 pub mod height_capture;
 pub mod hex_tiling;

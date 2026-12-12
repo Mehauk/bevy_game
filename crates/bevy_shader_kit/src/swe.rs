@@ -445,6 +445,128 @@ fn swe_integrate_height_blocked(grid: &mut SWEGrid, rain: &[f32], particles: &SW
     grid.depth = next;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FoamParams {
+    pub trap_min: f32,
+    pub trap_max: f32,
+    pub trap_scale: f32,
+    pub steep_min: f32,
+    pub steep_max: f32,
+    pub steep_scale: f32,
+    pub diffusion: f32,
+    pub dissipation: f32,
+}
+
+impl Default for FoamParams {
+    fn default() -> Self {
+        Self {
+            trap_min: 0.5,
+            trap_max: 2.0,
+            trap_scale: 0.5,
+            steep_min: 0.25,
+            steep_max: 1.5,
+            steep_scale: 0.5,
+            diffusion: 0.2,
+            dissipation: 0.01,
+        }
+    }
+}
+
+pub fn foam_clamping_func(intensity: f32, minimum: f32, maximum: f32) -> f32 {
+    (maximum.min(intensity) - minimum.min(intensity)) / (maximum - minimum)
+}
+
+fn clamped(grid: &SWEGrid, x: i32, y: i32) -> usize {
+    let cx = x.clamp(0, grid.width as i32 - 1) as usize;
+    let cy = y.clamp(0, grid.height as i32 - 1) as usize;
+    grid.index(cx, cy)
+}
+
+pub fn foam_generate(grid: &SWEGrid, foam: &[f32], params: &FoamParams) -> Vec<f32> {
+    let over_dx = 1.0 / grid.params.texel;
+    let mut next = foam.to_vec();
+    for y in 0..grid.height {
+        for x in 0..grid.width {
+            let cell = grid.index(x, y);
+            let flow = grid.velocity[cell];
+            let shear = (grid.velocity[clamped(grid, x as i32, y as i32 + 1)].x - flow.x)
+                + (grid.velocity[clamped(grid, x as i32 + 1, y as i32)].y - flow.y);
+            let trap = foam_clamping_func(shear.abs(), params.trap_min, params.trap_max)
+                * params.trap_scale;
+            let eta = |x: i32, y: i32| grid.depth[clamped(grid, x, y)] + grid.terrain[clamped(grid, x, y)];
+            let eta11 = eta(x as i32, y as i32);
+            let eta01 = eta(x as i32 - 1, y as i32);
+            let eta10 = eta(x as i32, y as i32 - 1);
+            let eta21 = eta(x as i32 + 1, y as i32);
+            let eta12 = eta(x as i32, y as i32 + 1);
+            let mut grad_x = eta11 - eta01;
+            if (eta21 - eta11).abs() > (eta11 - eta01).abs() {
+                grad_x = eta21 - eta11;
+            }
+            let mut grad_y = eta11 - eta10;
+            if (eta12 - eta11).abs() > (eta11 - eta10).abs() {
+                grad_y = eta12 - eta11;
+            }
+            let steep = foam_clamping_func(
+                vec2(over_dx * grad_x, over_dx * grad_y).length(),
+                params.steep_min,
+                params.steep_max,
+            ) * params.steep_scale;
+            next[cell] = (foam[cell] + trap + steep).clamp(0.0, 1.0);
+        }
+    }
+    next
+}
+
+pub fn foam_diffuse(grid: &SWEGrid, foam: &[f32], params: &FoamParams) -> Vec<f32> {
+    let mut next = foam.to_vec();
+    for y in 0..grid.height {
+        for x in 0..grid.width {
+            let cell = grid.index(x, y);
+            let value = foam[cell];
+            let west = foam[clamped(grid, x as i32 - 1, y as i32)];
+            let east = foam[clamped(grid, x as i32 + 1, y as i32)];
+            let south = foam[clamped(grid, x as i32, y as i32 - 1)];
+            let north = foam[clamped(grid, x as i32, y as i32 + 1)];
+            let laplacian = west + east + south + north - 4.0 * value;
+            next[cell] =
+                (value + params.diffusion * laplacian - params.dissipation * value).clamp(0.0, 1.0);
+        }
+    }
+    next
+}
+
+fn foam_sample(grid: &SWEGrid, foam: &[f32], p: Vec2) -> f32 {
+    let x0 = p.x.floor();
+    let y0 = p.y.floor();
+    let fx = p.x - x0;
+    let fy = p.y - y0;
+    let a = foam[clamped(grid, x0 as i32, y0 as i32)];
+    let b = foam[clamped(grid, x0 as i32 + 1, y0 as i32)];
+    let c = foam[clamped(grid, x0 as i32, y0 as i32 + 1)];
+    let d = foam[clamped(grid, x0 as i32 + 1, y0 as i32 + 1)];
+    (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy
+}
+
+pub fn foam_advect(grid: &SWEGrid, foam: &[f32]) -> Vec<f32> {
+    let scale = grid.params.time_step / grid.params.texel;
+    let mut next = foam.to_vec();
+    for y in 0..grid.height {
+        for x in 0..grid.width {
+            let cell = grid.index(x, y);
+            let back = vec2(x as f32, y as f32) - scale * grid.velocity[cell];
+            next[cell] = foam_sample(grid, foam, back);
+        }
+    }
+    next
+}
+
+pub fn foam_step(grid: &SWEGrid, foam: &mut Vec<f32>, params: &FoamParams) {
+    let generated = foam_generate(grid, foam, params);
+    let diffused = foam_diffuse(grid, &generated, params);
+    *foam = foam_advect(grid, &diffused);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,6 +646,67 @@ mod tests {
         assert!(particles.contains("swe_debt[face] + flux - f32(count) * sim.particle_volume"));
         assert!(particles.contains("sim.particle_volume * SWE_FIXED_SCALE"));
         assert!(particles.contains("depth * area + pool_h"));
+        let foam = include_str!("shaders/water/foam_sim.wesl");
+        assert!(foam.contains("(min(maximum, intensity) - min(minimum, intensity)) / (maximum - minimum)"));
+        assert!(foam.contains("abs(eta21 - eta11) > abs(eta11 - eta01)"));
+        assert!(foam.contains("west + east + south + north - 4.0 * value"));
+    }
+
+    #[test]
+    fn a_steep_wave_front_generates_foam() {
+        let mut grid = SWEGrid::new(32, 8, SWEParams::default());
+        grid.depth = vec![0.5; 256];
+        for y in 0..8 {
+            for x in 16..32 {
+                let cell = grid.index(x, y);
+                grid.depth[cell] = 1.0;
+            }
+        }
+        let foam = vec![0.0; 256];
+        let generated = foam_generate(&grid, &foam, &FoamParams::default());
+        assert!(generated[grid.index(15, 4)] > 0.0, "the west side of the front foams");
+        assert!(generated[grid.index(16, 4)] > 0.0, "the east side of the front foams");
+        assert_eq!(generated[grid.index(5, 4)], 0.0, "flat water does not foam");
+    }
+
+    #[test]
+    fn foam_advects_with_the_flow() {
+        let mut grid = SWEGrid::new(32, 8, SWEParams::default());
+        grid.velocity = vec![vec2(1.0, 0.0); 256];
+        let mut foam = vec![0.0; 256];
+        foam[grid.index(10, 4)] = 1.0;
+        for _ in 0..60 {
+            foam = foam_advect(&grid, &foam);
+        }
+        assert!(foam[grid.index(11, 4)] > 0.3, "the blob rides the current: {}", foam[grid.index(11, 4)]);
+        assert!(foam[grid.index(11, 4)] > foam[grid.index(9, 4)]);
+    }
+
+    #[test]
+    fn foam_diffuses_and_dissipates() {
+        let grid = SWEGrid::new(16, 16, SWEParams::default());
+        let mut foam = vec![0.0; 256];
+        foam[grid.index(8, 8)] = 1.0;
+        let spread = foam_diffuse(
+            &grid,
+            &foam,
+            &FoamParams {
+                dissipation: 0.0,
+                ..default()
+            },
+        );
+        assert!(spread[grid.index(7, 8)] > 0.0, "foam spreads to neighbours");
+        assert!(spread[grid.index(8, 8)] < 1.0);
+        let decayed = foam_diffuse(
+            &grid,
+            &foam,
+            &FoamParams {
+                diffusion: 0.0,
+                dissipation: 0.5,
+                ..default()
+            },
+        );
+        assert!((decayed[grid.index(8, 8)] - 0.5).abs() < 1.0e-5);
     }
 
     #[test]

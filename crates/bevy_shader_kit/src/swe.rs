@@ -517,6 +517,13 @@ mod tests {
         assert!(height.contains("east - west + north - south"));
         let velocity = include_str!("shaders/water/swe_velocity.wesl");
         assert!(velocity.contains("swe.gravity * swe.time_step / swe.texel"));
+        assert!(height.contains("swe_wf_x[cell + 1u] == 0u"));
+        assert!(height.contains("swe_wf_y[cell] == 0u"));
+        let particles = include_str!("shaders/water/swe_particles.wesl");
+        assert!(particles.contains("min(flux, up_depth * sim.texel * sim.texel)"));
+        assert!(particles.contains("swe_debt[face] + flux - f32(count) * sim.particle_volume"));
+        assert!(particles.contains("sim.particle_volume * SWE_FIXED_SCALE"));
+        assert!(particles.contains("depth * area + pool_h"));
     }
 
     #[test]

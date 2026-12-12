@@ -28,6 +28,12 @@ var<storage, read> swe_walls: array<u32>;
 var swe_rain: texture_2d<f32>;
 
 @group(0) @binding(5)
+var<storage, read> swe_wf_x: array<u32>;
+
+@group(0) @binding(6)
+var<storage, read> swe_wf_y: array<u32>;
+
+@group(0) @binding(7)
 var swe_depth_out: texture_storage_2d<r32float, write>;
 
 fn swe_upwind(velocity: f32, downstream: f32, here: f32) -> f32 {
@@ -52,22 +58,22 @@ fn swe_height(@builtin(global_invocation_id) gid: vec3<u32>) {
     var west = 0.0;
     var north = 0.0;
     var south = 0.0;
-    if (gid.x + 1u < swe.width && (swe_walls[cell + 1u] & SWE_WALL_X) == 0u) {
+    if (gid.x + 1u < swe.width && (swe_walls[cell + 1u] & SWE_WALL_X) == 0u && swe_wf_x[cell + 1u] == 0u) {
         let face = vec2<i32>(gx + 1, gy);
         let u = textureLoad(swe_velocity, face, 0).x;
         east = u * swe_upwind(u, textureLoad(swe_depth, face, 0).x, here);
     }
-    if (gid.x > 0u && (mask & SWE_WALL_X) == 0u) {
+    if (gid.x > 0u && (mask & SWE_WALL_X) == 0u && swe_wf_x[cell] == 0u) {
         let face = vec2<i32>(gx - 1, gy);
         let u = textureLoad(swe_velocity, here_xy, 0).x;
         west = u * swe_upwind(u, here, textureLoad(swe_depth, face, 0).x);
     }
-    if (gid.y + 1u < swe.height && (swe_walls[cell + swe.width] & SWE_WALL_Y) == 0u) {
+    if (gid.y + 1u < swe.height && (swe_walls[cell + swe.width] & SWE_WALL_Y) == 0u && swe_wf_y[cell + swe.width] == 0u) {
         let face = vec2<i32>(gx, gy + 1);
         let v = textureLoad(swe_velocity, face, 0).y;
         north = v * swe_upwind(v, textureLoad(swe_depth, face, 0).x, here);
     }
-    if (gid.y > 0u && (mask & SWE_WALL_Y) == 0u) {
+    if (gid.y > 0u && (mask & SWE_WALL_Y) == 0u && swe_wf_y[cell] == 0u) {
         let face = vec2<i32>(gx, gy - 1);
         let v = textureLoad(swe_velocity, here_xy, 0).y;
         south = v * swe_upwind(v, here, textureLoad(swe_depth, face, 0).x);

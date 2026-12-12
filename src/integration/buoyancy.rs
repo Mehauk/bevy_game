@@ -1,8 +1,8 @@
 use avian3d::prelude::{Position, Rotation};
 use bevy::prelude::*;
 use world_water::SeaState;
+use world_water::boat::{Boat, BoatFleet, hull_probes};
 
-use crate::boat::{Boat, BoatFleet, hull_probes};
 use crate::buoyancy::{
     Buoyant, BuoyancyProbe, BuoyancySystems, BuoyancyWaterSamples, HullRide, WaterPointSample,
 };

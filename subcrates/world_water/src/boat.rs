@@ -3,10 +3,6 @@ use std::f32::consts::TAU;
 use bevy::prelude::*;
 use bevy_splines::{SampledSpline, SplineSpec};
 
-use crate::utils::registry::commands::{
-    CommandAppExt, CommandArgs, CommandOutput, arg_f32, command,
-};
-
 pub const MODEL_SCALE: f32 = 0.35;
 pub const HULL_LENGTH: f32 = 14.0;
 pub const HULL_BEAM: f32 = 3.4;
@@ -24,7 +20,10 @@ pub enum BoatSystems {
 
 impl Plugin for BoatPlugin {
     fn build(&self, app: &mut App) {
-        register(app);
+        app.init_resource::<BoatFleet>()
+            .insert_resource(PatrolRoute::circuit())
+            .add_systems(Startup, spawn_fleet)
+            .add_systems(Update, sail_fleet.in_set(BoatSystems::Sail));
     }
 }
 
@@ -85,16 +84,6 @@ pub fn hull_probes() -> [Vec3; 5] {
     ]
 }
 
-pub(super) fn register(app: &mut App) {
-    app.init_resource::<BoatFleet>()
-        .insert_resource(PatrolRoute::circuit())
-        .add_systems(Startup, spawn_fleet)
-        .add_systems(Update, sail_fleet.in_set(BoatSystems::Sail));
-
-    command!(app, "Toggle the circling ship", toggle_boat);
-    command!(app, "Set the circling ship speed", set_boat_speed);
-}
-
 fn spawn_fleet(mut commands: Commands, asset_server: Res<AssetServer>, route: Res<PatrolRoute>) {
     let scene = asset_server.load(
         GltfAssetLabel::Scene(0).from_asset("models/ship_pinnace/ship_pinnace_1k.gltf"),
@@ -138,32 +127,6 @@ fn sail_fleet(
         transform.translation.z = boat.position.y;
         transform.rotation = Quat::from_rotation_y(boat.heading);
     }
-}
-
-fn toggle_boat(mut fleet: ResMut<BoatFleet>, mut output: ResMut<CommandOutput>) {
-    fleet.enabled = !fleet.enabled;
-    output.set(format!(
-        "Ship: {}",
-        if fleet.enabled { "sailing" } else { "moored" }
-    ));
-}
-
-fn set_boat_speed(
-    args: Res<CommandArgs>,
-    mut fleet: ResMut<BoatFleet>,
-    mut output: ResMut<CommandOutput>,
-) {
-    let Some(speed) =
-        arg_f32(&args, &mut output, 0, "Usage: set_boat_speed <metres per second>")
-    else {
-        return;
-    };
-    if speed <= 0.0 {
-        output.set("Speed must be positive");
-        return;
-    }
-    fleet.speed = speed;
-    output.set(format!("Ship speed: {speed:.1} m/s"));
 }
 
 #[cfg(test)]

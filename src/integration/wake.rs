@@ -2,8 +2,8 @@ use avian3d::prelude::{LinearVelocity, Position};
 use bevy::prelude::*;
 use bevy_shader_kit::WaterMaterial;
 use world_water::WaterSurface;
+use world_water::boat::{Boat, BoatFleet, BoatSystems, HULL_BEAM, HULL_LENGTH};
 
-use crate::boat::{Boat, BoatFleet, BoatSystems, HULL_BEAM, HULL_LENGTH};
 use crate::character::{CAPSULE_RADIUS, CAPSULE_TOTAL_HEIGHT, Character, SubmersionState};
 use crate::wake::{WakeMotion, WakeRig, WakeStraddle, WakeSystems, WakeTrail, WakeField};
 

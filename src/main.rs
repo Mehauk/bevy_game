@@ -1,4 +1,3 @@
-mod boat;
 mod buoyancy;
 mod camera;
 mod character;
@@ -29,8 +28,8 @@ use bevy_mod_scripting::BMSPlugin;
 use bevy_script_menus::{MenuAssetRoot, MenuConfig, MenuPlugin};
 use bevy_shader_kit::ShaderKitPlugin;
 use world_water::WaterPlugin;
+use world_water::boat::BoatPlugin;
 
-use boat::BoatPlugin;
 use buoyancy::BuoyancyPlugin;
 use camera::CameraPlugin;
 use character::CharacterPlugin;

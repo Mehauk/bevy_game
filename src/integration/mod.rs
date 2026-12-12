@@ -27,6 +27,7 @@ impl WaterProbe<'_> {
 }
 
 mod atmosphere_sea;
+mod boat;
 mod body_foam;
 mod bridges;
 mod buoyancy;
@@ -73,6 +74,7 @@ impl Plugin for IntegrationPlugin {
         );
 
         atmosphere_sea::register(app);
+        boat::register(app);
         body_foam::register(app);
         currents::register(app);
         debug_views::register(app);

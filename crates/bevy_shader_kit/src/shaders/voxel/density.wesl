@@ -5,7 +5,7 @@ import package::shaders::voxel::noise3d::{fbm_6_octaves, fbm_9_octaves, sample_n
 const DENSITY_RELIEF_FLOOR: f32 = 0.25;
 const DENSITY_WARP_LOW_FREQUENCY: f32 = 0.008;
 const DENSITY_WARP_MED_FREQUENCY: f32 = 0.035;
-const DENSITY_WARP_LOW_OFFSET: f32 = 14.0;
+const DENSITY_WARP_LOW_OFFSET: f32 = 20.0;
 const DENSITY_WARP_MED_OFFSET: f32 = 2.5;
 const DENSITY_FLOOR_RAMP: f32 = 3.0;
 const DENSITY_FLOOR_GAIN: f32 = 40.0;

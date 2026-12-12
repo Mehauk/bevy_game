@@ -174,6 +174,277 @@ pub fn swe_total_volume(grid: &SWEGrid) -> f32 {
     grid.depth.iter().sum()
 }
 
+pub const SWE_PARTICLE_CAPACITY: usize = 65536;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SWEParticleParams {
+    pub volume: f32,
+    pub drag: f32,
+    pub gravity: f32,
+    pub step_height: f32,
+}
+
+impl Default for SWEParticleParams {
+    fn default() -> Self {
+        Self {
+            volume: 0.02,
+            drag: 0.1,
+            gravity: 9.81,
+            step_height: 0.25,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SWEParticles {
+    pub params: SWEParticleParams,
+    pub position: Vec<Vec3>,
+    pub velocity: Vec<Vec3>,
+    pub lifetime: Vec<f32>,
+    pub alive: usize,
+    pub waterfall_x: Vec<bool>,
+    pub waterfall_y: Vec<bool>,
+    spawn_debt_x: Vec<f32>,
+    spawn_debt_y: Vec<f32>,
+}
+
+impl SWEParticles {
+    pub fn new(grid: &SWEGrid, params: SWEParticleParams) -> Self {
+        let cells = grid.width * grid.height;
+        Self {
+            params,
+            position: vec![Vec3::ZERO; SWE_PARTICLE_CAPACITY],
+            velocity: vec![Vec3::ZERO; SWE_PARTICLE_CAPACITY],
+            lifetime: vec![-1.0; SWE_PARTICLE_CAPACITY],
+            alive: 0,
+            waterfall_x: vec![false; cells],
+            waterfall_y: vec![false; cells],
+            spawn_debt_x: vec![0.0; cells],
+            spawn_debt_y: vec![0.0; cells],
+        }
+    }
+
+    pub fn active(&self) -> impl Iterator<Item = &Vec3> {
+        self.position[..self.alive].iter()
+    }
+
+    pub fn total_volume(&self) -> f32 {
+        let debt: f32 = self.spawn_debt_x.iter().chain(self.spawn_debt_y.iter()).sum();
+        self.alive as f32 * self.params.volume + debt
+    }
+}
+
+fn spawn_run(
+    particles: &mut SWEParticles,
+    slot_start: usize,
+    count: usize,
+    origin: Vec3,
+    drift: Vec3,
+) {
+    for offset in 0..count {
+        let slot = slot_start + offset;
+        particles.position[slot] = origin;
+        particles.velocity[slot] = drift;
+        particles.lifetime[slot] = 1.0;
+    }
+    particles.alive = slot_start + count;
+}
+
+pub fn swe_create_particles(grid: &mut SWEGrid, particles: &mut SWEParticles) {
+    for cell in 0..grid.width * grid.height {
+        particles.waterfall_x[cell] = false;
+        particles.waterfall_y[cell] = false;
+    }
+    let dt = grid.params.time_step;
+    let texel = grid.params.texel;
+    let volume = particles.params.volume;
+    let step = particles.params.step_height;
+    for y in 0..grid.height {
+        for x in 1..grid.width {
+            let face = grid.index(x, y);
+            if grid.wall_x[face] {
+                continue;
+            }
+            let up = grid.index(x - 1, y);
+            let u = grid.velocity[face].x;
+            let drops = grid.terrain[up] > grid.terrain[face] + step;
+            if !(drops && grid.depth[up] > SWE_WALL_EPSILON && u > 0.0) {
+                continue;
+            }
+            let flux = (u * dt * texel * grid.depth[up]).min(grid.depth[up] * texel * texel);
+            let count = ((particles.spawn_debt_x[face] + flux) / volume) as usize;
+            if particles.alive + count > SWE_PARTICLE_CAPACITY {
+                continue;
+            }
+            particles.waterfall_x[face] = true;
+            grid.depth[up] = (grid.depth[up] - flux / (texel * texel)).max(0.0);
+            particles.spawn_debt_x[face] += flux - count as f32 * volume;
+            let surface = grid.terrain[up] + grid.depth[up];
+            spawn_run(
+                particles,
+                particles.alive,
+                count,
+                vec3(x as f32 * texel, y as f32 * texel, surface),
+                vec3(u, 0.0, 0.0),
+            );
+        }
+    }
+    for y in 1..grid.height {
+        for x in 0..grid.width {
+            let face = grid.index(x, y);
+            if grid.wall_y[face] {
+                continue;
+            }
+            let up = grid.index(x, y - 1);
+            let v = grid.velocity[face].y;
+            let drops = grid.terrain[up] > grid.terrain[face] + step;
+            if !(drops && grid.depth[up] > SWE_WALL_EPSILON && v > 0.0) {
+                continue;
+            }
+            let flux = (v * dt * texel * grid.depth[up]).min(grid.depth[up] * texel * texel);
+            let count = ((particles.spawn_debt_y[face] + flux) / volume) as usize;
+            if particles.alive + count > SWE_PARTICLE_CAPACITY {
+                continue;
+            }
+            particles.waterfall_y[face] = true;
+            grid.depth[up] = (grid.depth[up] - flux / (texel * texel)).max(0.0);
+            particles.spawn_debt_y[face] += flux - count as f32 * volume;
+            let surface = grid.terrain[up] + grid.depth[up];
+            spawn_run(
+                particles,
+                particles.alive,
+                count,
+                vec3(x as f32 * texel, y as f32 * texel, surface),
+                vec3(0.0, v, 0.0),
+            );
+        }
+    }
+}
+
+pub fn swe_advance_particles(grid: &mut SWEGrid, particles: &mut SWEParticles) {
+    let dt = grid.params.time_step;
+    let texel = grid.params.texel;
+    let volume = particles.params.volume;
+    let gravity = particles.params.gravity;
+    let drag = particles.params.drag;
+    let mut pool_u = vec![0.0f32; grid.width * grid.height];
+    let mut pool_v = vec![0.0f32; grid.width * grid.height];
+    let mut pool_h = vec![0.0f32; grid.width * grid.height];
+    for slot in 0..particles.alive {
+        if particles.lifetime[slot] <= 0.0 {
+            continue;
+        }
+        let mut vel = particles.velocity[slot];
+        let speed = vel.length();
+        let coefficient = drag * speed;
+        vel = (vel + vec3(0.0, 0.0, -gravity * dt)) / (1.0 + coefficient * dt);
+        let mut pos = particles.position[slot] + vel * dt;
+        let cx = ((pos.x / texel).floor() as i32).clamp(0, grid.width as i32 - 1) as usize;
+        let cy = ((pos.y / texel).floor() as i32).clamp(0, grid.height as i32 - 1) as usize;
+        let cell = grid.index(cx, cy);
+        let surface = grid.terrain[cell] + grid.depth[cell];
+        if pos.z <= surface {
+            pos.z = surface;
+            particles.lifetime[slot] = -1.0;
+            pool_h[cell] += volume;
+            pool_u[cell] += vel.x * volume;
+            pool_v[cell] += vel.y * volume;
+        }
+        particles.position[slot] = pos;
+        particles.velocity[slot] = vel;
+    }
+    for cell in 0..grid.width * grid.height {
+        if pool_h[cell] <= 0.0 {
+            continue;
+        }
+        let old_depth = grid.depth[cell];
+        let new_depth = old_depth + pool_h[cell] / (texel * texel);
+        grid.depth[cell] = new_depth;
+        let face = grid.velocity[cell];
+        let mass = old_depth * texel * texel + pool_h[cell];
+        if mass > 0.0 {
+            grid.velocity[cell] = vec2(
+                (face.x * old_depth * texel * texel + pool_u[cell]) / mass,
+                (face.y * old_depth * texel * texel + pool_v[cell]) / mass,
+            );
+        }
+    }
+}
+
+pub fn swe_compact_particles(particles: &mut SWEParticles) {
+    let mut keep = 0;
+    for slot in 0..particles.alive {
+        if particles.lifetime[slot] > 0.0 {
+            particles.position.swap(slot, keep);
+            particles.velocity.swap(slot, keep);
+            particles.lifetime.swap(slot, keep);
+            keep += 1;
+        }
+    }
+    particles.alive = keep;
+}
+
+pub fn swe_step_with_particles(grid: &mut SWEGrid, particles: &mut SWEParticles, rain: &[f32]) {
+    swe_compute_walls(grid);
+    swe_create_particles(grid, particles);
+    swe_integrate_height_blocked(grid, rain, particles);
+    swe_apply_pressure(grid);
+    swe_zero_wall_faces(grid);
+    for velocity in &mut grid.velocity {
+        *velocity *= SWE_VELOCITY_DAMPING;
+    }
+    swe_advance_particles(grid, particles);
+}
+
+fn swe_integrate_height_blocked(grid: &mut SWEGrid, rain: &[f32], particles: &SWEParticles) {
+    let scale = grid.params.time_step / grid.params.texel;
+    let mut next = grid.depth.clone();
+    for y in 0..grid.height {
+        for x in 0..grid.width {
+            let cell = grid.index(x, y);
+            let east_open = x + 1 < grid.width
+                && !grid.wall_x[grid.index(x + 1, y)]
+                && !particles.waterfall_x[grid.index(x + 1, y)];
+            let west_open = x > 0 && !grid.wall_x[cell] && !particles.waterfall_x[cell];
+            let north_open = y + 1 < grid.height
+                && !grid.wall_y[grid.index(x, y + 1)]
+                && !particles.waterfall_y[grid.index(x, y + 1)];
+            let south_open = y > 0 && !grid.wall_y[cell] && !particles.waterfall_y[cell];
+            let east = if east_open {
+                let face = grid.index(x + 1, y);
+                grid.velocity[face].x
+                    * upwind(grid.velocity[face].x, grid.depth[face], grid.depth[cell])
+            } else {
+                0.0
+            };
+            let west = if west_open {
+                let face = grid.index(x - 1, y);
+                grid.velocity[cell].x
+                    * upwind(grid.velocity[cell].x, grid.depth[cell], grid.depth[face])
+            } else {
+                0.0
+            };
+            let north = if north_open {
+                let face = grid.index(x, y + 1);
+                grid.velocity[face].y
+                    * upwind(grid.velocity[face].y, grid.depth[face], grid.depth[cell])
+            } else {
+                0.0
+            };
+            let south = if south_open {
+                let face = grid.index(x, y - 1);
+                grid.velocity[cell].y
+                    * upwind(grid.velocity[cell].y, grid.depth[cell], grid.depth[face])
+            } else {
+                0.0
+            };
+            next[cell] =
+                (grid.depth[cell] - scale * (east - west + north - south) + rain[cell]).max(0.0);
+        }
+    }
+    grid.depth = next;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,6 +517,86 @@ mod tests {
         assert!(height.contains("east - west + north - south"));
         let velocity = include_str!("shaders/water/swe_velocity.wesl");
         assert!(velocity.contains("swe.gravity * swe.time_step / swe.texel"));
+    }
+
+    #[test]
+    fn a_waterfall_moves_water_over_the_step() {
+        let mut grid = SWEGrid::new(32, 16, SWEParams::default());
+        for y in 0..16 {
+            for x in 0..32 {
+                let cell = grid.index(x, y);
+                if x < 16 {
+                    grid.terrain[cell] = 1.0;
+                    grid.depth[cell] = 0.5;
+                }
+                if x == 0 || y == 0 || x == 31 || y == 15 {
+                    grid.terrain[cell] += 10.0;
+                    grid.depth[cell] = 0.0;
+                }
+            }
+        }
+        let initial = swe_total_volume(&grid);
+        let mut particles = SWEParticles::new(&grid, SWEParticleParams::default());
+        let rain = vec![0.0; 32 * 16];
+        for step in 0..1200 {
+            swe_step_with_particles(&mut grid, &mut particles, &rain);
+            if step % 5 == 4 {
+                swe_compact_particles(&mut particles);
+            }
+        }
+        let mut basin = 0.0;
+        for y in 1..15 {
+            for x in 17..31 {
+                basin += grid.depth[grid.index(x, y)];
+            }
+        }
+        assert!(basin > 60.0, "the lower pool must fill: {basin}");
+        let total = swe_total_volume(&grid) + particles.total_volume();
+        assert!(
+            ((total - initial) / initial).abs() < 1.0e-3,
+            "volume drifted: {initial} -> {total}"
+        );
+        let momentum = (17..24)
+            .map(|x| grid.velocity[grid.index(x, 8)].x)
+            .fold(0.0f32, f32::max);
+        assert!(momentum > 0.1, "the deposits must carry momentum: {momentum}");
+    }
+
+    #[test]
+    fn deposited_particles_blend_momentum_by_mass() {
+        let mut grid = SWEGrid::new(4, 4, SWEParams::default());
+        grid.depth = vec![1.0; 16];
+        grid.velocity = vec![vec2(1.0, 0.0); 16];
+        let mut particles = SWEParticles::new(
+            &grid,
+            SWEParticleParams {
+                volume: 0.5,
+                drag: 0.0,
+                ..default()
+            },
+        );
+        particles.alive = 1;
+        particles.position[0] = vec3(1.5, 1.5, -1.0);
+        particles.velocity[0] = vec3(3.0, 0.0, 0.0);
+        particles.lifetime[0] = 1.0;
+        swe_advance_particles(&mut grid, &mut particles);
+        let cell = grid.index(1, 1);
+        assert!((grid.depth[cell] - 1.5).abs() < 1.0e-4);
+        assert!((grid.velocity[cell].x - (1.0 + 1.5) / 1.5).abs() < 1.0e-3);
+        assert!(particles.lifetime[0] <= 0.0, "a deposited particle dies");
+    }
+
+    #[test]
+    fn compaction_drops_dead_particles() {
+        let grid = SWEGrid::new(4, 4, SWEParams::default());
+        let mut particles = SWEParticles::new(&grid, SWEParticleParams::default());
+        particles.alive = 3;
+        particles.lifetime[0] = 1.0;
+        particles.lifetime[1] = -1.0;
+        particles.lifetime[2] = 1.0;
+        swe_compact_particles(&mut particles);
+        assert_eq!(particles.alive, 2);
+        assert!(particles.lifetime[..2].iter().all(|l| *l > 0.0));
     }
 
     #[test]

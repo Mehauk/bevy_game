@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use bevy::prelude::{IVec2, Image, UVec2, Vec2, Vec4};
 
 pub const VT_TILE_INNER: u32 = 128;
@@ -346,6 +348,77 @@ impl VirtualAddressTable {
     }
 }
 
+fn tile_key(world: IVec2) -> i64 {
+    ((world.x as i64) << 32) | world.y as u64 as i64
+}
+
+#[derive(Clone, Debug)]
+pub struct SecondaryPageTable {
+    baked: Vec<VatEntry>,
+    grid: u32,
+    runtime: HashMap<i64, VatEntry>,
+    pub blend_band: u32,
+}
+
+impl SecondaryPageTable {
+    pub fn new(baked: Vec<VatEntry>) -> Self {
+        let grid = (baked.len() as f32).sqrt().round() as u32;
+        Self {
+            baked,
+            grid,
+            runtime: HashMap::new(),
+            blend_band: 1,
+        }
+    }
+
+    pub fn publish(&mut self, world: IVec2, entry: VatEntry) {
+        self.runtime.insert(tile_key(world), entry);
+    }
+
+    pub fn revoke(&mut self, world: IVec2) {
+        self.runtime.remove(&tile_key(world));
+    }
+
+    pub fn clear_runtime(&mut self) {
+        self.runtime.clear();
+    }
+
+    pub fn resolve(&self, world: IVec2) -> VatEntry {
+        match self.runtime.get(&tile_key(world)) {
+            Some(entry) => *entry,
+            None => self.baked_at(world),
+        }
+    }
+
+    pub fn baked_at(&self, world: IVec2) -> VatEntry {
+        if self.baked.is_empty() || self.grid == 0 {
+            return VatEntry::EMPTY;
+        }
+        let x = world.x.rem_euclid(self.grid as i32) as usize;
+        let y = world.y.rem_euclid(self.grid as i32) as usize;
+        self.baked[y * self.grid as usize + x]
+    }
+
+    pub fn is_runtime(&self, world: IVec2) -> bool {
+        self.runtime.contains_key(&tile_key(world))
+    }
+
+    pub fn blend_weight(&self, world: IVec2) -> f32 {
+        let band = self.blend_band.max(1) as i32;
+        let mut runtime = 0;
+        let mut total = 0;
+        for dy in -band..=band {
+            for dx in -band..=band {
+                total += 1;
+                if self.is_runtime(world + IVec2::new(dx, dy)) {
+                    runtime += 1;
+                }
+            }
+        }
+        runtime as f32 / total as f32
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,5 +631,40 @@ mod tests {
     fn the_shader_clip_counts_four_dry_taps() {
         let source = include_str!("shaders/water/vt.wesl");
         assert!(source.contains("vt_dry_count(taps.values) == 4u"));
+    }
+
+    #[test]
+    fn the_secondary_table_falls_back_to_baked_pages() {
+        let baked = vec![VatEntry::tile(TileAddr::new(1, 1), 0); 16];
+        let mut table = SecondaryPageTable::new(baked);
+        let baked_entry = VatEntry::tile(TileAddr::new(1, 1), 0);
+        assert_eq!(table.resolve(IVec2::new(3, 3)), baked_entry);
+        let runtime = VatEntry::tile(TileAddr::new(2, 2), 0);
+        table.publish(IVec2::new(3, 3), runtime);
+        assert_eq!(table.resolve(IVec2::new(3, 3)), runtime, "runtime pages shadow the baked ones");
+        table.revoke(IVec2::new(3, 3));
+        assert_eq!(table.resolve(IVec2::new(3, 3)), baked_entry);
+        table.publish(IVec2::new(2, 2), runtime);
+        table.clear_runtime();
+        assert_eq!(
+            table.resolve(IVec2::new(2, 2)),
+            baked_entry,
+            "clearing the runtime layer reverts to baked water everywhere"
+        );
+    }
+
+    #[test]
+    fn the_border_band_blends_runtime_over_baked() {
+        let baked = vec![VatEntry::tile(TileAddr::new(0, 1), 0); 64];
+        let mut table = SecondaryPageTable::new(baked);
+        for y in 4..12 {
+            for x in 4..12 {
+                table.publish(IVec2::new(x, y), VatEntry::tile(TileAddr::new(1, 0), 0));
+            }
+        }
+        assert_eq!(table.blend_weight(IVec2::new(8, 8)), 1.0, "deep inside the runtime domain");
+        assert_eq!(table.blend_weight(IVec2::new(0, 0)), 0.0, "far outside it");
+        let edge = table.blend_weight(IVec2::new(4, 8));
+        assert!(edge > 0.0 && edge < 1.0, "the border tile blends: {edge}");
     }
 }

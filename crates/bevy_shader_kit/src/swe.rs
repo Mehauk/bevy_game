@@ -567,6 +567,18 @@ pub fn foam_step(grid: &SWEGrid, foam: &mut Vec<f32>, params: &FoamParams) {
     *foam = foam_advect(grid, &diffused);
 }
 
+pub fn swe_seed_velocity(grid: &mut SWEGrid, origin: Vec2, flow: &dyn Fn(Vec2) -> Vec2) {
+    let texel = grid.params.texel;
+    for y in 0..grid.height {
+        for x in 0..grid.width {
+            let u = flow(origin + vec2(x as f32 * texel, (y as f32 + 0.5) * texel)).x;
+            let v = flow(origin + vec2((x as f32 + 0.5) * texel, y as f32 * texel)).y;
+            let cell = grid.index(x, y);
+            grid.velocity[cell] = vec2(u, v);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -707,6 +719,26 @@ mod tests {
             },
         );
         assert!((decayed[grid.index(8, 8)] - 0.5).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn the_baked_flow_seeds_the_staggered_velocity() {
+        let mut grid = SWEGrid::new(8, 8, SWEParams::default());
+        grid.depth = vec![0.5; 64];
+        swe_seed_velocity(&mut grid, vec2(10.0, 20.0), &|p| p);
+        assert_eq!(
+            grid.velocity[grid.index(3, 4)],
+            vec2(13.0, 24.0),
+            "u lands on the west face centre and v on the south face centre"
+        );
+        let rain = vec![0.0; 64];
+        for _ in 0..60 {
+            swe_step(&mut grid, &rain);
+        }
+        assert!(
+            grid.velocity.iter().all(|v| v.is_finite()) && grid.depth.iter().all(|d| d.is_finite()),
+            "the seeded field stays finite"
+        );
     }
 
     #[test]

@@ -91,16 +91,8 @@ fn value_noise(seed: u32, x: f32, z: f32) -> f32 {
     let fz = smoothstep01(z - iz);
     let x0 = ix as i32;
     let z0 = iz as i32;
-    let near = crate::utils::math::lerp(
-        unit(seed, x0, z0),
-        unit(seed, x0 + 1, z0),
-        fx,
-    );
-    let far = crate::utils::math::lerp(
-        unit(seed, x0, z0 + 1),
-        unit(seed, x0 + 1, z0 + 1),
-        fx,
-    );
+    let near = crate::utils::math::lerp(unit(seed, x0, z0), unit(seed, x0 + 1, z0), fx);
+    let far = crate::utils::math::lerp(unit(seed, x0, z0 + 1), unit(seed, x0 + 1, z0 + 1), fx);
     crate::utils::math::lerp(near, far, fz)
 }
 
@@ -192,7 +184,8 @@ fn province_field(config: &GeologyConfig, q: Vec2) -> ProvinceField {
     let fault = FAULT_DIP
         * (1.0 - smoothstep(0.0, FAULT_WIDTH, edge))
         * (first_hardness - second_hardness).abs();
-    hardness += first_bedding.dot((q - (base.as_vec2() + Vec2::splat(0.5)) * cell_size) / cell_size);
+    hardness +=
+        first_bedding.dot((q - (base.as_vec2() + Vec2::splat(0.5)) * cell_size) / cell_size);
     ProvinceField { hardness, fault }
 }
 
@@ -377,10 +370,7 @@ fn draw(config: &TectonicConfig, cell: IVec2, salt: u32) -> f32 {
 
 fn cell_mask(config: &TectonicConfig, cell: IVec2) -> f32 {
     let centre = (cell.as_vec2()
-        + Vec2::new(
-            draw(config, cell, 0x2F1A),
-            draw(config, cell, 0x7B19),
-        ))
+        + Vec2::new(draw(config, cell, 0x2F1A), draw(config, cell, 0x7B19)))
         * config.cell;
     land_field(config, centre).mask
 }
@@ -400,10 +390,7 @@ fn massif(config: &TectonicConfig, cell: IVec2) -> Option<Massif> {
         return None;
     }
     let centre = (cell.as_vec2()
-        + Vec2::new(
-            draw(config, cell, 0x2F1A),
-            draw(config, cell, 0x7B19),
-        ))
+        + Vec2::new(draw(config, cell, 0x2F1A), draw(config, cell, 0x7B19)))
         * config.cell;
     if roll < SPINE_SHARE {
         let bearing = std::f32::consts::TAU * draw(config, cell, 0x5C11);
@@ -497,7 +484,11 @@ fn polyline_distance(point: Vec2, from: Vec2, via: Vec2, to: Vec2) -> f32 {
 
 fn radius_wobble(config: &TectonicConfig, point: Vec2) -> f32 {
     let frequency = 1.0 / (config.cell * RADIUS_FREQUENCY);
-    let wobble = value_noise(config.seed ^ 0x2B71, point.x * frequency, point.y * frequency);
+    let wobble = value_noise(
+        config.seed ^ 0x2B71,
+        point.x * frequency,
+        point.y * frequency,
+    );
     1.0 - RADIUS_WOBBLE + 2.0 * RADIUS_WOBBLE * wobble
 }
 
@@ -565,11 +556,7 @@ pub(super) fn tectonic_field(config: &TectonicConfig, point: Vec2) -> TectonicFi
     }
     TectonicField {
         uplift: lift + sink,
-        hardness: if weight > 0.0 {
-            stone / weight
-        } else {
-            0.5
-        },
+        hardness: if weight > 0.0 { stone / weight } else { 0.5 },
         grip,
         spine,
     }
@@ -613,14 +600,11 @@ pub(super) fn hardness_map(
                     let ix = (index % width) as f32;
                     let iz = (index / width) as f32;
                     let p = bounds_min + (Vec2::new(ix, iz) + Vec2::splat(0.5)) * texel;
-                    let q = p
-                        + Vec2::new(
-                            (fbm(config.seed, WARP_OCTAVES, WARP_FREQUENCY, p.x, p.y) - 0.5)
-                                * warp_amp,
-                            (fbm(config.seed ^ 0x3C0C, WARP_OCTAVES, WARP_FREQUENCY, p.x, p.y)
-                                - 0.5)
-                                * warp_amp,
-                        );
+                    let q = p + Vec2::new(
+                        (fbm(config.seed, WARP_OCTAVES, WARP_FREQUENCY, p.x, p.y) - 0.5) * warp_amp,
+                        (fbm(config.seed ^ 0x3C0C, WARP_OCTAVES, WARP_FREQUENCY, p.x, p.y) - 0.5)
+                            * warp_amp,
+                    );
                     let province = province_field(config, q);
                     let mut value = province.hardness;
                     if let Some(tectonic) = tectonics {
@@ -672,7 +656,11 @@ mod tests {
 
     fn grid() -> (UVec2, Vec2, Vec2) {
         let texel = Vec2::splat(2.0);
-        (UVec2::splat(RESOLUTION), -Vec2::splat(RESOLUTION as f32), texel)
+        (
+            UVec2::splat(RESOLUTION),
+            -Vec2::splat(RESOLUTION as f32),
+            texel,
+        )
     }
 
     fn carved(config: &GeologyConfig, heights: &[f32]) -> Vec<f32> {
@@ -690,7 +678,13 @@ mod tests {
             first.iter().all(|value| (0.0..=1.0).contains(value)),
             "hardness must stay in [0, 1]"
         );
-        let other = carved(&GeologyConfig { seed: 8, ..config() }, &heights);
+        let other = carved(
+            &GeologyConfig {
+                seed: 8,
+                ..config()
+            },
+            &heights,
+        );
         assert_ne!(first, other, "a different seed must shift the provinces");
     }
 
@@ -715,7 +709,10 @@ mod tests {
                 }
             }
         }
-        assert!(low_count > 0 && high_count > 0, "the ramp must span both bands");
+        assert!(
+            low_count > 0 && high_count > 0,
+            "the ramp must span both bands"
+        );
         assert!(
             high / high_count as f32 > low / low_count as f32,
             "altitude bias must raise summit hardness"
@@ -725,7 +722,13 @@ mod tests {
     #[test]
     fn warping_bends_the_provincial_borders() {
         let heights = ramp_heights();
-        let straight = carved(&GeologyConfig { warp: 0.0, ..config() }, &heights);
+        let straight = carved(
+            &GeologyConfig {
+                warp: 0.0,
+                ..config()
+            },
+            &heights,
+        );
         let warped = carved(&config(), &heights);
         let differing = straight
             .iter()
@@ -774,7 +777,11 @@ mod tests {
                 })
                 .fold(0.0f32, |acc, height| acc + height)
         };
-        assert_ne!(relief(&first), relief(&other), "a new seed moves the skeleton");
+        assert_ne!(
+            relief(&first),
+            relief(&other),
+            "a new seed moves the skeleton"
+        );
     }
 
     #[test]
@@ -783,7 +790,8 @@ mod tests {
         let mut reached = 0;
         for iz in 0..128u32 {
             for ix in 0..128u32 {
-                let point = Vec2::splat(-250.0) + Vec2::splat(4.0) * Vec2::new(ix as f32, iz as f32);
+                let point =
+                    Vec2::splat(-250.0) + Vec2::splat(4.0) * Vec2::new(ix as f32, iz as f32);
                 let field = tectonic_field(&config, point);
                 assert!(field.uplift.is_finite() && field.grip.is_finite());
                 assert!((0.0..=1.0).contains(&field.grip));
@@ -800,7 +808,10 @@ mod tests {
         let ring: Vec<TectonicField> = (0..64)
             .map(|step| {
                 let angle = step as f32 * 0.31;
-                tectonic_field(&config, Vec2::splat(1.0e6) + Vec2::from_angle(angle) * 900.0)
+                tectonic_field(
+                    &config,
+                    Vec2::splat(1.0e6) + Vec2::from_angle(angle) * 900.0,
+                )
             })
             .collect();
         assert!(
@@ -841,8 +852,14 @@ mod tests {
                 }
             }
         }
-        assert!(highest > 20.0, "a massif crest must lift tens of metres, got {highest}");
-        assert!(lowest < -1.0, "a breach must cut the ground down, got {lowest}");
+        assert!(
+            highest > 20.0,
+            "a massif crest must lift tens of metres, got {highest}"
+        );
+        assert!(
+            lowest < -1.0,
+            "a breach must cut the ground down, got {lowest}"
+        );
         assert!(hard > 0, "some massifs are bare rock");
         assert!(soft > 0, "some breaches are soft ground");
     }
@@ -875,13 +892,18 @@ mod tests {
         let config = tectonics();
         let points: Vec<Vec2> = (0..64)
             .flat_map(|iz| (0..64).map(move |ix| (ix, iz)))
-            .map(|(ix, iz)| Vec2::splat(-250.0) + Vec2::splat(4.0) * Vec2::new(ix as f32, iz as f32))
+            .map(|(ix, iz)| {
+                Vec2::splat(-250.0) + Vec2::splat(4.0) * Vec2::new(ix as f32, iz as f32)
+            })
             .collect();
         let crest = points
             .iter()
             .map(|point| tectonic_field(&config, *point).uplift)
             .fold(f32::NEG_INFINITY, f32::max);
-        assert!(crest > 15.0, "a massif crest must lift tens of metres, got {crest}");
+        assert!(
+            crest > 15.0,
+            "a massif crest must lift tens of metres, got {crest}"
+        );
         let shoulder = points
             .iter()
             .filter(|point| tectonic_field(&config, **point).uplift > crest * 0.75)
@@ -927,18 +949,31 @@ mod tests {
         let mut highest = f32::NEG_INFINITY;
         for iz in 0..64u32 {
             for ix in 0..64u32 {
-                let point = Vec2::splat(-250.0) + Vec2::splat(8.0) * Vec2::new(ix as f32, iz as f32);
+                let point =
+                    Vec2::splat(-250.0) + Vec2::splat(8.0) * Vec2::new(ix as f32, iz as f32);
                 let mask = land_field(&config, point).mask;
                 assert!(mask.is_finite(), "the land mask must stay finite");
                 lowest = lowest.min(mask);
                 highest = highest.max(mask);
             }
         }
-        assert!(lowest < -0.2, "some provinces must be open ocean, got {lowest}");
-        assert!(highest > 0.2, "some provinces must be dry land, got {highest}");
+        assert!(
+            lowest < -0.2,
+            "some provinces must be open ocean, got {lowest}"
+        );
+        assert!(
+            highest > 0.2,
+            "some provinces must be dry land, got {highest}"
+        );
         assert_eq!(land_height(0.0), 0.0, "the shoreline must be continuous");
-        assert!(land_height(1.0) >= 17.0, "dry land must rise tens of metres");
-        assert!(land_height(-1.0) <= -12.0, "the deep sea must fall tens of metres");
+        assert!(
+            land_height(1.0) >= 17.0,
+            "dry land must rise tens of metres"
+        );
+        assert!(
+            land_height(-1.0) <= -12.0,
+            "the deep sea must fall tens of metres"
+        );
     }
 
     #[test]

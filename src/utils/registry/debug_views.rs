@@ -55,7 +55,11 @@ impl DebugViewLayer {
         if let Ok(index) = token.parse::<usize>() {
             return (index < self.modes.len()).then_some(index);
         }
-        if let Some(mode) = self.modes.iter().position(|mode| mode.eq_ignore_ascii_case(token)) {
+        if let Some(mode) = self
+            .modes
+            .iter()
+            .position(|mode| mode.eq_ignore_ascii_case(token))
+        {
             return Some(mode);
         }
         self.aliases
@@ -130,13 +134,9 @@ impl DebugViewRegistry {
         if let Some(layer) = self.get(name) {
             return Some(layer);
         }
-        find_unique_suffix(
-            &self.layers,
-            name,
-            "debug view",
-            "layers",
-            |entry| entry.name.as_str(),
-        )
+        find_unique_suffix(&self.layers, name, "debug view", "layers", |entry| {
+            entry.name.as_str()
+        })
     }
 
     fn index_of(&self, name: &str) -> Option<usize> {
@@ -198,8 +198,11 @@ impl DebugViewRegistry {
 }
 
 pub trait DebugViewAppExt {
-    fn register_debug_view(&mut self, name: impl Into<String>, description: &'static str)
-    -> &mut Self;
+    fn register_debug_view(
+        &mut self,
+        name: impl Into<String>,
+        description: &'static str,
+    ) -> &mut Self;
 
     fn register_debug_view_with_modes(
         &mut self,
@@ -282,7 +285,11 @@ mod tests {
         registry.register("zulu>view".into(), "first");
         registry.register("alpha>view".into(), "second");
         registry.register("zulu>view".into(), "third");
-        let names: Vec<&str> = registry.layers().iter().map(|layer| layer.name.as_str()).collect();
+        let names: Vec<&str> = registry
+            .layers()
+            .iter()
+            .map(|layer| layer.name.as_str())
+            .collect();
         assert_eq!(names, vec!["alpha>view", "zulu>view"]);
         assert_eq!(registry.get("zulu>view").unwrap().description, "third");
     }
@@ -292,7 +299,10 @@ mod tests {
         let registry = registry_with(&["terrain>chunks", "terrain>lod"]);
         assert!(registry.find("terrain>chunks").is_some());
         assert!(registry.find("CHUNKS").is_some());
-        assert!(registry.find("terrain").is_none(), "a namespace segment is not a layer");
+        assert!(
+            registry.find("terrain").is_none(),
+            "a namespace segment is not a layer"
+        );
         assert!(registry.find("missing").is_none());
     }
 
@@ -324,7 +334,10 @@ mod tests {
     #[test]
     fn setting_an_unknown_layer_reports_no_layer() {
         let mut registry = registry_with(&["terrain>chunks"]);
-        assert_eq!(registry.set("nope", "embedded"), Err(ModeError::UnknownLayer));
+        assert_eq!(
+            registry.set("nope", "embedded"),
+            Err(ModeError::UnknownLayer)
+        );
         assert!(registry.cycle("nope").is_none());
     }
 
@@ -359,19 +372,33 @@ mod tests {
         let mut registry = registry_with(&["terrain>chunks"]);
         assert_eq!(registry.set("chunks", "9"), Err(ModeError::InvalidMode));
         assert_eq!(registry.set("chunks", "3"), Err(ModeError::InvalidMode));
-        assert_eq!(registry.mode_index("chunks"), OFF, "a rejected set changes nothing");
+        assert_eq!(
+            registry.mode_index("chunks"),
+            OFF,
+            "a rejected set changes nothing"
+        );
     }
 
     #[test]
     fn a_layer_carries_its_own_mode_list() {
         let mut registry = DebugViewRegistry::default();
         registry.register_with_modes("terrain>analysis".into(), "d", &["off", "r", "g", "b", "a"]);
-        assert_eq!(registry.modes("analysis").unwrap(), &["off", "r", "g", "b", "a"]);
+        assert_eq!(
+            registry.modes("analysis").unwrap(),
+            &["off", "r", "g", "b", "a"]
+        );
         assert_eq!(registry.set("analysis", "b"), Ok(3));
         assert_eq!(registry.mode_name("analysis"), "b");
         assert_eq!(registry.cycle("analysis"), Some(4));
-        assert_eq!(registry.cycle("analysis"), Some(OFF), "cycling wraps the layer's own length");
-        assert_eq!(registry.set("analysis", "embedded"), Err(ModeError::InvalidMode));
+        assert_eq!(
+            registry.cycle("analysis"),
+            Some(OFF),
+            "cycling wraps the layer's own length"
+        );
+        assert_eq!(
+            registry.set("analysis", "embedded"),
+            Err(ModeError::InvalidMode)
+        );
     }
 
     #[test]
@@ -385,18 +412,30 @@ mod tests {
         );
         assert_eq!(registry.set("analysis", "height"), Ok(4));
         assert_eq!(registry.mode_name("analysis"), "height");
-        assert_eq!(registry.set("analysis", "a"), Ok(4), "the channel letter is an alias");
+        assert_eq!(
+            registry.set("analysis", "a"),
+            Ok(4),
+            "the channel letter is an alias"
+        );
         assert_eq!(registry.set("analysis", "curvature"), Ok(1));
         assert_eq!(registry.set("analysis", "r"), Ok(1));
         assert_eq!(registry.set("analysis", "g"), Ok(2));
-        assert_eq!(registry.set("analysis", "bogus"), Err(ModeError::InvalidMode));
+        assert_eq!(
+            registry.set("analysis", "bogus"),
+            Err(ModeError::InvalidMode)
+        );
     }
 
     #[test]
     fn register_debug_view_initializes_the_registry_lazily() {
         let mut app = App::new();
         app.register_debug_view("test>lazy", "d");
-        assert!(app.world().resource::<DebugViewRegistry>().get("test>lazy").is_some());
+        assert!(
+            app.world()
+                .resource::<DebugViewRegistry>()
+                .get("test>lazy")
+                .is_some()
+        );
     }
 
     #[test]
@@ -408,7 +447,10 @@ mod tests {
         let registry = app.world().resource::<DebugViewRegistry>();
         let name = registry.layers()[0].name.as_str();
         assert_eq!(name, "utils>registry>debug_views>tests>sample");
-        assert!(registry.find("sample").is_some(), "the last segment is what the user types");
+        assert!(
+            registry.find("sample").is_some(),
+            "the last segment is what the user types"
+        );
     }
 
     #[test]

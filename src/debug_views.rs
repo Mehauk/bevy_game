@@ -15,7 +15,11 @@ impl Plugin for DebugViewPlugin {
             .add_plugins(MaterialPlugin::<DebugCurtainMaterial>::default());
 
         command!(app, "Set, cycle, or list debug view layers", debug_view);
-        command!(app, "List debug view layers and their modes", list_debug_views);
+        command!(
+            app,
+            "List debug view layers and their modes",
+            list_debug_views
+        );
         debug_info!(app, "Views", debug_view_debug_info);
     }
 }
@@ -27,7 +31,14 @@ fn registry_text(registry: &DebugViewRegistry) -> String {
     registry
         .layers()
         .iter()
-        .map(|layer| format!("{}: {} [{}]", layer.name, layer.mode_name(), layer.modes.join(", ")))
+        .map(|layer| {
+            format!(
+                "{}: {} [{}]",
+                layer.name,
+                layer.mode_name(),
+                layer.modes.join(", ")
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -39,7 +50,11 @@ fn cycle_text(registry: &mut DebugViewRegistry, name: &str) -> String {
     }
 }
 
-fn debug_view(args: Res<CommandArgs>, mut registry: ResMut<DebugViewRegistry>, mut output: ResMut<CommandOutput>) {
+fn debug_view(
+    args: Res<CommandArgs>,
+    mut registry: ResMut<DebugViewRegistry>,
+    mut output: ResMut<CommandOutput>,
+) {
     let lowered: Vec<String> = args.args.iter().map(|arg| arg.to_lowercase()).collect();
     let args: Vec<&str> = lowered.iter().map(String::as_str).collect();
     let text = match args.as_slice() {
@@ -101,14 +116,24 @@ mod tests {
     #[test]
     fn a_layer_can_be_set_by_shorthand_and_mode() {
         let mut app = command_app();
-        assert_eq!(run(&mut app, &["chunks", "1"]).as_deref(), Some("chunks: embedded"));
         assert_eq!(
-            app.world().resource::<DebugViewRegistry>().mode_index("terrain>chunks"),
+            run(&mut app, &["chunks", "1"]).as_deref(),
+            Some("chunks: embedded")
+        );
+        assert_eq!(
+            app.world()
+                .resource::<DebugViewRegistry>()
+                .mode_index("terrain>chunks"),
             1
         );
-        assert_eq!(run(&mut app, &["lod", "2"]).as_deref(), Some("lod: translucent"));
         assert_eq!(
-            app.world().resource::<DebugViewRegistry>().mode_index("terrain>chunks"),
+            run(&mut app, &["lod", "2"]).as_deref(),
+            Some("lod: translucent")
+        );
+        assert_eq!(
+            app.world()
+                .resource::<DebugViewRegistry>()
+                .mode_index("terrain>chunks"),
             0,
             "activating one layer turns the others off"
         );
@@ -117,8 +142,14 @@ mod tests {
     #[test]
     fn cycling_walks_through_the_modes() {
         let mut app = command_app();
-        assert_eq!(run(&mut app, &["chunks"]).as_deref(), Some("chunks: embedded"));
-        assert_eq!(run(&mut app, &["chunks", "cycle"]).as_deref(), Some("chunks: translucent"));
+        assert_eq!(
+            run(&mut app, &["chunks"]).as_deref(),
+            Some("chunks: embedded")
+        );
+        assert_eq!(
+            run(&mut app, &["chunks", "cycle"]).as_deref(),
+            Some("chunks: translucent")
+        );
         assert_eq!(run(&mut app, &["chunks"]).as_deref(), Some("chunks: off"));
     }
 
@@ -127,7 +158,12 @@ mod tests {
         let mut app = command_app();
         run(&mut app, &["lod", "1"]);
         assert_eq!(run(&mut app, &["off"]).as_deref(), Some("debug views: off"));
-        assert!(app.world().resource::<DebugViewRegistry>().active().is_none());
+        assert!(
+            app.world()
+                .resource::<DebugViewRegistry>()
+                .active()
+                .is_none()
+        );
     }
 
     #[test]
@@ -144,9 +180,14 @@ mod tests {
     fn a_custom_layer_lists_its_own_modes() {
         let mut app = command_app();
         app.register_debug_view_with_modes("terrain>analysis", "d", &["off", "r", "g", "b", "a"]);
-        assert_eq!(run(&mut app, &["analysis", "g"]).as_deref(), Some("analysis: g"));
         assert_eq!(
-            app.world().resource::<DebugViewRegistry>().mode_index("terrain>analysis"),
+            run(&mut app, &["analysis", "g"]).as_deref(),
+            Some("analysis: g")
+        );
+        assert_eq!(
+            app.world()
+                .resource::<DebugViewRegistry>()
+                .mode_index("terrain>analysis"),
             2
         );
     }
@@ -164,9 +205,14 @@ mod tests {
             run(&mut app, &["analysis", "height"]).as_deref(),
             Some("analysis: height")
         );
-        assert_eq!(run(&mut app, &["analysis", "a"]).as_deref(), Some("analysis: height"));
         assert_eq!(
-            app.world().resource::<DebugViewRegistry>().mode_index("terrain>analysis"),
+            run(&mut app, &["analysis", "a"]).as_deref(),
+            Some("analysis: height")
+        );
+        assert_eq!(
+            app.world()
+                .resource::<DebugViewRegistry>()
+                .mode_index("terrain>analysis"),
             4
         );
     }
@@ -174,7 +220,11 @@ mod tests {
     #[test]
     fn unknown_names_and_bad_modes_are_reported_not_panicked() {
         let mut app = command_app();
-        assert!(run(&mut app, &["nope", "1"]).unwrap().contains("unknown debug view"));
+        assert!(
+            run(&mut app, &["nope", "1"])
+                .unwrap()
+                .contains("unknown debug view")
+        );
         let bad = run(&mut app, &["chunks", "9"]).unwrap();
         assert!(bad.contains("invalid mode"), "{bad}");
         assert!(bad.contains("off, embedded, translucent"), "{bad}");

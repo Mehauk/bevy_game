@@ -1,5 +1,5 @@
 import bevy_pbr::render::forward_io::FragmentOutput;
-import bevy_shader_kit::shaders::water::types::WaterContext;
+import world_water::shaders::water::types::WaterContext;
 
 fn hook_post_lighting(ctx: ptr<function, WaterContext>, out: ptr<function, FragmentOutput>) {
     let glow = 0.05 + (*ctx).blend * 0.3;

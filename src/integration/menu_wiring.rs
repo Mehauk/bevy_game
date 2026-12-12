@@ -50,9 +50,13 @@ fn wire_menu<A: InputAction<Output = bool> + Send + Sync + 'static>(app: &mut Ap
     let menu_id = spec.id;
 
     if let Some((cmd_name, desc)) = spec.command {
-        app.register_command(cmd_name, desc, move |mut writer: MessageWriter<ToggleMenu>| {
-            writer.write(ToggleMenu(menu_id.to_string()));
-        });
+        app.register_command(
+            cmd_name,
+            desc,
+            move |mut writer: MessageWriter<ToggleMenu>| {
+                writer.write(ToggleMenu(menu_id.to_string()));
+            },
+        );
     }
 
     if !spec.bindings.is_empty() {

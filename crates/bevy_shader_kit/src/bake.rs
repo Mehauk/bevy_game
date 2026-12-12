@@ -402,9 +402,8 @@ fn run_slice(
     pipeline: &ComputePipeline,
 ) {
     let plan = &bake.plans[index];
-    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
-        label: Some(LABEL),
-    });
+    let mut encoder =
+        device.create_command_encoder(&CommandEncoderDescriptor { label: Some(LABEL) });
     {
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
             label: Some(LABEL),
@@ -453,7 +452,13 @@ fn gpu_bake_sdf(
             let Some(target) = images.get(&queued.request.image) else {
                 continue;
             };
-            state.active = Some(begin_bake(&device, &queue, &layout, target, &queued.request));
+            state.active = Some(begin_bake(
+                &device,
+                &queue,
+                &layout,
+                target,
+                &queued.request,
+            ));
         }
         let Some(bake) = state.active.as_ref() else {
             break;
@@ -515,7 +520,11 @@ mod tests {
         );
 
         admit_queued(&mut jobs, &[queued(2, 1)]);
-        assert_eq!(jobs.queued.len(), 2, "an id already admitted stays admitted");
+        assert_eq!(
+            jobs.queued.len(),
+            2,
+            "an id already admitted stays admitted"
+        );
 
         admit_queued(&mut jobs, &[queued(3, 2)]);
         assert_eq!(jobs.queued.len(), 3);

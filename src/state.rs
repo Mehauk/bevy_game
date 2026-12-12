@@ -91,16 +91,15 @@ impl Plugin for StatePlugin {
             .add_systems(OnExit(PlayState::Paused), unpause_simulation)
             .add_systems(OnExit(GameState::InGame), clear_pauses);
 
-        NamespaceBuilder::in_namespace(app.world_mut(), "state")
-            .register(
-                "is_paused",
-                |ctx: FunctionCallContext| -> Result<ScriptValue, InteropError> {
-                    let world = ctx.world()?;
-                    world.with_resource(|play_state: &State<PlayState>| {
-                        ScriptValue::Bool(*play_state.get() == PlayState::Paused)
-                    })
-                },
-            );
+        NamespaceBuilder::in_namespace(app.world_mut(), "state").register(
+            "is_paused",
+            |ctx: FunctionCallContext| -> Result<ScriptValue, InteropError> {
+                let world = ctx.world()?;
+                world.with_resource(|play_state: &State<PlayState>| {
+                    ScriptValue::Bool(*play_state.get() == PlayState::Paused)
+                })
+            },
+        );
     }
 }
 
@@ -149,8 +148,14 @@ mod tests {
     #[test]
     fn default_state_is_in_game_and_running() {
         let app = test_app();
-        assert_eq!(*app.world().resource::<State<GameState>>().get(), GameState::InGame);
-        assert_eq!(*app.world().resource::<State<PlayState>>().get(), PlayState::Running);
+        assert_eq!(
+            *app.world().resource::<State<GameState>>().get(),
+            GameState::InGame
+        );
+        assert_eq!(
+            *app.world().resource::<State<PlayState>>().get(),
+            PlayState::Running
+        );
         assert!(!app.world().resource::<Time<Virtual>>().is_paused());
     }
 
@@ -159,7 +164,10 @@ mod tests {
         let mut t = PauseTracker::default();
         assert!(t.request(Some(menu(1))), "first menu pause pauses");
         assert!(t.request(Some(menu(2))), "a second menu pause stays paused");
-        assert!(!t.release(Some(menu(1))), "releasing one of two keeps it paused");
+        assert!(
+            !t.release(Some(menu(1))),
+            "releasing one of two keeps it paused"
+        );
         assert!(t.release(Some(menu(2))), "releasing the last resumes");
     }
 
@@ -220,7 +228,10 @@ mod tests {
         let mut t = PauseTracker::default();
         assert!(t.request(None), "manual pause pauses");
         assert!(t.request(None), "a second manual pause stays paused");
-        assert!(t.release(None), "manual release resumes regardless of count");
+        assert!(
+            t.release(None),
+            "manual release resumes regardless of count"
+        );
         assert!(!t.is_paused());
     }
 }

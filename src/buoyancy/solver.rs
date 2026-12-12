@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use super::body::{Buoyant, BuoyancyWaterSamples, submerged_fraction};
+use super::body::{BuoyancyWaterSamples, Buoyant, submerged_fraction};
 
 pub(crate) struct BodyFrame {
     pub center: Vec3,
@@ -30,30 +30,24 @@ pub(crate) fn apply_to(
         let swept = frame.velocity + frame.angular_velocity.cross(at - frame.center);
         let share = frame.mass * probe.weight;
         let force = lift(buoyant, probe.weight, fraction, frame, gravity)
-            + drag(buoyant, share * fraction, swept - sample.flow, frame.rotation);
+            + drag(
+                buoyant,
+                share * fraction,
+                swept - sample.flow,
+                frame.rotation,
+            );
         if force != Vec3::ZERO {
             push(at, force);
         }
     }
 }
 
-fn lift(
-    buoyant: &Buoyant,
-    weight: f32,
-    fraction: f32,
-    frame: &BodyFrame,
-    gravity: f32,
-) -> Vec3 {
+fn lift(buoyant: &Buoyant, weight: f32, fraction: f32, frame: &BodyFrame, gravity: f32) -> Vec3 {
     if !buoyant.lift_enabled {
         return Vec3::ZERO;
     }
     Vec3::Y
-        * (frame.mass
-            * gravity
-            * frame.gravity_scale
-            * buoyant.density_ratio
-            * weight
-            * fraction)
+        * (frame.mass * gravity * frame.gravity_scale * buoyant.density_ratio * weight * fraction)
 }
 
 fn drag(buoyant: &Buoyant, mass: f32, relative: Vec3, rotation: Quat) -> Vec3 {
@@ -94,7 +88,11 @@ mod tests {
         }
     }
 
-    fn pushes(buoyant: &Buoyant, samples: &BuoyancyWaterSamples, frame: &BodyFrame) -> Vec<(Vec3, Vec3)> {
+    fn pushes(
+        buoyant: &Buoyant,
+        samples: &BuoyancyWaterSamples,
+        frame: &BodyFrame,
+    ) -> Vec<(Vec3, Vec3)> {
         let mut found = Vec::new();
         apply_to(buoyant, samples, frame, 9.81, |at, force| {
             found.push((at, force));
@@ -112,8 +110,8 @@ mod tests {
 
     #[test]
     fn a_neutrally_buoyant_body_hovers_fully_under() {
-        let buoyant = Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.5, 1.0)])
-            .floating(1.0);
+        let buoyant =
+            Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.5, 1.0)]).floating(1.0);
         let soaked = soaked(10.0, 1);
         let force = pushes(&buoyant, &soaked, &frame(WEIGHT))[0].1;
         let weight = WEIGHT * GRAVITY;
@@ -125,8 +123,8 @@ mod tests {
 
     #[test]
     fn a_light_body_rides_until_the_lift_matches_its_weight() {
-        let buoyant = Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.5, 1.0)])
-            .floating(2.0);
+        let buoyant =
+            Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.5, 1.0)]).floating(2.0);
         let half_in = soaked(0.0, 1);
         let force = pushes(&buoyant, &half_in, &frame(WEIGHT))[0].1;
         assert!(
@@ -140,8 +138,8 @@ mod tests {
 
     #[test]
     fn a_heavy_body_never_lifts_enough_to_float() {
-        let buoyant = Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.5, 1.0)])
-            .floating(0.5);
+        let buoyant =
+            Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.5, 1.0)]).floating(0.5);
         let force = pushes(&buoyant, &soaked(10.0, 1), &frame(WEIGHT))[0].1;
         assert!(force.y < WEIGHT * GRAVITY, "it sinks, just slowly");
         assert!(force.y > 0.0, "and it still feels something");
@@ -149,8 +147,8 @@ mod tests {
 
     #[test]
     fn lift_follows_the_gravity_scale_and_stays_sane_at_zero() {
-        let buoyant = Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.5, 1.0)])
-            .floating(1.5);
+        let buoyant =
+            Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.5, 1.0)]).floating(1.5);
         let soaked = soaked(10.0, 1);
         let mut heavy = frame(WEIGHT);
         heavy.gravity_scale = 3.0;
@@ -174,12 +172,15 @@ mod tests {
 
     #[test]
     fn an_off_centre_probe_rights_the_hull() {
-        let buoyant = Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::X * 1.0, 0.5, 1.0)])
-            .floating(1.0);
+        let buoyant =
+            Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::X * 1.0, 0.5, 1.0)]).floating(1.0);
         let (at, force) = pushes(&buoyant, &soaked(10.0, 1), &frame(WEIGHT))[0];
         assert_eq!(at.x, 1.0, "the lift is applied off to the side");
         assert_eq!(force.x, 0.0);
-        assert!(force.y > 0.0, "so the roll it corrects comes from the lever arm");
+        assert!(
+            force.y > 0.0,
+            "so the roll it corrects comes from the lever arm"
+        );
     }
 
     #[test]
@@ -191,7 +192,10 @@ mod tests {
         assert!(!dragged.is_empty());
         for (_, force) in &dragged {
             assert!(force.x < 0.0, "drag opposes the run");
-            assert!(force.y.abs() < 1e-6, "sideways motion makes no vertical drag");
+            assert!(
+                force.y.abs() < 1e-6,
+                "sideways motion makes no vertical drag"
+            );
         }
 
         let still = pushes(&buoyant, &soaked(10.0, 2), &frame(WEIGHT));
@@ -216,7 +220,11 @@ mod tests {
 
     #[test]
     fn splitting_a_hull_into_more_probes_changes_nothing() {
-        let one = ballasted(Buoyant::with_probes(vec![BuoyancyProbe::new(Vec3::ZERO, 0.45, 1.0)]));
+        let one = ballasted(Buoyant::with_probes(vec![BuoyancyProbe::new(
+            Vec3::ZERO,
+            0.45,
+            1.0,
+        )]));
         let two = ballasted(Buoyant::with_probes(vec![
             BuoyancyProbe::new(Vec3::X, 0.45, 0.5),
             BuoyancyProbe::new(Vec3::NEG_X, 0.45, 0.5),
@@ -287,8 +295,11 @@ mod tests {
 
     #[test]
     fn a_floating_body_settles_on_the_surface() {
-        let buoyant = Buoyant::capsule(0.45, 0.9, 1.7)
-            .with_drag(Vec3::new(0.9, 4.0, 0.9), Vec3::splat(0.15), 3.0);
+        let buoyant = Buoyant::capsule(0.45, 0.9, 1.7).with_drag(
+            Vec3::new(0.9, 4.0, 0.9),
+            Vec3::splat(0.15),
+            3.0,
+        );
         let mass = 0.8;
         let surface = 0.0;
         let mut body = frame(mass);
@@ -353,8 +364,11 @@ mod tests {
 
     #[test]
     fn a_ballasted_body_sinks_to_a_sensible_terminal_speed() {
-        let buoyant = ballasted(Buoyant::capsule(0.45, 0.9, 1.7))
-            .with_drag(Vec3::new(0.9, 4.0, 0.9), Vec3::splat(0.15), 3.0);
+        let buoyant = ballasted(Buoyant::capsule(0.45, 0.9, 1.7)).with_drag(
+            Vec3::new(0.9, 4.0, 0.9),
+            Vec3::splat(0.15),
+            3.0,
+        );
         let mass = 0.8;
         let mut body = frame(mass);
         let mut velocity = 0.0;

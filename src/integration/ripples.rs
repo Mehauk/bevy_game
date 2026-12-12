@@ -1,6 +1,6 @@
 use avian3d::prelude::LinearVelocity;
 use bevy::prelude::*;
-use bevy_shader_kit::WaterMaterial;
+use world_water::WaterMaterial;
 
 use world_water::WaterSurface;
 
@@ -100,7 +100,9 @@ fn toggle_splashes(mut toggle: ResMut<SplashesToggle>, mut output: ResMut<Comman
 }
 
 fn track_water_contact(trigger: On<Add<Character>>, mut commands: Commands) {
-    commands.entity(trigger.entity).insert(WaterContact::default());
+    commands
+        .entity(trigger.entity)
+        .insert(WaterContact::default());
 }
 
 fn emit_character_splashes(
@@ -175,7 +177,9 @@ mod tests {
     #[test]
     fn breaching_out_of_the_water_splashes() {
         let exit = plan_splash(false, true, 5.0, 0.0, 0.0);
-        assert!(matches!(exit, Splash::Exit(v) if (v - (EXIT_BASE + EXIT_GAIN * 5.0)).abs() < 1e-6));
+        assert!(
+            matches!(exit, Splash::Exit(v) if (v - (EXIT_BASE + EXIT_GAIN * 5.0)).abs() < 1e-6)
+        );
     }
 
     #[test]
@@ -195,19 +199,13 @@ mod tests {
         );
     }
 
-    fn swimmer_app(
-        straddling: bool,
-        toggle: SplashesToggle,
-    ) -> (App, Vec<Entity>) {
+    fn swimmer_app(straddling: bool, toggle: SplashesToggle) -> (App, Vec<Entity>) {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<RippleField>()
             .insert_resource(toggle)
             .add_observer(track_water_contact)
-            .add_systems(
-                Update,
-                emit_character_splashes.run_if(splashes_enabled),
-            );
+            .add_systems(Update, emit_character_splashes.run_if(splashes_enabled));
 
         let depth = if straddling { 0.6 } else { 0.0 };
         let spawned = [0.0, 6.0]

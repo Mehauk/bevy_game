@@ -113,7 +113,11 @@ mod tests {
         assert_eq!(debug.cell_values[0], UVec4::new(7 | (9 << 8), 3 << 8, 0, 0));
         assert_eq!(debug.cell_values[1], UVec4::new(11, 0, 0, 0));
         debug.set_cell(0, 200);
-        assert_eq!(debug.cell_values[0].x, 200 | (9 << 8), "a rewrite touches one byte");
+        assert_eq!(
+            debug.cell_values[0].x,
+            200 | (9 << 8),
+            "a rewrite touches one byte"
+        );
         debug.set_cell(MAX_SURFACE_DEBUG_CELLS, 1);
         assert_eq!(
             debug.cell_values.last(),

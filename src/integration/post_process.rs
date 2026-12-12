@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use bevy_shader_kit::UnderwaterPostProcess;
+use world_water::UnderwaterPostProcess;
 
 use world_water::SeaState;
 
@@ -99,11 +99,7 @@ fn mirror_underwater_capture(
     commands.entity(trigger.entity).insert(*underwater);
 }
 
-fn lens_surface_height(
-    probe: &WaterProbe,
-    camera: &GlobalTransform,
-    time: f32,
-) -> Option<f32> {
+fn lens_surface_height(probe: &WaterProbe, camera: &GlobalTransform, time: f32) -> Option<f32> {
     let lens = camera.translation();
     probe.surface(lens.x, lens.z, time)
 }
@@ -166,7 +162,9 @@ fn sync_underwater_post_process(
     if let Ok(mut fog) = fogs.single_mut() {
         let mut wanted = terrain_fog.0.clone();
         wanted.color.set_alpha(wanted.color.alpha() * fog_gain);
-        wanted.directional_light_color.set_alpha(wanted.directional_light_color.alpha() * fog_gain);
+        wanted
+            .directional_light_color
+            .set_alpha(wanted.directional_light_color.alpha() * fog_gain);
         *fog = wanted;
     }
 }
@@ -256,7 +254,10 @@ mod tests {
     #[test]
     fn the_post_process_waterline_is_the_resting_surface() {
         let perched = resting_surface(Some(0.4), 0.25, 0.0);
-        assert!((perched - 0.15).abs() < 1e-6, "the swell rides on the pool surface, not the sea");
+        assert!(
+            (perched - 0.15).abs() < 1e-6,
+            "the swell rides on the pool surface, not the sea"
+        );
         assert_eq!(resting_surface(None, 0.0, -1.5), -1.5);
     }
 

@@ -48,7 +48,8 @@ mod tests {
 
     #[test]
     fn an_added_asset_hands_out_an_index_handle_an_override_cannot_use() {
-        let handle = Assets::<Shader>::default().add(Shader::from_wesl("fn probe() { }", "probe.wesl"));
+        let handle =
+            Assets::<Shader>::default().add(Shader::from_wesl("fn probe() { }", "probe.wesl"));
         assert!(handle.is_strong());
         assert!(!handle.is_uuid());
     }

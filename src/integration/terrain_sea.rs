@@ -1,5 +1,7 @@
 use bevy::prelude::*;
-use bevy_shader_kit::{WaterMaterial, WetSandMaterial, WorldField};
+use bevy_shader_kit::WorldField;
+use world_geology::{WetSandMaterial, WetSandSurface};
+use world_water::WaterMaterial;
 use world_water::{SeaState, SeaViewer, WaterSurface, terrain_field_image};
 
 use crate::camera::MainCamera;
@@ -18,9 +20,30 @@ pub(super) fn register(app: &mut App) {
             sync_terrain_viewer,
             sync_terrain_fields,
             sync_high_water_mark,
+            sync_wetness,
         )
             .chain(),
     );
+}
+
+fn sync_wetness(
+    sea_state: Res<SeaState>,
+    surface: Option<Res<WetSandSurface>>,
+    mut materials: ResMut<Assets<WetSandMaterial>>,
+) {
+    let Some(surface) = surface else {
+        return;
+    };
+    let Some(mut material) = materials.get_mut(&surface.material) else {
+        return;
+    };
+    let enabled = sea_state.wetness_enabled;
+    material.extension.wetness.height = if enabled {
+        sea_state.wetness_height
+    } else {
+        f32::MIN
+    };
+    material.extension.wetness.map_gain = if enabled { 1.0 } else { 0.0 };
 }
 
 fn sync_terrain_viewer(
@@ -39,7 +62,10 @@ fn sync_terrain_viewer(
     if sea_viewer.position != position {
         sea_viewer.position = position;
     }
-    let anchor = characters.iter().next().map(|character| character.translation());
+    let anchor = characters
+        .iter()
+        .next()
+        .map(|character| character.translation());
     if viewer.physics != anchor {
         viewer.physics = anchor;
     }
@@ -102,9 +128,8 @@ fn sync_high_water_mark(
     mut mark: Local<Option<f32>>,
 ) {
     let desired = sea_state.sea_level.max(sea_state.wetness_height) + HIGH_WATER_MARGIN;
-    let seeded = *mark.get_or_insert(
-        sea_state.base_level + sea_state.tide_amplitude + HIGH_WATER_MARGIN,
-    );
+    let seeded =
+        *mark.get_or_insert(sea_state.base_level + sea_state.tide_amplitude + HIGH_WATER_MARGIN);
     let next = if desired > seeded {
         lerp(seeded, desired, MARK_RISE)
     } else {
@@ -126,8 +151,8 @@ fn sync_high_water_mark(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy_shader_kit::WetSandExt;
     use crate::terrain::{Generator, TerrainConfig};
+    use world_geology::WetSandExt;
 
     fn terrain_app() -> App {
         let mut app = App::new();
@@ -220,5 +245,34 @@ mod tests {
             revision,
             "the beach must rise without regenerating the terrain"
         );
+    }
+
+    #[test]
+    fn wetness_off_writes_no_wetness() {
+        let mut materials = Assets::<WetSandMaterial>::default();
+        let handle = materials.add(WetSandMaterial {
+            base: StandardMaterial::default(),
+            extension: WetSandExt::default(),
+        });
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SeaState {
+                wetness_height: 3.0,
+                wetness_enabled: false,
+                ..default()
+            })
+            .insert_resource(WetSandSurface {
+                material: handle.clone(),
+            })
+            .insert_resource(materials)
+            .add_systems(Update, sync_wetness);
+        app.update();
+        let material = app
+            .world()
+            .resource::<Assets<WetSandMaterial>>()
+            .get(&handle)
+            .unwrap();
+        assert_eq!(material.extension.wetness.height, f32::MIN);
+        assert_eq!(material.extension.wetness.map_gain, 0.0);
     }
 }

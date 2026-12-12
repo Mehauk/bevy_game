@@ -16,9 +16,9 @@ use bevy_script_menus::{
     MenuManager, MenuRoot, MenuScriptingPlugin, MenuSystems, broadcast_menu_callback,
 };
 
-use crate::utils::remap_status::RemapStatus;
 use crate::utils::keys::{current_modifier_flags, modifier_map, mouse_button_name};
 use crate::utils::registry::commands::CommandHistory;
+use crate::utils::remap_status::RemapStatus;
 use crate::utils::script::{script_str, script_str_list};
 
 const COPY_FLASH_SECONDS: f32 = 1.2;
@@ -77,15 +77,17 @@ pub(super) fn register(app: &mut App) {
                 .in_set(MenuSystems::UserCallbacks),
         );
 
-    NamespaceBuilder::in_namespace(app.world_mut(), "palette")
-        .register("copy_flash", |ctx: FunctionCallContext| -> Result<(), InteropError> {
+    NamespaceBuilder::in_namespace(app.world_mut(), "palette").register(
+        "copy_flash",
+        |ctx: FunctionCallContext| -> Result<(), InteropError> {
             ctx.world()?
                 .with_resource_mut(|mut flash: Mut<CopyFlash>| {
                     flash.timer.reset();
                     flash.armed = true;
                 })?;
             Ok(())
-        });
+        },
+    );
 }
 
 fn dispatch_copy_flash(
@@ -157,10 +159,7 @@ fn dispatch_modifier_changes(
     pressed.sort();
     pressed.dedup();
 
-    let mut just_pressed: Vec<String> = keys
-        .get_just_pressed()
-        .map(|k| format!("{k:?}"))
-        .collect();
+    let mut just_pressed: Vec<String> = keys.get_just_pressed().map(|k| format!("{k:?}")).collect();
     just_pressed.extend(
         mouse_buttons
             .get_just_pressed()

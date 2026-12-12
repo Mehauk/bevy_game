@@ -1,9 +1,10 @@
 use bevy::prelude::*;
-use bevy_shader_kit::{
-    ClipmapConfig, ClipmapCutout, ClipmapInterior, ClipmapJob, ClipmapLevelParams,
-    ClipmapLevelRoot, ClipmapMaterial, ClipmapMaterialExt, ClipmapProbe, ClipmapUpdateQueue,
-    ClimateLut, TerrainPalettes, WorldField, build_clipmap_meshes, create_clipmap_textures,
-    nested_origin_range, spawn_clipmap_level,
+use bevy_shader_kit::WorldField;
+use crate::{
+    ClipmapConfig, ClipmapCutout, ClipmapInterior, ClipmapJob, ClipmapLevelParams, ClipmapLevelRoot,
+    ClipmapMaterial, ClipmapMaterialExt, ClipmapProbe, ClipmapUpdateQueue, ClimateLut,
+    TerrainPalettes, build_clipmap_meshes, create_clipmap_textures, nested_origin_range,
+    spawn_clipmap_level,
 };
 
 use super::GeologyViewer;
@@ -17,8 +18,10 @@ use crate::{
 const DIRECT_LEVELS_FROM: u32 = 7;
 const RESIDUAL_GAIN: f32 = 0.15;
 const PROBE_INTERVAL: u64 = 4;
+const IDLE_LEVEL_REFRESH_INTERVAL: u64 = 8;
 const ACTIVE_HEIGHT_RULE: f32 = 2.5;
 const SKIRT_DROP_FACTOR: f32 = 2.0;
+const MORPH_SNAP_TEXELS: f32 = 4.0;
 
 pub fn clipmap_config() -> ClipmapConfig {
     ClipmapConfig {
@@ -48,6 +51,10 @@ pub struct ClipmapRig {
 impl ClipmapRig {
     pub fn origin(&self, level: usize) -> IVec2 {
         self.origins[level]
+    }
+
+    pub fn force_refetch(&mut self) {
+        self.primed.fill(false);
     }
 }
 
@@ -135,10 +142,11 @@ fn level_params(
 ) -> ClipmapLevelParams {
     let spacing = config.spacing(level);
     let width = config.transition_width(level);
+    let snap_slack = MORPH_SNAP_TEXELS * spacing;
     ClipmapLevelParams {
         scale_factor: Vec4::new(spacing, spacing, origin_world.x, origin_world.y),
         viewer_pos: viewer,
-        alpha_offset: Vec2::splat((config.span(level) * 0.5 - width).max(0.0)),
+        alpha_offset: Vec2::splat((config.span(level) * 0.5 - width - snap_slack).max(0.0)),
         one_over_width: Vec2::splat(1.0 / width),
         spacing,
         texture_size: config.n as f32,
@@ -266,6 +274,18 @@ pub fn stream_clipmaps(
             Some(coarse) => nested_level_origin(centered, coarse, n),
             None => centered,
         };
+        let idle = level < min_active;
+        if let Ok((_, _, mut visibility)) = scene.get_mut(rig.levels[index]) {
+            visibility.set_if_neq(if idle {
+                Visibility::Hidden
+            } else {
+                Visibility::Visible
+            });
+        }
+        if idle && rig.primed[index] && !rig.frame.is_multiple_of(IDLE_LEVEL_REFRESH_INTERVAL) {
+            coarser = Some(rig.origins[index]);
+            continue;
+        }
         coarser = Some(origin);
         let rects = if rig.primed[index] {
             dirty_rects(rig.origins[index], origin, n)
@@ -292,13 +312,6 @@ pub fn stream_clipmaps(
             root.origin = origin_world;
             root.spacing = spacing;
         }
-        if let Ok((_, _, mut visibility)) = scene.get_mut(rig.levels[index]) {
-            visibility.set_if_neq(if level >= min_active {
-                Visibility::Visible
-            } else {
-                Visibility::Hidden
-            });
-        }
         if let Some(mut material) = materials.get_mut(&rig.materials[index]) {
             let mut params = level_params(&config, level, origin_world, viewer_xz);
             params.debug_tint = if tint.0 { 1.0 } else { 0.0 };
@@ -324,7 +337,7 @@ pub fn stream_clipmaps(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy_shader_kit::hole_bounds;
+    use crate::hole_bounds;
     use std::collections::HashSet;
 
     #[test]
@@ -335,6 +348,21 @@ mod tests {
         let center = origin.as_vec2() + Vec2::splat((CLIPMAP_N - 1) as f32 * 0.5);
         assert!((center.x - 137.0).abs() <= 1.0);
         assert!((center.y + 58.0).abs() <= 1.0);
+    }
+
+    #[test]
+    fn the_nearest_perimeter_vertex_always_blends_completely() {
+        let config = clipmap_config();
+        for level in 0..config.levels {
+            let params = level_params(&config, level, Vec2::ZERO, Vec2::ZERO);
+            let slack = MORPH_SNAP_TEXELS * config.spacing(level);
+            let nearest = config.span(level) * 0.5 - slack;
+            let alpha = ((nearest - params.alpha_offset.x) * params.one_over_width.x).min(1.0);
+            assert!(
+                alpha > 0.999,
+                "level {level} stops blending at the ring edge with alpha {alpha}"
+            );
+        }
     }
 
     #[test]

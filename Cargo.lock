@@ -2247,10 +2247,15 @@ name = "bevy_shader_kit"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "bevy_shader_kit_build",
  "naga",
  "png 0.17.16",
  "wesl",
 ]
+
+[[package]]
+name = "bevy_shader_kit_build"
+version = "0.1.0"
 
 [[package]]
 name = "bevy_shape"
@@ -8179,6 +8184,8 @@ dependencies = [
  "bevy",
  "bevy_brp_extras",
  "bevy_shader_kit",
+ "bevy_shader_kit_build",
+ "png 0.17.16",
 ]
 
 [[package]]
@@ -8194,6 +8201,7 @@ dependencies = [
  "bevy_shader_kit",
  "bevy_splines",
  "toml",
+ "world-geology",
  "world_water",
 ]
 
@@ -8204,6 +8212,7 @@ dependencies = [
  "bevy",
  "bevy_brp_extras",
  "bevy_shader_kit",
+ "bevy_shader_kit_build",
  "bevy_splines",
 ]
 

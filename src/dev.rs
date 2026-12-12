@@ -5,9 +5,7 @@ use bevy::{
 };
 
 use crate::utils::registry::commands::{CommandAppExt, CommandOutput, command};
-use crate::utils::registry::debug_info::{
-    DebugInfoEnabled, DebugInfoSnapshot, DebugInfoSystems,
-};
+use crate::utils::registry::debug_info::{DebugInfoEnabled, DebugInfoSnapshot, DebugInfoSystems};
 
 #[derive(Resource)]
 pub struct DebugOverlayConfig {
@@ -68,10 +66,7 @@ pub(crate) fn toggle_fps_overlay(mut config: ResMut<FpsOverlayConfig>) {
     config.frame_time_graph_config.enabled = config.enabled;
 }
 
-fn toggle_debug_overlay(
-    mut config: ResMut<DebugOverlayConfig>,
-    mut output: ResMut<CommandOutput>,
-) {
+fn toggle_debug_overlay(mut config: ResMut<DebugOverlayConfig>, mut output: ResMut<CommandOutput>) {
     config.enabled = !config.enabled;
     output.set(if config.enabled {
         "Debug overlay: on"

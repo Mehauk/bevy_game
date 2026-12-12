@@ -1,8 +1,8 @@
 use bevy::{ecs::relationship::Relationship, prelude::*};
 use bevy_enhanced_input::prelude::*;
 
-use super::{GAMEPLAY_CONTEXT, ActionContext, HotkeyLabel, MovementBinding};
-use crate::utils::keys::{binding_key_and_mods, parse_input_code, InputCode};
+use super::{ActionContext, GAMEPLAY_CONTEXT, HotkeyLabel, MovementBinding};
+use crate::utils::keys::{InputCode, binding_key_and_mods, parse_input_code};
 use crate::utils::remap_status::RemapStatus;
 
 #[derive(Message, Clone, Debug)]
@@ -198,12 +198,24 @@ fn remap_rejection(
         excluded[1] = target.entity;
     }
 
-    placement_conflict(bindings, target_key, target_mods, source.is_movement, &excluded)
-        .or_else(|| {
-            target.and_then(|target| {
-                placement_conflict(bindings, &source.key, source.mods, target.is_movement, &excluded)
-            })
+    placement_conflict(
+        bindings,
+        target_key,
+        target_mods,
+        source.is_movement,
+        &excluded,
+    )
+    .or_else(|| {
+        target.and_then(|target| {
+            placement_conflict(
+                bindings,
+                &source.key,
+                source.mods,
+                target.is_movement,
+                &excluded,
+            )
         })
+    })
 }
 
 struct RemapPlan {
@@ -221,9 +233,7 @@ fn remap_plan(
 ) -> Result<RemapPlan, String> {
     let find = |key: &str, mods: ModKeys, exclude: Option<Entity>| {
         bindings.iter().find(|s| {
-            Some(s.entity) != exclude
-                && s.key.eq_ignore_ascii_case(key)
-                && s.mods == mods
+            Some(s.entity) != exclude && s.key.eq_ignore_ascii_case(key) && s.mods == mods
         })
     };
 
@@ -417,11 +427,8 @@ mod tests {
 
     fn bind_outside_gameplay(app: &mut App, key: KeyCode, label: &'static str) {
         let action = app.world_mut().spawn(()).id();
-        app.world_mut().spawn((
-            Binding::from(key),
-            HotkeyLabel(label),
-            BindingOf(action),
-        ));
+        app.world_mut()
+            .spawn((Binding::from(key), HotkeyLabel(label), BindingOf(action)));
     }
 
     fn rebind(
@@ -496,10 +503,22 @@ mod tests {
     fn aim_and_look_cannot_be_rebound() {
         let mut app = remap_app();
 
-        let (_, message) = rebind(&mut app, "KeyM", ModKeys::empty(), "MouseMotion", ModKeys::empty());
+        let (_, message) = rebind(
+            &mut app,
+            "KeyM",
+            ModKeys::empty(),
+            "MouseMotion",
+            ModKeys::empty(),
+        );
         assert_rejected(&message, AIM_LOOK_BOUND);
 
-        let (_, message) = rebind(&mut app, "MouseMotion", ModKeys::empty(), "KeyM", ModKeys::empty());
+        let (_, message) = rebind(
+            &mut app,
+            "MouseMotion",
+            ModKeys::empty(),
+            "KeyM",
+            ModKeys::empty(),
+        );
         assert_rejected(&message, AIM_LOOK_BOUND);
     }
 
@@ -558,10 +577,7 @@ mod tests {
         mark_movement(&mut app, KeyCode::KeyW);
 
         let (_, message) = rebind(&mut app, "KeyM", ModKeys::empty(), "KeyW", ModKeys::SHIFT);
-        assert_rejected(
-            &message,
-            "Cannot bind hotkey chain to movement key 'KeyW'",
-        );
+        assert_rejected(&message, "Cannot bind hotkey chain to movement key 'KeyW'");
     }
 
     fn snapshot(
@@ -590,7 +606,13 @@ mod tests {
             snapshot(3, "F7", ModKeys::empty(), None, false),
         ];
 
-        let (ok, _) = validate_remap(&bindings, "KeyM", ModKeys::empty(), "KeyF", ModKeys::empty());
+        let (ok, _) = validate_remap(
+            &bindings,
+            "KeyM",
+            ModKeys::empty(),
+            "KeyF",
+            ModKeys::empty(),
+        );
         assert!(ok, "a plain gameplay hotkey may move to a free key");
 
         let (ok, message) =
@@ -598,11 +620,18 @@ mod tests {
         assert!(!ok);
         assert_rejected(&message, "Movement keys cannot have modifier keys");
 
-        let (ok, message) = validate_remap(&bindings, "F7", ModKeys::empty(), "KeyM", ModKeys::empty());
+        let (ok, message) =
+            validate_remap(&bindings, "F7", ModKeys::empty(), "KeyM", ModKeys::empty());
         assert!(!ok);
         assert_rejected(&message, GAMEPLAY_ONLY);
 
-        let (ok, message) = validate_remap(&bindings, "KeyM", ModKeys::empty(), "Nope", ModKeys::empty());
+        let (ok, message) = validate_remap(
+            &bindings,
+            "KeyM",
+            ModKeys::empty(),
+            "Nope",
+            ModKeys::empty(),
+        );
         assert!(!ok);
         assert_rejected(&message, "Unknown key or button 'Nope'");
     }

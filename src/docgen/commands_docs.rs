@@ -24,7 +24,10 @@ pub(super) fn format_markdown(commands: &[CommandEntry]) -> String {
 
     let mut groups: std::collections::BTreeMap<&str, Vec<&CommandEntry>> = Default::default();
     for command in commands {
-        groups.entry(namespace_of(&command.name)).or_default().push(command);
+        groups
+            .entry(namespace_of(&command.name))
+            .or_default()
+            .push(command);
     }
 
     for (namespace, entries) in groups {

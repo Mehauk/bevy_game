@@ -37,7 +37,7 @@ pub const REGIONS: [MacroRegion; 5] = [
         y_scale: 0.55,
         roughness: 0.30,
         warp: 0.12,
-        volumetric: 0.05,
+        volumetric: 0.0,
     },
     MacroRegion {
         name: "alpine_spine",

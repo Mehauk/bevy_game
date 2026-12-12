@@ -4,7 +4,7 @@ use world_water::SeaState;
 use world_water::boat::{Boat, BoatFleet, hull_probes};
 
 use crate::buoyancy::{
-    Buoyant, BuoyancyProbe, BuoyancySystems, BuoyancyWaterSamples, HullRide, WaterPointSample,
+    BuoyancyProbe, BuoyancySystems, BuoyancyWaterSamples, Buoyant, HullRide, WaterPointSample,
 };
 use crate::character::{Character, CharacterSystems, MovementState};
 
@@ -72,15 +72,10 @@ fn moor_the_fleet(
     }
 }
 
-fn sync_character_buoyancy(
-    mut characters: Query<(&MovementState, &mut Buoyant), With<Character>>,
-) {
+fn sync_character_buoyancy(mut characters: Query<(&MovementState, &mut Buoyant), With<Character>>) {
     for (state, mut buoyant) in &mut characters {
         buoyant.enabled = state.is_swimming();
-        buoyant.lift_enabled = matches!(
-            state,
-            MovementState::Floating | MovementState::Swimming
-        );
+        buoyant.lift_enabled = matches!(state, MovementState::Floating | MovementState::Swimming);
         buoyant.density_ratio = FLOAT_DENSITY;
     }
 }
@@ -157,10 +152,7 @@ mod tests {
             .insert_resource(TimeUpdateStrategy::ManualDuration(TICK))
             .add_systems(FixedUpdate, sync_character_buoyancy)
             .add_observer(attach_buoyancy);
-        let character = app
-            .world_mut()
-            .spawn((Character::default(), state))
-            .id();
+        let character = app.world_mut().spawn((Character::default(), state)).id();
         for _ in 0..4 {
             app.update();
         }
@@ -170,8 +162,14 @@ mod tests {
     #[test]
     fn a_character_starts_out_ashore() {
         let buoyant = a_swimmer(MovementState::Standing);
-        assert!(!buoyant.enabled, "the swimmer is dry until the water says otherwise");
-        assert_eq!(buoyant.linear_drag, SWIM_DRAG, "the drag is tuned at the source");
+        assert!(
+            !buoyant.enabled,
+            "the swimmer is dry until the water says otherwise"
+        );
+        assert_eq!(
+            buoyant.linear_drag, SWIM_DRAG,
+            "the drag is tuned at the source"
+        );
         assert_eq!(buoyant.probes.len(), 2);
     }
 
@@ -247,7 +245,10 @@ mod tests {
         let samples = app.world().get::<BuoyancyWaterSamples>(body).unwrap();
         assert_eq!(samples.samples.len(), probes, "one reading per probe");
         assert!(
-            samples.samples.iter().all(|sample| sample.surface_height.is_some()),
+            samples
+                .samples
+                .iter()
+                .all(|sample| sample.surface_height.is_some()),
             "the shelf ocean gives both probes a surface"
         );
     }
@@ -317,7 +318,10 @@ mod tests {
     }
 
     fn hand_the_hull(app: &mut App, hull: Entity, surface: f32) {
-        let mut samples = app.world_mut().get_mut::<BuoyancyWaterSamples>(hull).unwrap();
+        let mut samples = app
+            .world_mut()
+            .get_mut::<BuoyancyWaterSamples>(hull)
+            .unwrap();
         samples.fit(hull_probes().len());
         samples.samples.fill(WaterPointSample {
             surface_height: Some(surface),
@@ -389,7 +393,10 @@ mod tests {
     fn a_hull_the_flood_never_reads_keeps_the_sea_level() {
         let (app, hull) = hull_afloat();
         let transform = app.world().get::<Transform>(hull).unwrap();
-        assert!(transform.is_finite(), "the hull is never thrown out of the world");
+        assert!(
+            transform.is_finite(),
+            "the hull is never thrown out of the world"
+        );
         assert!(
             (transform.translation.y - TIDE).abs() < 1e-6,
             "dry ground still gives the ship a level to keep, got {}",
@@ -439,6 +446,9 @@ mod tests {
             app.update();
         }
         let settled = app.world().get::<Transform>(hull).unwrap().translation.y;
-        assert!((settled - 1.0).abs() < 1e-2, "and settles on it, got {settled}");
+        assert!(
+            (settled - 1.0).abs() < 1e-2,
+            "and settles on it, got {settled}"
+        );
     }
 }

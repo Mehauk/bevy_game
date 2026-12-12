@@ -1,5 +1,6 @@
 use bevy::{
-    dev_tools::fps_overlay::FpsOverlayConfig, prelude::*,
+    dev_tools::fps_overlay::FpsOverlayConfig,
+    prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 use bevy_enhanced_input::prelude::*;

@@ -2,8 +2,8 @@ use bevy::{pbr::StandardMaterial, prelude::*};
 use bevy_shader_kit::{DistanceFieldViewMaterial, DistanceFieldViewUniform, SdfVolume};
 
 use super::{
-    DimmedColorRestore, DistanceFieldDimmedColor, DistanceFieldSource,
-    DistanceFieldView, DistanceFieldViewHidden, DistanceFieldVolume, InvisibleMaterial,
+    DimmedColorRestore, DistanceFieldDimmedColor, DistanceFieldSource, DistanceFieldView,
+    DistanceFieldViewHidden, DistanceFieldVolume, InvisibleMaterial,
 };
 
 pub fn animate_distance_field(

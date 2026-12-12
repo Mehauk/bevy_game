@@ -113,7 +113,11 @@ mod tests {
             2f32.powi(-24),
         ];
         for value in exact {
-            assert_eq!(f16_value(f16_bits(value)), value, "{value} must survive the round trip");
+            assert_eq!(
+                f16_value(f16_bits(value)),
+                value,
+                "{value} must survive the round trip"
+            );
         }
         assert_eq!(f16_value(0x0001), 2f32.powi(-24));
         assert_eq!(f16_value(0x7c00), f32::INFINITY);

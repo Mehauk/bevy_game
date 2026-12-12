@@ -2,14 +2,14 @@ use std::collections::HashMap;
 
 use bevy::{
     asset::RenderAssetUsages,
-    mesh::{Indices, PrimitiveTopology},
     light::NotShadowCaster,
+    mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
 use bevy_shader_kit::{
-    DebugCurtainExt, DebugCurtainMaterial, MAX_SURFACE_DEBUG_CELLS, SurfaceDebug, WetSandMaterial,
-    region_color,
+    DebugCurtainExt, DebugCurtainMaterial, MAX_SURFACE_DEBUG_CELLS, SurfaceDebug, region_color,
 };
+use world_geology::WetSandMaterial;
 
 use crate::terrain::{Terrain, TerrainChunk, TerrainSurfaceMaterial, TerrainViewer};
 use crate::utils::registry::debug_views::{DebugViewRegistry, OFF, TRANSLUCENT};
@@ -119,7 +119,10 @@ fn sync_surface_debug(
 fn debug_window(terrain: &Terrain, viewer: &TerrainViewer) -> ChunkWindow {
     let count = terrain.chunk_count();
     if count.x as usize * count.y as usize <= MAX_SURFACE_DEBUG_CELLS {
-        return ChunkWindow { min: IVec2::ZERO, size: count };
+        return ChunkWindow {
+            min: IVec2::ZERO,
+            size: count,
+        };
     }
     let side = MAX_SURFACE_DEBUG_CELLS.isqrt() as i32;
     let side = side.min(count.x as i32).min(count.y as i32).max(1);
@@ -127,7 +130,10 @@ fn debug_window(terrain: &Terrain, viewer: &TerrainViewer) -> ChunkWindow {
     let centre = IVec2::new(local.x.floor() as i32, local.y.floor() as i32);
     let last = count.as_ivec2() - IVec2::splat(side);
     let min = (centre - IVec2::splat(side / 2)).clamp(IVec2::ZERO, last);
-    ChunkWindow { min, size: UVec2::splat(side as u32) }
+    ChunkWindow {
+        min,
+        size: UVec2::splat(side as u32),
+    }
 }
 
 fn desired_surface_debug(
@@ -136,7 +142,12 @@ fn desired_surface_debug(
     viewer: &TerrainViewer,
     chunks: &Query<&TerrainChunk>,
 ) -> SurfaceDebug {
-    surface_debug_for(registry, terrain, viewer, chunks.iter().map(|chunk| (chunk.coord, chunk.built_lod())))
+    surface_debug_for(
+        registry,
+        terrain,
+        viewer,
+        chunks.iter().map(|chunk| (chunk.coord, chunk.built_lod())),
+    )
 }
 
 fn surface_debug_for(
@@ -150,7 +161,11 @@ fn surface_debug_for(
     if lod == OFF && chunks_mode == OFF {
         return SurfaceDebug::default();
     }
-    let (mode, use_values) = if lod == OFF { (chunks_mode, false) } else { (lod, true) };
+    let (mode, use_values) = if lod == OFF {
+        (chunks_mode, false)
+    } else {
+        (lod, true)
+    };
     let window = debug_window(terrain, viewer);
     let mut debug = SurfaceDebug {
         origin: terrain.chunk_origin(window.min),
@@ -223,7 +238,9 @@ fn sync_debug_curtains(
     state.segments = segments;
     match state.entity {
         Some(entity) => {
-            commands.entity(entity).insert((Mesh3d(mesh), MeshMaterial3d(material)));
+            commands
+                .entity(entity)
+                .insert((Mesh3d(mesh), MeshMaterial3d(material)));
         }
         None => {
             state.entity = Some(
@@ -415,7 +432,10 @@ mod tests {
         let side = MAX_SURFACE_DEBUG_CELLS.isqrt() as u32;
         let centred = debug_window(&terrain, &TerrainViewer::default());
         assert_eq!(centred.size, UVec2::splat(side));
-        assert_eq!(centred.min, IVec2::splat((count.x as i32 - side as i32) / 2));
+        assert_eq!(
+            centred.min,
+            IVec2::splat((count.x as i32 - side as i32) / 2)
+        );
 
         let corner = terrain.chunk_origin(count.as_ivec2() - IVec2::ONE) + terrain.chunk_extent();
         let far = TerrainViewer {
@@ -426,7 +446,10 @@ mod tests {
         assert_eq!(edge.min, count.as_ivec2() - IVec2::splat(side as i32));
 
         let debug = surface_debug_for(&lod_registry(), &terrain, &far, std::iter::empty());
-        assert!(debug.mode > 0, "an oversized world still draws a window, not nothing");
+        assert!(
+            debug.mode > 0,
+            "an oversized world still draws a window, not nothing"
+        );
         assert_eq!(debug.count, UVec2::splat(side).as_vec2());
         assert_eq!(debug.origin, terrain.chunk_origin(edge.min));
     }
@@ -438,7 +461,10 @@ mod tests {
         let inside = window.min;
         let outside = window.min + IVec2::splat(window.size.x as i32);
         let index = window.index(inside).expect("the window corner is inside");
-        assert!(window.index(outside).is_none(), "one past the far edge is outside");
+        assert!(
+            window.index(outside).is_none(),
+            "one past the far edge is outside"
+        );
 
         let debug = surface_debug_for(
             &lod_registry(),
@@ -583,7 +609,10 @@ mod tests {
             .unwrap();
         app.update();
         let shown = tuning(&app, &material);
-        assert_eq!(shown.y, 3.0, "the analysis channel index reaches the material");
+        assert_eq!(
+            shown.y, 3.0,
+            "the analysis channel index reaches the material"
+        );
         assert_eq!(shown.z, 0.0);
 
         app.world_mut()

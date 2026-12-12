@@ -47,3 +47,23 @@ bevy = { version = "0.20.1", default-features = false, features = [
 ] }
 bevy_shader_kit = { path = "../../crates/bevy_shader_kit" }
 bevy_brp_extras = { version = "0.23", optional = true }
+
+[build-dependencies]
+bevy_shader_kit_build = { path = "../../crates/bevy_shader_kit_build" }
+
+[dev-dependencies]
+png = "0.17"
+bevy = { version = "0.20.1", default-features = false, features = [
+    "bevy_asset",
+    "bevy_image",
+    "bevy_light",
+    "bevy_core_pipeline",
+    "bevy_mesh",
+    "bevy_pbr",
+    "bevy_render",
+    "bevy_shader",
+    "bevy_log",
+    "bevy_gizmos",
+    "bevy_window",
+    "multi_threaded",
+] }

@@ -182,10 +182,16 @@ mod tests {
         assert!((waist.depth - FEET_OFFSET).abs() < 1e-6);
         assert_eq!(waist.water_height, 0.0);
         assert!(waist.is_submerged());
-        assert!(waist.depth < CAPSULE_TOTAL_HEIGHT, "a waist-deep head stays dry");
+        assert!(
+            waist.depth < CAPSULE_TOTAL_HEIGHT,
+            "a waist-deep head stays dry"
+        );
 
         let sunk = SubmersionState::measure(Some(0.0), -CAPSULE_TOTAL_HEIGHT);
-        assert!(sunk.depth >= CAPSULE_TOTAL_HEIGHT, "head under means fully under");
+        assert!(
+            sunk.depth >= CAPSULE_TOTAL_HEIGHT,
+            "head under means fully under"
+        );
 
         let dry = SubmersionState::measure(None, -20.0);
         assert!(!dry.is_submerged());

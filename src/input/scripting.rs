@@ -41,10 +41,9 @@ pub(super) fn register_input_namespace(app: &mut App) {
         .register(
             "active_modifiers",
             |ctx: FunctionCallContext| -> Result<ScriptValue, InteropError> {
-                ctx.world()?
-                    .with_resource(|keys: &ButtonInput<KeyCode>| {
-                        modifier_map(current_modifier_flags(keys))
-                    })
+                ctx.world()?.with_resource(|keys: &ButtonInput<KeyCode>| {
+                    modifier_map(current_modifier_flags(keys))
+                })
             },
         )
         .register(
@@ -91,7 +90,9 @@ pub(super) fn register_input_namespace(app: &mut App) {
                 })
             },
         )
-        .register("can_remap", |key: String| ScriptValue::Bool(can_remap_key(&key)))
+        .register("can_remap", |key: String| {
+            ScriptValue::Bool(can_remap_key(&key))
+        })
         .register(
             "remap_status",
             |ctx: FunctionCallContext| -> Result<ScriptValue, InteropError> {

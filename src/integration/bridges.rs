@@ -40,7 +40,9 @@ fn sync_camera_facing(rig: Single<&CameraRig>, mut facing: Single<&mut CameraFac
 }
 
 fn attach_camera_target(trigger: On<Add<Character>>, mut commands: Commands) {
-    commands.entity(trigger.entity).insert(CameraTarget::default());
+    commands
+        .entity(trigger.entity)
+        .insert(CameraTarget::default());
 }
 
 fn attach_distance_field_source(trigger: On<Add<CharacterBody>>, mut commands: Commands) {

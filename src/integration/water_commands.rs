@@ -1,6 +1,6 @@
 use bevy::prelude::*;
-use bevy_shader_kit::{WaterDye, WaterMaterial, WaterOptics};
 use world_water::{DyeBand, SeaState, WaterSurface, flip_material_flag};
+use world_water::{WaterDye, WaterMaterial, WaterOptics};
 
 use crate::utils::registry::commands::{
     CommandAppExt, CommandArgs, CommandOutput, arg_f32, command,
@@ -41,8 +41,20 @@ pub(super) fn register(app: &mut App) {
     command!(app, "Set a coastal water preset", set_water_preset);
     command!(app, "Set the water refraction", set_water_refraction);
     command!(app, "Set the caustic strength", set_caustic_strength);
-    material_flag_command!(app, toggle_water_ripples, "Toggle water ripples", "Water ripples", ripples);
-    material_flag_command!(app, toggle_water_foam, "Toggle water foam", "Water foam", foam);
+    material_flag_command!(
+        app,
+        toggle_water_ripples,
+        "Toggle water ripples",
+        "Water ripples",
+        ripples
+    );
+    material_flag_command!(
+        app,
+        toggle_water_foam,
+        "Toggle water foam",
+        "Water foam",
+        foam
+    );
     material_flag_command!(
         app,
         toggle_water_optics,
@@ -50,8 +62,20 @@ pub(super) fn register(app: &mut App) {
         "Water optics",
         optics
     );
-    material_flag_command!(app, toggle_water_body_foam, "Toggle body foam", "Body foam", body_foam);
-    material_flag_command!(app, toggle_water_detail, "Toggle surface detail", "Water detail", detail);
+    material_flag_command!(
+        app,
+        toggle_water_body_foam,
+        "Toggle body foam",
+        "Body foam",
+        body_foam
+    );
+    material_flag_command!(
+        app,
+        toggle_water_detail,
+        "Toggle surface detail",
+        "Water detail",
+        detail
+    );
     material_flag_command!(app, toggle_water_dye, "Toggle water dye", "Water dye", dye);
     material_flag_command!(
         app,
@@ -68,12 +92,22 @@ pub(super) fn register(app: &mut App) {
         refract
     );
     sea_state_toggle_command!(app, toggle_water_tides, "Toggle the tides", toggle_tides);
-    sea_state_toggle_command!(app, toggle_water_swells, "Toggle ocean swells", toggle_swells);
+    sea_state_toggle_command!(
+        app,
+        toggle_water_swells,
+        "Toggle ocean swells",
+        toggle_swells
+    );
     sea_state_toggle_command!(app, toggle_water_fft, "Toggle FFT water", toggle_fft);
     command!(app, "Set the FFT swell strength", set_swell_strength);
     command!(app, "Set the FFT chop strength", set_chop_strength);
     sea_state_toggle_command!(app, toggle_water_wetness, "Toggle wet sand", toggle_wetness);
-    sea_state_toggle_command!(app, toggle_water_coast, "Toggle coastal waves", toggle_coast);
+    sea_state_toggle_command!(
+        app,
+        toggle_water_coast,
+        "Toggle coastal waves",
+        toggle_coast
+    );
     command!(app, "Set the coastal swash height", set_coast_swash);
     command!(app, "Set the shore feather width", set_feather_depth);
 }
@@ -192,8 +226,12 @@ fn set_water_refraction(
     mut sea_state: ResMut<SeaState>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(strength) = arg_f32(&args, &mut output, 0, "Usage: set_water_refraction <strength>")
-    else {
+    let Some(strength) = arg_f32(
+        &args,
+        &mut output,
+        0,
+        "Usage: set_water_refraction <strength>",
+    ) else {
         return;
     };
     output.set(sea_state.set_refraction(strength));
@@ -204,8 +242,12 @@ fn set_caustic_strength(
     mut sea_state: ResMut<SeaState>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(strength) = arg_f32(&args, &mut output, 0, "Usage: set_caustic_strength <strength>")
-    else {
+    let Some(strength) = arg_f32(
+        &args,
+        &mut output,
+        0,
+        "Usage: set_caustic_strength <strength>",
+    ) else {
         return;
     };
     output.set(sea_state.set_caustic_strength(strength));
@@ -238,8 +280,12 @@ fn set_swell_strength(
     mut sea_state: ResMut<SeaState>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(strength) = arg_f32(&args, &mut output, 0, "Usage: set_swell_strength <strength>")
-    else {
+    let Some(strength) = arg_f32(
+        &args,
+        &mut output,
+        0,
+        "Usage: set_swell_strength <strength>",
+    ) else {
         return;
     };
     output.set(sea_state.set_swell_strength(strength));
@@ -284,7 +330,7 @@ mod tests {
             "0.3".to_string(),
         ]);
         assert_eq!(deep, Vec3::new(0.1, 0.2, 0.3));
-        assert_eq!(shallow, bevy_shader_kit::WaterDye::default().shallow);
+        assert_eq!(shallow, world_water::WaterDye::default().shallow);
     }
 
     #[test]
@@ -295,8 +341,8 @@ mod tests {
             "0.2".to_string(),
             "0.3".to_string(),
         ]);
-        assert_eq!(deep, bevy_shader_kit::WaterDye::default().deep);
-        assert_eq!(shallow, bevy_shader_kit::WaterDye::default().shallow);
+        assert_eq!(deep, world_water::WaterDye::default().deep);
+        assert_eq!(shallow, world_water::WaterDye::default().shallow);
         assert_eq!(
             output.as_deref(),
             Some("Usage: set_water_color <shallow|deep> <r> <g> <b>"),

@@ -60,12 +60,12 @@ impl ParamType {
             ParamType::Vec3 if parts.len() == 3 => {
                 Some(ParamValue::Vec3(Vec3::new(parts[0], parts[1], parts[2])))
             }
-            ParamType::Vec4 if parts.len() == 4 => {
-                Some(ParamValue::Vec4(Vec4::new(parts[0], parts[1], parts[2], parts[3])))
-            }
-            ParamType::Color if parts.len() == 3 => {
-                Some(ParamValue::Color(LinearRgba::rgb(parts[0], parts[1], parts[2])))
-            }
+            ParamType::Vec4 if parts.len() == 4 => Some(ParamValue::Vec4(Vec4::new(
+                parts[0], parts[1], parts[2], parts[3],
+            ))),
+            ParamType::Color if parts.len() == 3 => Some(ParamValue::Color(LinearRgba::rgb(
+                parts[0], parts[1], parts[2],
+            ))),
             _ => None,
         }
     }
@@ -171,9 +171,8 @@ impl DynamicParamSchema {
         let kind = value.kind();
         let lanes = kind.lanes();
         let stride = if kind == ParamType::Vec2 { 2 } else { 1 };
-        let needs_slot = kind.aligned()
-            || self.next_lane % stride != 0
-            || self.next_lane + lanes > 4;
+        let needs_slot =
+            kind.aligned() || self.next_lane % stride != 0 || self.next_lane + lanes > 4;
         if needs_slot && self.next_lane > 0 {
             self.next_slot += 1;
             self.next_lane = 0;
@@ -307,16 +306,24 @@ mod tests {
     fn a_vec2_starts_on_an_even_lane_and_never_crosses_a_slot() {
         let mut schema = DynamicParamSchema::new();
         schema.declare("a", ParamValue::F32(1.0)).unwrap();
-        schema.declare("drift", ParamValue::Vec2(Vec2::new(2.0, 3.0)))
+        schema
+            .declare("drift", ParamValue::Vec2(Vec2::new(2.0, 3.0)))
             .unwrap();
-        schema.declare("flow", ParamValue::Vec2(Vec2::new(4.0, 5.0)))
+        schema
+            .declare("flow", ParamValue::Vec2(Vec2::new(4.0, 5.0)))
             .unwrap();
         let buffer = schema.buffer();
         assert_eq!(buffer.slots[0], Vec4::new(1.0, 0.0, 0.0, 0.0));
         assert_eq!(buffer.slots[1], Vec4::new(2.0, 3.0, 4.0, 5.0));
         let accessors = schema.accessors();
-        assert!(accessors.contains("fn param_drift() -> vec2<f32> { return dynamic_params.slots[1].xy; }"));
-        assert!(accessors.contains("fn param_flow() -> vec2<f32> { return dynamic_params.slots[1].zw; }"));
+        assert!(
+            accessors
+                .contains("fn param_drift() -> vec2<f32> { return dynamic_params.slots[1].xy; }")
+        );
+        assert!(
+            accessors
+                .contains("fn param_flow() -> vec2<f32> { return dynamic_params.slots[1].zw; }")
+        );
     }
 
     #[test]

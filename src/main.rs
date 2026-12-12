@@ -18,15 +18,13 @@ mod wake;
 mod weather;
 
 use avian3d::prelude::*;
-use bevy::{
-    asset::io::AssetSourceBuilder,
-    dev_tools::fps_overlay::FpsOverlayPlugin,
-    prelude::*,
-};
+use bevy::{asset::io::AssetSourceBuilder, dev_tools::fps_overlay::FpsOverlayPlugin, prelude::*};
 use bevy_brp_extras::BrpExtrasPlugin;
 use bevy_mod_scripting::BMSPlugin;
 use bevy_script_menus::{MenuAssetRoot, MenuConfig, MenuPlugin};
 use bevy_shader_kit::ShaderKitPlugin;
+use world_geology::TerrainKitPlugin;
+use world_water::WaterKitPlugin;
 use world_water::WaterPlugin;
 use world_water::boat::BoatPlugin;
 
@@ -74,6 +72,8 @@ fn main() {
         .add_plugins((
             StatePlugin,
             ShaderKitPlugin,
+            WaterKitPlugin,
+            TerrainKitPlugin,
             BoatPlugin,
             DevUtilsPlugin,
             ProfilerPlugin,

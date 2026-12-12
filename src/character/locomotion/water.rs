@@ -143,7 +143,10 @@ mod tests {
             ..input()
         };
         assert_eq!(swim(moving, &mut velocity), MovementState::Swimming);
-        assert!(velocity.z < 0.0, "the swim drives you where the camera looks");
+        assert!(
+            velocity.z < 0.0,
+            "the swim drives you where the camera looks"
+        );
         assert_eq!(velocity.y, 0.0, "lift is not the locomotion's business");
     }
 
@@ -155,7 +158,10 @@ mod tests {
             ..input()
         };
         assert_eq!(swim(diving, &mut velocity), MovementState::Diving);
-        assert!(velocity.y < 0.0, "the dive stroke still belongs to the controls");
+        assert!(
+            velocity.y < 0.0,
+            "the dive stroke still belongs to the controls"
+        );
     }
 
     #[test]
@@ -173,7 +179,10 @@ mod tests {
         assert!(oriented.y < 0.0, "looking down while oriented dives");
 
         let surface = steer_direction(&input, false);
-        assert!(surface.y.abs() < 1e-6, "without orienting the surface stays flat");
+        assert!(
+            surface.y.abs() < 1e-6,
+            "without orienting the surface stays flat"
+        );
     }
 
     #[test]

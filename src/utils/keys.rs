@@ -29,9 +29,7 @@ pub fn parse_input_code(code: &str) -> Option<InputCode> {
         "MouseRight" | "Right" | "MouseButton2" => Some(InputCode::Mouse(MouseButton::Right)),
         "MouseMiddle" | "Middle" | "MouseButton3" => Some(InputCode::Mouse(MouseButton::Middle)),
         "MouseBack" | "Back" | "MouseButton4" => Some(InputCode::Mouse(MouseButton::Back)),
-        "MouseForward" | "Forward" | "MouseButton5" => {
-            Some(InputCode::Mouse(MouseButton::Forward))
-        }
+        "MouseForward" | "Forward" | "MouseButton5" => Some(InputCode::Mouse(MouseButton::Forward)),
         "MouseWheel" => Some(InputCode::MouseWheel),
         "MouseMotion" => Some(InputCode::MouseMotion),
         key_str => parse_key_code(key_str).map(InputCode::Key),
@@ -48,17 +46,85 @@ macro_rules! parse_key_variants {
 }
 
 fn parse_key_code(s: &str) -> Option<KeyCode> {
-    parse_key_variants!(s,
-        KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM,
-        KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
-        Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
-        F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
-        Escape, Space, Enter, Tab, Backspace, CapsLock,
-        ShiftLeft, ShiftRight, ControlLeft, ControlRight,
-        AltLeft, AltRight, SuperLeft, SuperRight,
-        Backquote, Minus, Equal, BracketLeft, BracketRight, Backslash,
-        Semicolon, Quote, Comma, Period, Slash,
-        ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
+    parse_key_variants!(
+        s,
+        KeyA,
+        KeyB,
+        KeyC,
+        KeyD,
+        KeyE,
+        KeyF,
+        KeyG,
+        KeyH,
+        KeyI,
+        KeyJ,
+        KeyK,
+        KeyL,
+        KeyM,
+        KeyN,
+        KeyO,
+        KeyP,
+        KeyQ,
+        KeyR,
+        KeyS,
+        KeyT,
+        KeyU,
+        KeyV,
+        KeyW,
+        KeyX,
+        KeyY,
+        KeyZ,
+        Digit0,
+        Digit1,
+        Digit2,
+        Digit3,
+        Digit4,
+        Digit5,
+        Digit6,
+        Digit7,
+        Digit8,
+        Digit9,
+        F1,
+        F2,
+        F3,
+        F4,
+        F5,
+        F6,
+        F7,
+        F8,
+        F9,
+        F10,
+        F11,
+        F12,
+        Escape,
+        Space,
+        Enter,
+        Tab,
+        Backspace,
+        CapsLock,
+        ShiftLeft,
+        ShiftRight,
+        ControlLeft,
+        ControlRight,
+        AltLeft,
+        AltRight,
+        SuperLeft,
+        SuperRight,
+        Backquote,
+        Minus,
+        Equal,
+        BracketLeft,
+        BracketRight,
+        Backslash,
+        Semicolon,
+        Quote,
+        Comma,
+        Period,
+        Slash,
+        ArrowUp,
+        ArrowDown,
+        ArrowLeft,
+        ArrowRight,
     )
 }
 
@@ -127,7 +193,10 @@ pub fn parse_mod_keys(val: &ScriptValue) -> ModKeys {
     let mut mods = ModKeys::empty();
     if let ScriptValue::Map(map) = val {
         for (name, flag, _) in MODIFIER_KEYS {
-            if map.get(name).is_some_and(|v| matches!(v, ScriptValue::Bool(true))) {
+            if map
+                .get(name)
+                .is_some_and(|v| matches!(v, ScriptValue::Bool(true)))
+            {
                 mods |= flag;
             }
         }
@@ -152,14 +221,44 @@ mod tests {
     #[test]
     fn key_names_round_trip() {
         for name in [
-            "KeyA", "KeyZ", "Digit0", "Digit9", "F1", "F12", "Escape", "Space", "Enter", "Tab",
-            "Backspace", "CapsLock", "ShiftLeft", "ControlRight", "AltLeft", "SuperRight",
-            "Backquote", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash",
-            "Semicolon", "Quote", "Comma", "Period", "Slash", "ArrowUp", "ArrowDown",
-            "ArrowLeft", "ArrowRight",
+            "KeyA",
+            "KeyZ",
+            "Digit0",
+            "Digit9",
+            "F1",
+            "F12",
+            "Escape",
+            "Space",
+            "Enter",
+            "Tab",
+            "Backspace",
+            "CapsLock",
+            "ShiftLeft",
+            "ControlRight",
+            "AltLeft",
+            "SuperRight",
+            "Backquote",
+            "Minus",
+            "Equal",
+            "BracketLeft",
+            "BracketRight",
+            "Backslash",
+            "Semicolon",
+            "Quote",
+            "Comma",
+            "Period",
+            "Slash",
+            "ArrowUp",
+            "ArrowDown",
+            "ArrowLeft",
+            "ArrowRight",
         ] {
             let code = parse_key_code(name).unwrap_or_else(|| panic!("`{name}` must parse"));
-            assert_eq!(format!("{code:?}"), name, "Debug form must equal the variant name");
+            assert_eq!(
+                format!("{code:?}"),
+                name,
+                "Debug form must equal the variant name"
+            );
         }
         assert_eq!(parse_key_code("NotAKey"), None);
     }
@@ -176,13 +275,19 @@ mod tests {
             assert_eq!(mouse_button_name(button), Some(name));
             assert_eq!(parse_input_code(name), Some(InputCode::Mouse(button)));
         }
-        assert_eq!(parse_input_code("Left"), Some(InputCode::Mouse(MouseButton::Left)));
+        assert_eq!(
+            parse_input_code("Left"),
+            Some(InputCode::Mouse(MouseButton::Left))
+        );
         assert_eq!(
             parse_input_code("MouseButton4"),
             Some(InputCode::Mouse(MouseButton::Back))
         );
         assert_eq!(parse_input_code("MouseWheel"), Some(InputCode::MouseWheel));
-        assert_eq!(parse_input_code("MouseMotion"), Some(InputCode::MouseMotion));
+        assert_eq!(
+            parse_input_code("MouseMotion"),
+            Some(InputCode::MouseMotion)
+        );
     }
 
     #[test]

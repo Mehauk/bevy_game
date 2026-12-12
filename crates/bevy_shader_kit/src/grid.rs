@@ -1,6 +1,22 @@
-use bevy::prelude::*;
+use bevy::{prelude::*, render::render_resource::ShaderType};
 
 use crate::math::lerp;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
+pub struct WorldField {
+    pub bounds_min: Vec2,
+    pub inv_size: Vec2,
+}
+
+impl Default for WorldField {
+    fn default() -> Self {
+        Self {
+            bounds_min: Vec2::splat(-1.0e4),
+            inv_size: Vec2::ZERO,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorldGridSpec {
@@ -90,9 +106,7 @@ mod tests {
         let size = Vec2::splat(resolution as f32 * 2.0);
         let spec = WorldGridSpec::new(UVec2::splat(resolution), -size * 0.5, size);
         let values = (0..resolution)
-            .flat_map(|iz| {
-                (0..resolution).map(move |ix| ix as f32 * 3.0 + iz as f32 * 7.0 + 1.0)
-            })
+            .flat_map(|iz| (0..resolution).map(move |ix| ix as f32 * 3.0 + iz as f32 * 7.0 + 1.0))
             .collect();
         (spec, values)
     }
@@ -102,10 +116,13 @@ mod tests {
         let (spec, values) = ramp(8);
         for iz in 0..spec.resolution.y {
             for ix in 0..spec.resolution.x {
-                let center =
-                    spec.bounds_min + (Vec2::new(ix as f32, iz as f32) + Vec2::splat(0.5)) * spec.cell;
+                let center = spec.bounds_min
+                    + (Vec2::new(ix as f32, iz as f32) + Vec2::splat(0.5)) * spec.cell;
                 let index = iz as usize * spec.resolution.x as usize + ix as usize;
-                assert_eq!(spec.sample_bilinear(&values, center.x, center.y), values[index]);
+                assert_eq!(
+                    spec.sample_bilinear(&values, center.x, center.y),
+                    values[index]
+                );
             }
         }
     }
@@ -168,7 +185,10 @@ mod tests {
         spec.splat_bilinear(&mut values, 3.3, -2.1, 5.0);
         spec.splat_bilinear(&mut values, -7.9, 6.4, -2.0);
         let after: f32 = values.iter().sum();
-        assert!((after - before - 3.0).abs() < 1.0e-4, "splats only move material");
+        assert!(
+            (after - before - 3.0).abs() < 1.0e-4,
+            "splats only move material"
+        );
     }
 
     #[test]

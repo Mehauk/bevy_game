@@ -9,7 +9,7 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
     tasks::{AsyncComputeTaskPool, ParallelSliceMut, TaskPool},
 };
-use bevy_shader_kit::{f16_bits, WorldGridSpec};
+use bevy_shader_kit::{WorldGridSpec, f16_bits};
 
 use super::erosion::{self, ErosionInputs, SWASH_MARGIN};
 use super::generator::TerrainConfig;
@@ -130,8 +130,7 @@ fn compute_analysis(
             let gz = (hz_p - hz_m) * inv_2tz;
             let hxx = (hx_p - 2.0 * hc + hx_m) * inv_tx2;
             let hzz = (hz_p - 2.0 * hc + hz_m) * inv_tz2;
-            let hxz = (heights[zp * w + xp] - heights[zp * w + xm]
-                - heights[zm * w + xp]
+            let hxz = (heights[zp * w + xp] - heights[zp * w + xm] - heights[zm * w + xp]
                 + heights[zm * w + xm])
                 * inv_cross;
             slope[i] = (gx * gx + gz * gz).sqrt();
@@ -187,7 +186,14 @@ impl HeightGrid {
                 *height = config.generator.sample(config.world, x, z);
             }
         });
-        splines::apply(&config.splines, true, &mut heights, resolution, bounds_min, texel);
+        splines::apply(
+            &config.splines,
+            true,
+            &mut heights,
+            resolution,
+            bounds_min,
+            texel,
+        );
         let pre_spill = compute_spill(&heights, resolution);
         let geology = GeologyConfig {
             seed: config.erosion.seed,
@@ -212,7 +218,13 @@ impl HeightGrid {
             .map(|level| *level <= beach_water_high)
             .collect();
         let mut reservoir = ocean_reservoir.clone();
-        splines::stamp_reservoirs(&config.splines, &mut reservoir, resolution, bounds_min, texel);
+        splines::stamp_reservoirs(
+            &config.splines,
+            &mut reservoir,
+            resolution,
+            bounds_min,
+            texel,
+        );
         let inputs = ErosionInputs {
             hardness: &hardness,
             fault: &fault,
@@ -229,7 +241,14 @@ impl HeightGrid {
             bounds_min,
             texel,
         );
-        splines::apply(&config.splines, false, &mut heights, resolution, bounds_min, texel);
+        splines::apply(
+            &config.splines,
+            false,
+            &mut heights,
+            resolution,
+            bounds_min,
+            texel,
+        );
         let spill = compute_spill(&heights, resolution);
         let analysis = compute_analysis(&heights, &hardness, resolution, texel);
         let size = resolution.as_vec2() * texel;
@@ -248,12 +267,7 @@ impl HeightGrid {
     }
 
     #[cfg(test)]
-    pub(crate) fn new(
-        resolution: UVec2,
-        bounds_min: Vec2,
-        texel: Vec2,
-        heights: Vec<f32>,
-    ) -> Self {
+    pub(crate) fn new(resolution: UVec2, bounds_min: Vec2, texel: Vec2, heights: Vec<f32>) -> Self {
         let spill = compute_spill(&heights, resolution);
         let count = heights.len();
         let hardness = vec![0.5; count];
@@ -403,16 +417,14 @@ impl HeightGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy_shader_kit::lerp;
     use crate::terrain::{Generator, TerrainConfig};
+    use bevy_shader_kit::lerp;
 
     fn asymmetric_grid(resolution: u32) -> HeightGrid {
         let texel = Vec2::splat(2.0);
         let bounds_min = -Vec2::splat(resolution as f32);
         let heights = (0..resolution)
-            .flat_map(|iz| {
-                (0..resolution).map(move |ix| ix as f32 * 3.0 + iz as f32 * 7.0 + 1.0)
-            })
+            .flat_map(|iz| (0..resolution).map(move |ix| ix as f32 * 3.0 + iz as f32 * 7.0 + 1.0))
             .collect();
         HeightGrid::new(UVec2::splat(resolution), bounds_min, texel, heights)
     }
@@ -420,8 +432,8 @@ mod tests {
     fn corner_bilinear(grid: &HeightGrid, x: f32, z: f32) -> f32 {
         let resolution = grid.resolution().as_vec2();
         let uv = (Vec2::new(x, z) - grid.bounds_min()) * grid.inv_size();
-        let pos = (uv * resolution - Vec2::splat(0.5))
-            .clamp(Vec2::ZERO, resolution - Vec2::splat(1.0));
+        let pos =
+            (uv * resolution - Vec2::splat(0.5)).clamp(Vec2::ZERO, resolution - Vec2::splat(1.0));
         let origin = pos.floor();
         let weight = pos - origin;
         let last = grid.resolution() - UVec2::splat(1);
@@ -581,11 +593,15 @@ mod tests {
         assert_eq!(grid.sediment().len(), count);
         assert_eq!(grid.beach_base().len(), count);
         assert!(
-            grid.hardness().iter().all(|value| (0.0..=1.0).contains(value)),
+            grid.hardness()
+                .iter()
+                .all(|value| (0.0..=1.0).contains(value)),
             "hardness stays in [0, 1]"
         );
         assert!(
-            grid.drainage().iter().all(|value| (0.0..=1.0).contains(value)),
+            grid.drainage()
+                .iter()
+                .all(|value| (0.0..=1.0).contains(value)),
             "drainage stays in [0, 1]"
         );
         assert!(grid.hardness().iter().any(|value| *value > 0.0));
@@ -673,7 +689,10 @@ mod tests {
         for texel in &grid.analysis {
             assert_eq!(texel[0], 0.0, "flat ground has no curvature");
             assert_eq!(texel[1], 0.0, "flat ground has no slope");
-            assert_eq!(texel[2], 0.5, "the hardness channel is the grid's own value");
+            assert_eq!(
+                texel[2], 0.5,
+                "the hardness channel is the grid's own value"
+            );
             assert_eq!(texel[3], 0.0, "a flat grid has no height relief");
         }
     }
@@ -690,7 +709,10 @@ mod tests {
                 "the slope magnitude is constant across a ramp"
             );
         }
-        assert_eq!(grid.analysis[0][3], 0.0, "the lowest texel maps to zero height");
+        assert_eq!(
+            grid.analysis[0][3], 0.0,
+            "the lowest texel maps to zero height"
+        );
         assert_eq!(
             grid.analysis.last().unwrap()[3],
             1.0,
@@ -845,7 +867,11 @@ mod tests {
             flat > 2000,
             "beaches and shelves must stay flat, found {flat}"
         );
-        assert!(grid.hardness().iter().all(|value| (0.0..=1.0).contains(value)));
+        assert!(
+            grid.hardness()
+                .iter()
+                .all(|value| (0.0..=1.0).contains(value))
+        );
     }
 
     #[test]

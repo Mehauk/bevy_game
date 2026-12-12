@@ -103,7 +103,11 @@ impl Plugin for WeatherPlugin {
             .configure_sets(Update, WeatherSystems::Forecast)
             .add_systems(Update, advance_weather.in_set(WeatherSystems::Forecast));
 
-        command!(app, "Pin the weather: <calm|moderate|storm|auto>", set_weather);
+        command!(
+            app,
+            "Pin the weather: <calm|moderate|storm|auto>",
+            set_weather
+        );
         command!(app, "Set the length of a weather cycle", set_weather_cycle);
         command!(app, "Toggle the weather cycle", toggle_weather_cycle);
         debug_info!(app, "Weather", debug_weather);
@@ -146,9 +150,12 @@ fn set_weather_cycle(
     mut weather: ResMut<Weather>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(secs) =
-        arg_f32(&args, &mut output, 0, "Usage: set_weather_cycle <seconds per cycle>")
-    else {
+    let Some(secs) = arg_f32(
+        &args,
+        &mut output,
+        0,
+        "Usage: set_weather_cycle <seconds per cycle>",
+    ) else {
         return;
     };
     if secs <= 0.0 {
@@ -276,7 +283,10 @@ mod tests {
             "a pinned storm eventually lands, got {}",
             settled.severity
         );
-        assert!(settled.surge_rate.abs() < 1e-2, "and then it stops climbing");
+        assert!(
+            settled.surge_rate.abs() < 1e-2,
+            "and then it stops climbing"
+        );
     }
 
     #[test]
@@ -294,7 +304,11 @@ mod tests {
             fastest = fastest.max(app.world().resource::<Weather>().surge_rate);
         }
         let weather = app.world().resource::<Weather>();
-        assert!(weather.surge > 0.5, "the surge came in, got {}", weather.surge);
+        assert!(
+            weather.surge > 0.5,
+            "the surge came in, got {}",
+            weather.surge
+        );
         assert!(
             fastest > 0.0 && fastest < 0.05,
             "the surge floods at a sane pace, peaked at {fastest} m/s"
@@ -320,6 +334,9 @@ mod tests {
         let quick = forecast(60.0, 120.0);
         let slow = forecast(60.0, 600.0);
         assert!((quick - slow).abs() > 1e-3, "cycle length changes the sky");
-        assert!((forecast(0.0, 0.0) - 0.5).abs() < 1e-5, "no cycle means flat");
+        assert!(
+            (forecast(0.0, 0.0) - 0.5).abs() < 1e-5,
+            "no cycle means flat"
+        );
     }
 }

@@ -1,5 +1,6 @@
 use bevy::prelude::*;
-use bevy_shader_kit::{BeachMaterial, BeachPreset, WetSandMaterial, WorldField};
+use bevy_shader_kit::WorldField;
+use world_geology::{BeachMaterial, BeachPreset, WetSandMaterial};
 use world_water::{FieldUpdate, FloodField, ScalarFieldUpload, scalar_placeholder_image};
 
 use crate::utils::registry::commands::{CommandArgs, CommandOutput};
@@ -39,7 +40,8 @@ pub(crate) fn set_beach(
         surface.material = None;
         for (entity, _, beach) in &chunks {
             if beach.is_some() {
-                commands.entity(entity)
+                commands
+                    .entity(entity)
                     .remove::<MeshMaterial3d<BeachMaterial>>()
                     .insert(MeshMaterial3d(terrain_surface.material.clone()));
             }
@@ -58,9 +60,12 @@ pub(crate) fn set_beach(
     let mut material = preset.material(scalar_placeholder_image(&mut images, 0.0));
     if let Some(field) = field.filter(|field| field.is_simulated()) {
         let mut upload = ScalarFieldUpload::default();
-        if let Some(FieldUpdate::Fresh(handle)) =
-            upload.sync(field.revision(), field.resolution, field.wetness(), &mut images)
-        {
+        if let Some(FieldUpdate::Fresh(handle)) = upload.sync(
+            field.revision(),
+            field.resolution,
+            field.wetness(),
+            &mut images,
+        ) {
             material.extension.wetness_map = handle;
             material.extension.wetness_field = WorldField {
                 bounds_min: field.bounds_min,
@@ -72,9 +77,13 @@ pub(crate) fn set_beach(
     surface.material = Some(handle.clone());
     for (entity, wet_sand, _) in &chunks {
         if wet_sand.is_some() {
-            commands.entity(entity).remove::<MeshMaterial3d<WetSandMaterial>>();
+            commands
+                .entity(entity)
+                .remove::<MeshMaterial3d<WetSandMaterial>>();
         }
-        commands.entity(entity).insert(MeshMaterial3d(handle.clone()));
+        commands
+            .entity(entity)
+            .insert(MeshMaterial3d(handle.clone()));
     }
     output.set(format!("beach: {name}"));
 }
@@ -129,7 +138,7 @@ pub(crate) fn sync_beach_sun(
 
 #[cfg(test)]
 mod tests {
-    use bevy_shader_kit::{BeachPreset, WetSandMaterial};
+    use world_geology::{BeachPreset, WetSandMaterial};
 
     use super::*;
     use crate::utils::registry::commands::{CommandAppExt, CommandRegistry, command};

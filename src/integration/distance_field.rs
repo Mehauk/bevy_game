@@ -12,10 +12,7 @@ const SKYBOX_VIEW_COLOR: Color = Color::srgb(0.015, 0.015, 0.018);
 pub(super) fn register(app: &mut App) {
     app.add_observer(dim_the_sky_box);
     app.add_observer(hide_the_sea);
-    app.add_systems(
-        Update,
-        dim_camera_fog.after(TerrainSystems::Atmosphere),
-    );
+    app.add_systems(Update, dim_camera_fog.after(TerrainSystems::Atmosphere));
 }
 
 fn dim_the_sky_box(trigger: On<Add<SkyBox>>, mut commands: Commands) {
@@ -41,9 +38,7 @@ fn dim_camera_fog(
     for (entity, mut fog, stored) in fogs.iter_mut() {
         if view.active {
             if stored.is_none() {
-                commands
-                    .entity(entity)
-                    .insert(DimmedFog(fog.color.alpha()));
+                commands.entity(entity).insert(DimmedFog(fog.color.alpha()));
             }
             fog.color.set_alpha(0.0);
         } else if let Some(DimmedFog(original)) = stored {

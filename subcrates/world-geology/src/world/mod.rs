@@ -2,7 +2,8 @@ pub mod control_map;
 pub mod regions;
 
 use bevy::prelude::*;
-use bevy::render::render_resource::ShaderType;
+
+pub use crate::marching_cubes::FlatSpotZone;
 
 pub const CELL_SIZE: f32 = 58.5216;
 pub const CELLS_X: u32 = 119;
@@ -47,31 +48,9 @@ pub const fn transition_width(level: u32) -> f32 {
     CLIPMAP_N as f32 * grid_spacing(level) / TRANSITION_DIVISOR as f32
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
-pub struct FlatSpotZone {
-    pub center: Vec2,
-    pub inner_radius: f32,
-    pub outer_radius: f32,
-    pub height: f32,
-    pub pad: [f32; 3],
-}
-
-impl FlatSpotZone {
-    pub const fn new(center: Vec2, inner_radius: f32, outer_radius: f32, height: f32) -> Self {
-        Self {
-            center,
-            inner_radius,
-            outer_radius,
-            height,
-            pad: [0.0; 3],
-        }
-    }
-
-    pub fn blend_at(&self, x: f32, z: f32) -> f32 {
-        let d = Vec2::new(x, z).distance(self.center);
-        bevy_shader_kit::flat_spot_blend(self.inner_radius, self.outer_radius, d)
-    }
+pub fn flat_spot_blend_at(zone: &FlatSpotZone, x: f32, z: f32) -> f32 {
+    let d = Vec2::new(x, z).distance(zone.center);
+    crate::flat_spot_blend(zone.inner_radius, zone.outer_radius, d)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +99,7 @@ pub fn default_flat_spots() -> Vec<FlatSpotZone> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::render::render_resource::ShaderType;
 
     #[test]
     fn the_landmass_matches_the_tamriel_cell_grid() {
@@ -173,10 +153,10 @@ mod tests {
     #[test]
     fn a_flat_spot_blends_strongest_at_its_center() {
         let spot = FlatSpotZone::new(Vec2::ZERO, 100.0, 200.0, 150.0);
-        assert!((spot.blend_at(0.0, 0.0) - 0.9).abs() < 1.0e-5);
-        assert_eq!(spot.blend_at(250.0, 0.0), 0.0);
-        assert!(spot.blend_at(150.0, 0.0) > 0.0);
-        assert!(spot.blend_at(150.0, 0.0) < 0.9);
+        assert!((flat_spot_blend_at(&spot, 0.0, 0.0) - 0.9).abs() < 1.0e-5);
+        assert_eq!(flat_spot_blend_at(&spot, 250.0, 0.0), 0.0);
+        assert!(flat_spot_blend_at(&spot, 150.0, 0.0) > 0.0);
+        assert!(flat_spot_blend_at(&spot, 150.0, 0.0) < 0.9);
     }
 
     #[test]

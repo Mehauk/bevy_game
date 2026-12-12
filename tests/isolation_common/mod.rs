@@ -5,7 +5,8 @@ use toml::Value;
 const DEP_SECTIONS: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 
 pub fn parse_manifest(path: &Path) -> Value {
-    let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+    let text =
+        fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
     let table: toml::Table =
         toml::from_str(&text).unwrap_or_else(|e| panic!("cannot parse {}: {e}", path.display()));
     Value::Table(table)
@@ -29,10 +30,13 @@ pub fn member_dirs(root: &Path) -> Vec<PathBuf> {
         .cloned()
         .unwrap_or_default();
     for member in members {
-        let Some(pattern) = member.as_str() else { continue };
+        let Some(pattern) = member.as_str() else {
+            continue;
+        };
         if let Some(glob_dir) = pattern.strip_suffix("/*") {
             let parent = root.join(glob_dir);
-            let entries = fs::read_dir(&parent).unwrap_or_else(|e| panic!("cannot read {}: {e}", parent.display()));
+            let entries = fs::read_dir(&parent)
+                .unwrap_or_else(|e| panic!("cannot read {}: {e}", parent.display()));
             for entry in entries {
                 let dir = entry.expect("read dir entry").path();
                 if dir.join("Cargo.toml").is_file() {
@@ -73,7 +77,9 @@ pub fn dependency_packages(member_dir: &Path) -> Vec<(String, String)> {
     }
     let mut deps = Vec::new();
     for (label, table) in sections {
-        let Some(entries) = table.as_table() else { continue };
+        let Some(entries) = table.as_table() else {
+            continue;
+        };
         for (key, value) in entries {
             let package = value.get("package").and_then(|p| p.as_str()).unwrap_or(key);
             deps.push((label.clone(), package.to_string()));

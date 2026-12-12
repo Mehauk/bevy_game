@@ -74,11 +74,10 @@ pub struct ScreenshotPlugin;
 
 impl Plugin for ScreenshotPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<CaptureScreenshot>()
-            .add_systems(
-                Update,
-                (handle_capture_requests, start_pending_captures).chain(),
-            );
+        app.add_message::<CaptureScreenshot>().add_systems(
+            Update,
+            (handle_capture_requests, start_pending_captures).chain(),
+        );
 
         command!(
             app,
@@ -103,14 +102,18 @@ fn resolve_camera(cameras: &CaptureCameras, selector: &CameraSelector) -> Option
         CameraSelector::Entity(entity) => cameras.get(*entity).ok().map(|item| item.0),
         CameraSelector::Named(name) => cameras
             .iter()
-            .find(|item| item.5.is_some_and(|camera_name| camera_name.as_str() == name))
+            .find(|item| {
+                item.5
+                    .is_some_and(|camera_name| camera_name.as_str() == name)
+            })
             .map(|item| item.0),
         CameraSelector::ActivePrimary => cameras
             .iter()
             .filter(|item| {
                 item.1.is_active
-                    && item.4
-                        .is_none_or(|target| matches!(target, RenderTarget::Window(WindowRef::Primary)))
+                    && item.4.is_none_or(|target| {
+                        matches!(target, RenderTarget::Window(WindowRef::Primary))
+                    })
             })
             .min_by_key(|item| item.1.order)
             .map(|item| item.0),
@@ -124,22 +127,20 @@ fn handle_capture_requests(
     cameras: CaptureCameras,
 ) {
     for request in requests.read() {
-        let Some(
-            (
-                _,
-                camera,
-                global_transform,
-                projection,
-                render_target,
-                _,
-                fog,
-                exposure,
-                tonemapping,
-                layers,
-                depth_prepass,
-                transmission,
-            ),
-        ) = resolve_camera(&cameras, &request.camera).map(|entity| cameras.get(entity).unwrap())
+        let Some((
+            _,
+            camera,
+            global_transform,
+            projection,
+            render_target,
+            _,
+            fog,
+            exposure,
+            tonemapping,
+            layers,
+            depth_prepass,
+            transmission,
+        )) = resolve_camera(&cameras, &request.camera).map(|entity| cameras.get(entity).unwrap())
         else {
             warn!("Screenshot request for unknown camera {:?}", request.camera);
             continue;
@@ -150,10 +151,11 @@ fn handle_capture_requests(
             .clone()
             .unwrap_or_else(default_screenshot_path);
         if let Some(dir) = path.parent()
-            && let Err(err) = fs::create_dir_all(dir) {
-                warn!("Failed to create screenshot directory {dir:?}: {err}");
-                continue;
-            }
+            && let Err(err) = fs::create_dir_all(dir)
+        {
+            warn!("Failed to create screenshot directory {dir:?}: {err}");
+            continue;
+        }
 
         match request.mode {
             CaptureMode::RenderTarget => {
@@ -350,9 +352,9 @@ mod tests {
     }
 
     fn spawn_camera(app: &mut App, camera: Camera, name: Option<&str>) -> Entity {
-        let mut entity = app
-            .world_mut()
-            .spawn((camera, Projection::default(), GlobalTransform::default()));
+        let mut entity =
+            app.world_mut()
+                .spawn((camera, Projection::default(), GlobalTransform::default()));
         if let Some(name) = name {
             entity.insert(Name::new(name.to_string()));
         }
@@ -360,9 +362,12 @@ mod tests {
     }
 
     fn pick(app: &mut App, selector: CameraSelector) -> Option<Entity> {
-        app.add_systems(Update, move |cameras: CaptureCameras, mut picked: ResMut<Picked>| {
-            picked.0 = resolve_camera(&cameras, &selector);
-        });
+        app.add_systems(
+            Update,
+            move |cameras: CaptureCameras, mut picked: ResMut<Picked>| {
+                picked.0 = resolve_camera(&cameras, &selector);
+            },
+        );
         app.update();
         app.world().resource::<Picked>().0
     }
@@ -385,8 +390,22 @@ mod tests {
     #[test]
     fn active_primary_prefers_the_lowest_order_camera() {
         let mut app = app_with_cameras();
-        spawn_camera(&mut app, Camera { order: 1, ..default() }, None);
-        let first = spawn_camera(&mut app, Camera { order: 0, ..default() }, None);
+        spawn_camera(
+            &mut app,
+            Camera {
+                order: 1,
+                ..default()
+            },
+            None,
+        );
+        let first = spawn_camera(
+            &mut app,
+            Camera {
+                order: 0,
+                ..default()
+            },
+            None,
+        );
         assert_eq!(pick(&mut app, CameraSelector::ActivePrimary), Some(first));
     }
 
@@ -405,7 +424,10 @@ mod tests {
     fn named_selector_rejects_unknown_names() {
         let mut app = app_with_cameras();
         spawn_camera(&mut app, Camera::default(), Some("MainCamera"));
-        assert_eq!(pick(&mut app, CameraSelector::Named("Missing".into())), None);
+        assert_eq!(
+            pick(&mut app, CameraSelector::Named("Missing".into())),
+            None
+        );
     }
 
     #[test]
@@ -566,7 +588,8 @@ mod tests {
         app.init_resource::<CommandArgs>()
             .init_resource::<CommandOutput>()
             .add_message::<CaptureScreenshot>();
-        app.world_mut().spawn((Name::new("Terrain"), GlobalTransform::default()));
+        app.world_mut()
+            .spawn((Name::new("Terrain"), GlobalTransform::default()));
         *app.world_mut().resource_mut::<CommandArgs>() = CommandArgs {
             args: vec!["Terrain".into()],
         };
@@ -588,8 +611,11 @@ mod tests {
         app.init_resource::<CommandArgs>()
             .init_resource::<CommandOutput>()
             .add_message::<CaptureScreenshot>();
-        app.world_mut()
-            .spawn((Camera::default(), Name::new("Main"), GlobalTransform::default()));
+        app.world_mut().spawn((
+            Camera::default(),
+            Name::new("Main"),
+            GlobalTransform::default(),
+        ));
         *app.world_mut().resource_mut::<CommandArgs>() = CommandArgs {
             args: vec!["Main".into()],
         };
@@ -598,9 +624,7 @@ mod tests {
         app.world_mut().run_system(system).unwrap();
 
         assert_eq!(
-            app.world()
-                .resource::<Messages<CaptureScreenshot>>()
-                .len(),
+            app.world().resource::<Messages<CaptureScreenshot>>().len(),
             1,
             "a named camera must queue exactly one capture request"
         );

@@ -1,4 +1,6 @@
-use bevy::{light::NotShadowCaster, mesh::VertexAttributeValues, pbr::StandardMaterial, prelude::*};
+use bevy::{
+    light::NotShadowCaster, mesh::VertexAttributeValues, pbr::StandardMaterial, prelude::*,
+};
 use bevy_shader_kit::{
     DistanceFieldViewExt, DistanceFieldViewMaterial, DistanceFieldViewUniform, GpuBakeSdfRequest,
     SdfBakeQueue, SdfVolume, uninit_sdf_image,
@@ -46,7 +48,8 @@ impl FieldGeometry {
     fn push_part(&mut self, positions: &[Vec3], indices: &[u32]) {
         let base = self.vertices.len() as u32;
         self.vertices.extend_from_slice(positions);
-        self.indices.extend(indices.iter().map(|index| index + base));
+        self.indices
+            .extend(indices.iter().map(|index| index + base));
     }
 
     fn bounds(&self) -> Option<FieldBounds> {
@@ -74,7 +77,10 @@ fn mesh_triangles(mesh: &Mesh) -> Option<Vec<u32>> {
     Some(mesh.indices()?.iter().map(|index| index as u32).collect())
 }
 
-fn opaque_material(materials: &Assets<StandardMaterial>, handle: &Handle<StandardMaterial>) -> bool {
+fn opaque_material(
+    materials: &Assets<StandardMaterial>,
+    handle: &Handle<StandardMaterial>,
+) -> bool {
     materials
         .get(handle)
         .is_some_and(|m| m.alpha_mode == AlphaMode::Opaque && m.base_color.alpha() >= 1.0)
@@ -194,11 +200,8 @@ pub fn bake_distance_fields(
             max: bounds.max + border,
         };
         let resolution = field_bounds.resolution(source.texel);
-        let volume = SdfVolume::from_bounds(
-            field_bounds.min,
-            field_bounds.max,
-            resolution.as_vec3(),
-        );
+        let volume =
+            SdfVolume::from_bounds(field_bounds.min, field_bounds.max, resolution.as_vec3());
         let image = images.add(uninit_sdf_image(resolution));
         bake_queue.push(GpuBakeSdfRequest {
             image: image.clone(),
@@ -232,7 +235,8 @@ pub fn bake_distance_fields(
                 DistanceFieldVolume,
                 ChildOf(entity),
                 Visibility::Hidden,
-                Transform::from_translation(center).with_scale(span + Vec3::splat(2.0 * glow_range)),
+                Transform::from_translation(center)
+                    .with_scale(span + Vec3::splat(2.0 * glow_range)),
                 Mesh3d(unit_cube.0.clone()),
                 MeshMaterial3d(view_material.clone()),
                 NotShadowCaster,
@@ -267,20 +271,30 @@ mod tests {
     fn merged_geometry_rebases_each_part_to_its_own_vertex_range() {
         let mut geometry = FieldGeometry::default();
         let (first, first_indices) = cube_at(Mat4::IDENTITY, [1.0, 1.0, 1.0]);
-        let (second, second_indices) = cube_at(Mat4::from_translation(Vec3::X * 4.0), [1.0, 2.0, 3.0]);
+        let (second, second_indices) =
+            cube_at(Mat4::from_translation(Vec3::X * 4.0), [1.0, 2.0, 3.0]);
         geometry.push_part(&first, &first_indices);
         geometry.push_part(&second, &second_indices);
 
         assert_eq!(geometry.vertices.len(), first.len() + second.len());
         let base = first.len() as u32;
-        assert_eq!(geometry.indices.len(), first_indices.len() + second_indices.len());
+        assert_eq!(
+            geometry.indices.len(),
+            first_indices.len() + second_indices.len()
+        );
         assert_eq!(&geometry.indices[..first_indices.len()], &first_indices[..]);
         assert_eq!(
             &geometry.indices[first_indices.len()..],
-            &second_indices.iter().map(|i| i + base).collect::<Vec<u32>>()[..]
+            &second_indices
+                .iter()
+                .map(|i| i + base)
+                .collect::<Vec<u32>>()[..]
         );
         assert!(
-            geometry.indices.iter().all(|i| (*i as usize) < geometry.vertices.len()),
+            geometry
+                .indices
+                .iter()
+                .all(|i| (*i as usize) < geometry.vertices.len()),
             "every index must address the merged vertex buffer"
         );
     }
@@ -288,7 +302,10 @@ mod tests {
     #[test]
     fn bounds_span_every_part() {
         let mut geometry = FieldGeometry::default();
-        geometry.push_part(&[Vec3::new(-1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 2.0)], &[0, 1, 0]);
+        geometry.push_part(
+            &[Vec3::new(-1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 2.0)],
+            &[0, 1, 0],
+        );
         geometry.push_part(&[Vec3::new(3.0, -2.0, 5.0)], &[]);
         let bounds = geometry.bounds().unwrap();
         assert_eq!(bounds.min, Vec3::new(-1.0, -2.0, 0.0));
@@ -317,7 +334,10 @@ mod tests {
     #[test]
     fn the_bake_target_is_an_uninitialized_storage_texture() {
         let image = uninit_sdf_image(UVec3::new(8, 16, 32));
-        assert!(image.data.is_none(), "the field must never be staged through the CPU");
+        assert!(
+            image.data.is_none(),
+            "the field must never be staged through the CPU"
+        );
         let descriptor = image.texture_descriptor;
         assert_eq!(descriptor.format, TextureFormat::R32Float);
         assert_eq!(descriptor.dimension, TextureDimension::D3);

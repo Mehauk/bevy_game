@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use super::{Buoyant, BuoyancyWaterSamples};
+use super::{BuoyancyWaterSamples, Buoyant};
 
 const FLOAT_STIFFNESS: f32 = 14.0;
 const FLOAT_DAMPING: f32 = 4.0;
@@ -105,7 +105,12 @@ fn hull_tilt(buoyant: &Buoyant, samples: &BuoyancyWaterSamples, dry_level: f32) 
 
 pub fn settle_hulls(
     time: Res<Time>,
-    mut hulls: Query<(&Buoyant, &BuoyancyWaterSamples, &mut HullRide, &mut Transform)>,
+    mut hulls: Query<(
+        &Buoyant,
+        &BuoyancyWaterSamples,
+        &mut HullRide,
+        &mut Transform,
+    )>,
 ) {
     let dt = time.delta_secs();
     for (buoyant, samples, mut ride, mut transform) in &mut hulls {
@@ -146,9 +151,8 @@ pub fn settle_hulls(
 
         let yaw = transform.rotation.to_euler(EulerRot::YXZ).0;
         transform.translation.y = height;
-        transform.rotation = Quat::from_rotation_y(yaw)
-            * Quat::from_rotation_x(pitch)
-            * Quat::from_rotation_z(roll);
+        transform.rotation =
+            Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch) * Quat::from_rotation_z(roll);
     }
 }
 
@@ -158,7 +162,12 @@ mod tests {
     use crate::buoyancy::BuoyancyProbe;
     use crate::buoyancy::WaterPointSample;
 
-    fn hull_handed(bow: f32, stern: f32, starboard: f32, port: f32) -> (Buoyant, BuoyancyWaterSamples) {
+    fn hull_handed(
+        bow: f32,
+        stern: f32,
+        starboard: f32,
+        port: f32,
+    ) -> (Buoyant, BuoyancyWaterSamples) {
         let buoyant = Buoyant::with_probes(vec![
             BuoyancyProbe::new(Vec3::ZERO, 0.6, 0.4),
             BuoyancyProbe::new(Vec3::new(0.0, 0.0, 7.0), 0.6, 0.15),
@@ -181,15 +190,36 @@ mod tests {
 
     #[test]
     fn a_boat_settles_onto_the_water_it_rides() {
-        let (ride, velocity) = spring(f32::NEG_INFINITY, 0.0, 0.4, 0.016, FLOAT_STIFFNESS, FLOAT_DAMPING);
-        assert_eq!((ride, velocity), (0.4, 0.0), "first contact snaps to the surface");
+        let (ride, velocity) = spring(
+            f32::NEG_INFINITY,
+            0.0,
+            0.4,
+            0.016,
+            FLOAT_STIFFNESS,
+            FLOAT_DAMPING,
+        );
+        assert_eq!(
+            (ride, velocity),
+            (0.4, 0.0),
+            "first contact snaps to the surface"
+        );
 
         let mut ride = -1.0;
         let mut velocity = 0.0;
         for _ in 0..600 {
-            (ride, velocity) = spring(ride, velocity, 0.4, 1.0 / 60.0, FLOAT_STIFFNESS, FLOAT_DAMPING);
+            (ride, velocity) = spring(
+                ride,
+                velocity,
+                0.4,
+                1.0 / 60.0,
+                FLOAT_STIFFNESS,
+                FLOAT_DAMPING,
+            );
         }
-        assert!((ride - 0.4).abs() < 1e-2, "the spring settles on the surface");
+        assert!(
+            (ride - 0.4).abs() < 1e-2,
+            "the spring settles on the surface"
+        );
         assert!(velocity.abs() < 1e-2, "and stops bouncing");
     }
 
@@ -199,10 +229,20 @@ mod tests {
         let mut velocity = 0.0;
         let mut peak: f32 = 0.0;
         for _ in 0..600 {
-            (roll, velocity) = spring(roll, velocity, 0.2, 1.0 / 60.0, ROLL_STIFFNESS, ROLL_DAMPING);
+            (roll, velocity) = spring(
+                roll,
+                velocity,
+                0.2,
+                1.0 / 60.0,
+                ROLL_STIFFNESS,
+                ROLL_DAMPING,
+            );
             peak = peak.max(roll);
         }
-        assert!(peak > 0.2, "the hull rolls past the slope it is handed, got {peak}");
+        assert!(
+            peak > 0.2,
+            "the hull rolls past the slope it is handed, got {peak}"
+        );
         assert!((roll - 0.2).abs() < 1e-2, "and settles on it, got {roll}");
         assert!(velocity.abs() < 1e-2, "without ringing");
     }
@@ -210,15 +250,28 @@ mod tests {
     #[test]
     fn a_hull_does_not_snap_to_the_first_wave() {
         let (roll, _) = spring(0.0, 0.0, 0.3, 1.0 / 60.0, ROLL_STIFFNESS, ROLL_DAMPING);
-        assert!(roll < 0.03, "one frame of swell barely moves the hull, got {roll}");
+        assert!(
+            roll < 0.03,
+            "one frame of swell barely moves the hull, got {roll}"
+        );
     }
 
     #[test]
     fn a_dry_waterline_never_poisons_the_hull() {
         let (roll, velocity) = spring(0.0, 0.0, f32::NAN, 1.0 / 60.0, ROLL_STIFFNESS, ROLL_DAMPING);
         assert!(roll.is_nan(), "there is nothing to lean on yet");
-        let (roll, _) = spring(roll, velocity, 0.1, 1.0 / 60.0, ROLL_STIFFNESS, ROLL_DAMPING);
-        assert!((roll - 0.1).abs() < 1e-5, "and it recovers the moment the water comes back, got {roll}");
+        let (roll, _) = spring(
+            roll,
+            velocity,
+            0.1,
+            1.0 / 60.0,
+            ROLL_STIFFNESS,
+            ROLL_DAMPING,
+        );
+        assert!(
+            (roll - 0.1).abs() < 1e-5,
+            "and it recovers the moment the water comes back, got {roll}"
+        );
     }
 
     #[test]
@@ -283,9 +336,18 @@ mod tests {
         }
 
         let transform = app.world().get::<Transform>(hull).unwrap();
-        assert!(transform.translation.y.abs() < 1e-2, "settled on the flat sea");
+        assert!(
+            transform.translation.y.abs() < 1e-2,
+            "settled on the flat sea"
+        );
         let (yaw, pitch, roll) = transform.rotation.to_euler(EulerRot::YXZ);
-        assert!((yaw - 1.0).abs() < 1e-4, "the helm's heading survives the springs");
-        assert!(pitch.abs() < 1e-4 && roll.abs() < 1e-4, "and the hull sits level");
+        assert!(
+            (yaw - 1.0).abs() < 1e-4,
+            "the helm's heading survives the springs"
+        );
+        assert!(
+            pitch.abs() < 1e-4 && roll.abs() < 1e-4,
+            "and the hull sits level"
+        );
     }
 }

@@ -1,13 +1,14 @@
 use bevy::{pbr::MaterialPlugin, prelude::*};
-use bevy_shader_kit::{SkyMaterial, WetSandMaterial};
+use bevy_shader_kit::SkyMaterial;
+use world_geology::WetSandMaterial;
 
 use crate::{
-    utils::spawn::SpawnGroundHeight,
     utils::registry::{
         commands::{CommandAppExt, command},
         debug_info::{DebugInfoAppExt, debug_info},
         debug_views::{DebugViewAppExt, debug_view},
     },
+    utils::spawn::SpawnGroundHeight,
 };
 
 mod atmosphere;
@@ -35,17 +36,17 @@ use atmosphere::{
     setup_atmosphere, sync_terrain_fog, toggle_atmospheric_fog, toggle_day_night_cycle,
     toggle_fog_light_influence,
 };
+pub use chunks::{TerrainChunk, TerrainSurfaceMaterial, TerrainViewer};
 use chunks::{
     attach_finished_chunk_meshes, chunk_debug_info, spawn_terrain_chunks, sync_chunk_colliders,
     update_chunk_lods,
 };
-pub use chunks::{TerrainChunk, TerrainSurfaceMaterial, TerrainViewer};
-use generator::{regenerate_terrain, set_erosion_seed, set_terrain_generator, toggle_erosion};
-pub use generator::Terrain;
 #[cfg(test)]
 pub use erosion::ErosionConfig;
+pub use generator::Terrain;
 #[cfg(test)]
 pub use generator::{Generator, TerrainConfig};
+use generator::{regenerate_terrain, set_erosion_seed, set_terrain_generator, toggle_erosion};
 #[cfg(test)]
 pub use splines::TerrainSplineFeature;
 
@@ -115,11 +116,7 @@ impl Plugin for TerrainPlugin {
         command!(app, "Set the time of day", set_time_of_day);
         command!(app, "Toggle the day/night cycle", toggle_day_night_cycle);
         command!(app, "Set the length of a day", set_day_length);
-        command!(
-            app,
-            "Set the terrain generator",
-            set_terrain_generator
-        );
+        command!(app, "Set the terrain generator", set_terrain_generator);
         command!(app, "Regenerate the terrain", regenerate_terrain);
         command!(
             app,
@@ -158,7 +155,11 @@ impl Plugin for TerrainPlugin {
         );
         debug_info!(app, "Chunks", chunk_debug_info);
         debug_view!(app, "chunks", "Chunk grid painted on the terrain surface");
-        debug_view!(app, "lod", "Chunk LOD regions painted on the terrain surface");
+        debug_view!(
+            app,
+            "lod",
+            "Chunk LOD regions painted on the terrain surface"
+        );
         debug_view!(
             app,
             "splines",

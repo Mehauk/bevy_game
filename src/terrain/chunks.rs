@@ -8,8 +8,9 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
-use bevy_shader_kit::{WetSandExt, WetSandMaterial};
-use world_water::{WetSandSurface, scalar_placeholder_image};
+use world_geology::WetSandSurface;
+use world_geology::{WetSandExt, WetSandMaterial};
+use world_water::scalar_placeholder_image;
 
 use super::generator::{StitchFlags, Terrain, build_chunk_collider, build_chunk_mesh};
 
@@ -84,7 +85,10 @@ fn placeholder_image(
 }
 
 fn dry_terrain_placeholder(images: &mut Assets<Image>) -> Handle<Image> {
-    let bytes: Vec<u8> = [1.0e4f32, 1.0e4].iter().flat_map(|v| v.to_le_bytes()).collect();
+    let bytes: Vec<u8> = [1.0e4f32, 1.0e4]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
     placeholder_image(images, bytes, TextureFormat::Rg32Float)
 }
 
@@ -105,7 +109,9 @@ fn stayed_put<T: PartialEq>(
 
 fn collider_distance(viewer: &TerrainViewer, point: Vec3) -> f32 {
     let camera = viewer_distance(viewer, point);
-    viewer.physics.map_or(camera, |anchor| camera.min(flat_distance(anchor, point)))
+    viewer
+        .physics
+        .map_or(camera, |anchor| camera.min(flat_distance(anchor, point)))
 }
 
 pub(super) fn spawn_terrain_chunks(
@@ -124,7 +130,11 @@ pub(super) fn spawn_terrain_chunks(
         },
         extension: WetSandExt {
             wetness_map: scalar_placeholder_image(&mut images, 0.0),
-            geology_map: placeholder_image(&mut images, vec![128, 0, 128, 128], TextureFormat::Rgba8Unorm),
+            geology_map: placeholder_image(
+                &mut images,
+                vec![128, 0, 128, 128],
+                TextureFormat::Rgba8Unorm,
+            ),
             terrain_map: dry_terrain_placeholder(&mut images),
             sediment_map: placeholder_image(&mut images, vec![0, 0], TextureFormat::Rg8Unorm),
             ..default()
@@ -157,7 +167,10 @@ pub(super) fn spawn_terrain_chunks(
             Restitution::ZERO.with_combine_rule(CoefficientCombine::Min),
         ));
         if collider_distance(&viewer, position) <= radius {
-            entity.insert((build_chunk_collider(&sampler, coord), ColliderRevision(revision)));
+            entity.insert((
+                build_chunk_collider(&sampler, coord),
+                ColliderRevision(revision),
+            ));
         }
     }
 }
@@ -202,7 +215,9 @@ pub(super) fn update_chunk_lods(
         if chunk.lod == lod && chunk.flags == flags && !stale {
             continue;
         }
-        if pending.is_some_and(|task| task.lod == lod && task.flags == flags && task.revision == revision) {
+        if pending
+            .is_some_and(|task| task.lod == lod && task.flags == flags && task.revision == revision)
+        {
             continue;
         }
         let coord = chunk.coord;
@@ -282,7 +297,13 @@ pub(super) fn sync_chunk_colliders(
     terrain: Res<Terrain>,
     viewer: Res<TerrainViewer>,
     mut commands: Commands,
-    chunks: Query<(Entity, &TerrainChunk, &Transform, Has<Collider>, Option<&ColliderRevision>)>,
+    chunks: Query<(
+        Entity,
+        &TerrainChunk,
+        &Transform,
+        Has<Collider>,
+        Option<&ColliderRevision>,
+    )>,
     mut seen: Local<Option<(Vec3, Option<Vec3>, u64, usize)>>,
 ) {
     let watched = (
@@ -291,12 +312,14 @@ pub(super) fn sync_chunk_colliders(
         terrain.revision(),
         chunks.iter().count(),
     );
-    let settled = seen.as_ref().is_some_and(|(position, anchor, revision, count)| {
-        *anchor == watched.1
-            && *revision == watched.2
-            && *count == watched.3
-            && flat_distance(*position, watched.0) <= SWEEP_GATE
-    });
+    let settled = seen
+        .as_ref()
+        .is_some_and(|(position, anchor, revision, count)| {
+            *anchor == watched.1
+                && *revision == watched.2
+                && *count == watched.3
+                && flat_distance(*position, watched.0) <= SWEEP_GATE
+        });
     if settled {
         return;
     }
@@ -315,7 +338,9 @@ pub(super) fn sync_chunk_colliders(
                 ));
             }
         } else if distance > detach_beyond {
-            commands.entity(entity).remove::<(Collider, ColliderRevision)>();
+            commands
+                .entity(entity)
+                .remove::<(Collider, ColliderRevision)>();
         } else if stamped.is_none_or(|stamped| stamped.0 != revision) {
             commands.entity(entity).insert((
                 build_chunk_collider(&terrain, chunk.coord),
@@ -417,7 +442,12 @@ mod tests {
             .add_systems(Startup, spawn_terrain_chunks)
             .add_systems(
                 Update,
-                (update_chunk_lods, sync_chunk_colliders, attach_finished_chunk_meshes).chain(),
+                (
+                    update_chunk_lods,
+                    sync_chunk_colliders,
+                    attach_finished_chunk_meshes,
+                )
+                    .chain(),
             );
         app
     }
@@ -447,9 +477,17 @@ mod tests {
             stayed_put(&seen, (Vec3::new(0.5, 0.0, 0.5), None, 7), SWEEP_GATE),
             "a step shorter than the gate cannot change which chunk needs which lod"
         );
-        assert!(!stayed_put(&seen, (Vec3::new(4.0, 0.0, 0.0), None, 7), SWEEP_GATE));
+        assert!(!stayed_put(
+            &seen,
+            (Vec3::new(4.0, 0.0, 0.0), None, 7),
+            SWEEP_GATE
+        ));
         assert!(!stayed_put(&seen, (Vec3::ZERO, None, 8), SWEEP_GATE));
-        assert!(!stayed_put(&seen, (Vec3::ZERO, Some(Vec3::X), 7), SWEEP_GATE));
+        assert!(!stayed_put(
+            &seen,
+            (Vec3::ZERO, Some(Vec3::X), 7),
+            SWEEP_GATE
+        ));
         let unseen: Option<(Vec3, Option<Vec3>, u64)> = None;
         assert!(!stayed_put(&unseen, (Vec3::ZERO, None, 7), SWEEP_GATE));
     }
@@ -536,9 +574,7 @@ mod tests {
         settle(&mut app);
 
         let built = app.world().resource::<Assets<Mesh>>().len();
-        app.world_mut()
-            .resource_mut::<TerrainViewer>()
-            .position = Vec3::new(150.0, 1.0, 150.0);
+        app.world_mut().resource_mut::<TerrainViewer>().position = Vec3::new(150.0, 1.0, 150.0);
         settle(&mut app);
 
         assert_eq!(count::<ChunkMeshTask>(app.world()), 0);
@@ -554,9 +590,7 @@ mod tests {
         app.update();
 
         let corner = IVec2::new(4, 4);
-        app.world_mut()
-            .resource_mut::<TerrainViewer>()
-            .position = Vec3::new(150.0, 1.0, 150.0);
+        app.world_mut().resource_mut::<TerrainViewer>().position = Vec3::new(150.0, 1.0, 150.0);
         for _ in 0..4 {
             app.update();
         }
@@ -571,7 +605,10 @@ mod tests {
                 .count()
                 > 0
         };
-        assert!(has_collider(&app, corner), "the far corner gained a collider");
+        assert!(
+            has_collider(&app, corner),
+            "the far corner gained a collider"
+        );
         assert!(
             !has_collider(&app, IVec2::new(2, 2)),
             "the origin chunk lost its collider"
@@ -583,12 +620,8 @@ mod tests {
         let mut app = lod_app();
         app.update();
 
-        app.world_mut()
-            .resource_mut::<TerrainViewer>()
-            .position = Vec3::new(150.0, 1.0, 150.0);
-        app.world_mut()
-            .resource_mut::<TerrainViewer>()
-            .physics = Some(Vec3::ZERO);
+        app.world_mut().resource_mut::<TerrainViewer>().position = Vec3::new(150.0, 1.0, 150.0);
+        app.world_mut().resource_mut::<TerrainViewer>().physics = Some(Vec3::ZERO);
         for _ in 0..4 {
             app.update();
         }
@@ -641,7 +674,10 @@ mod tests {
             })
             .filter(|stamped| stamped.0 != revision)
             .count();
-        assert_eq!(stale_colliders, 0, "active colliders rebuilt at the new revision");
+        assert_eq!(
+            stale_colliders, 0,
+            "active colliders rebuilt at the new revision"
+        );
         let colliders = count::<Collider>(app.world());
         assert!(colliders > 0, "the viewer keeps colliders nearby");
         let stamped = app

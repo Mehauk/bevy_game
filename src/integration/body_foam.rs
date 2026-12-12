@@ -1,5 +1,6 @@
 use bevy::prelude::*;
-use bevy_shader_kit::{SdfVolume, WaterMaterial};
+use bevy_shader_kit::SdfVolume;
+use world_water::WaterMaterial;
 
 use world_water::WaterSurface;
 
@@ -39,7 +40,7 @@ fn sync_body_sdf(
 mod tests {
     use super::*;
     use bevy::pbr::StandardMaterial;
-    use bevy_shader_kit::WaterMaterialExt;
+    use world_water::WaterMaterialExt;
 
     #[test]
     fn the_console_toggle_survives_the_body_sync() {

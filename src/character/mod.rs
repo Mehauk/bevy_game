@@ -8,9 +8,9 @@ use avian3d::prelude::*;
 use bevy::{prelude::*, transform::TransformSystems};
 use bevy_enhanced_input::prelude::*;
 
-use crate::utils::spawn::SpawnGroundHeight;
 use crate::utils::registry::commands::{CommandAppExt, command};
 use crate::utils::registry::debug_info::{DebugInfoAppExt, debug_info};
+use crate::utils::spawn::SpawnGroundHeight;
 
 use commands::{
     debug_movement_speed, debug_movement_state, debug_position, debug_water_depth,
@@ -24,12 +24,12 @@ use locomotion::character_physics_move;
 use presentation::{character_rotate_body, sync_body_visibility};
 
 pub use locomotion::{camera_relative_direction, camera_relative_direction_3d};
+#[cfg(test)]
+pub use types::FEET_OFFSET;
 pub use types::{
     CAPSULE_HEIGHT, CAPSULE_RADIUS, CAPSULE_TOTAL_HEIGHT, CHARACTER_SPAWN_OFFSET_Y, Character,
     GroundState, MovementState, SubmersionState,
 };
-#[cfg(test)]
-pub use types::FEET_OFFSET;
 pub(crate) use types::{CameraFacing, CharacterBody};
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]

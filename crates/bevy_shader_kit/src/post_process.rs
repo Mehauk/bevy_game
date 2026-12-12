@@ -7,6 +7,7 @@ use bevy::{
     ecs::error::BevyError,
     prelude::*,
     render::{
+        Render, RenderApp, RenderStartup, RenderSystems,
         extract_component::{
             ComponentUniforms, DynamicUniformIndex, ExtractComponent, ExtractComponentPlugin,
             UniformComponentPlugin,
@@ -15,29 +16,24 @@ use bevy::{
         render_resource::{
             BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
             CachedRenderPipelineId, Canonical, ColorTargetState, ColorWrites, FragmentState,
-            Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline,
-            RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages,
-            ShaderType, Specializer, SpecializerKey, TextureFormat, TextureSampleType, Variants,
+            Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor,
+            RenderPipeline, RenderPipelineDescriptor, Sampler, SamplerBindingType,
+            SamplerDescriptor, ShaderStages, ShaderType, Specializer, SpecializerKey,
+            TextureFormat, TextureSampleType, Variants,
             binding_types::{
-                sampler, texture_2d, texture_depth_2d, texture_depth_2d_multisampled, uniform_buffer,
+                sampler, texture_2d, texture_depth_2d, texture_depth_2d_multisampled,
+                uniform_buffer,
             },
             encase::internal::WriteInto,
         },
         renderer::{RenderContext, RenderDevice, ViewQuery},
         view::{ExtractedView, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms},
-        Render, RenderApp, RenderStartup, RenderSystems,
     },
     shader::{Shader, ShaderDefVal, ShaderRef},
 };
 
 pub trait PostProcessEffect:
-    Component
-    + ExtractComponent<RenderApp>
-    + Clone
-    + Copy
-    + ShaderType
-    + WriteInto
-    + Default
+    Component + ExtractComponent<RenderApp> + Clone + Copy + ShaderType + WriteInto + Default
 {
     fn fragment_shader() -> ShaderRef;
 
@@ -170,7 +166,9 @@ fn init_post_process_pipeline<T: PostProcessEffect>(
     let sampler = render_device.create_sampler(&SamplerDescriptor::default());
     let shader = match T::fragment_shader() {
         ShaderRef::Default => {
-            unimplemented!("PostProcessEffect::fragment_shader() must not return ShaderRef::Default")
+            unimplemented!(
+                "PostProcessEffect::fragment_shader() must not return ShaderRef::Default"
+            )
         }
         ShaderRef::Handle(handle) => handle,
         ShaderRef::Path(path) => asset_server.load(path),

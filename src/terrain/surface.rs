@@ -1,8 +1,8 @@
 use bevy::prelude::*;
-use bevy_shader_kit::{
-    DynamicShaderRegistry, SurfaceExt, SurfaceKind, SurfaceLayer, SurfaceMaterial, SurfacePalette,
-    SurfacePreset, TerrainPalettes, WetSandMaterial, Wetness, WorldField, SURFACE_LAYER_HOOK,
-    surface_blueprint, terrain_blueprint,
+use bevy_shader_kit::{DynamicShaderRegistry, WorldField};
+use world_geology::{
+    SURFACE_LAYER_HOOK, SurfaceExt, SurfaceKind, SurfaceLayer, SurfaceMaterial, SurfacePalette,
+    SurfacePreset, TerrainPalettes, WetSandMaterial, Wetness, surface_blueprint, terrain_blueprint,
 };
 use world_water::{FieldUpdate, FloodField, ScalarFieldUpload, scalar_placeholder_image};
 
@@ -225,7 +225,8 @@ pub(crate) fn set_surface(
         paint.material = None;
         for (entity, _, painted) in &chunks {
             if painted.is_some() {
-                commands.entity(entity)
+                commands
+                    .entity(entity)
                     .remove::<MeshMaterial3d<SurfaceMaterial>>()
                     .insert(MeshMaterial3d(terrain_surface.material.clone()));
             }
@@ -252,9 +253,13 @@ pub(crate) fn set_surface(
     paint.material = Some(handle.clone());
     for (entity, wet_sand, _) in &chunks {
         if wet_sand.is_some() {
-            commands.entity(entity).remove::<MeshMaterial3d<WetSandMaterial>>();
+            commands
+                .entity(entity)
+                .remove::<MeshMaterial3d<WetSandMaterial>>();
         }
-        commands.entity(entity).insert(MeshMaterial3d(handle.clone()));
+        commands
+            .entity(entity)
+            .insert(MeshMaterial3d(handle.clone()));
     }
     output.set(format!("surface: {name}"));
 }
@@ -306,7 +311,7 @@ pub(crate) fn sync_surface_sun(
 
 #[cfg(test)]
 mod tests {
-    use bevy_shader_kit::{BeachPreset, SurfacePreset};
+    use world_geology::{BeachPreset, SurfacePreset};
 
     use super::*;
     use crate::utils::registry::commands::{CommandAppExt, CommandRegistry, command};
@@ -385,7 +390,7 @@ mod tests {
             .expect("a surface is painted")
     }
 
-    fn terrain_extension(app: &App) -> bevy_shader_kit::WetSandExt {
+    fn terrain_extension(app: &App) -> world_geology::WetSandExt {
         let terrain = app.world().resource::<TerrainSurfaceMaterial>();
         app.world()
             .resource::<Assets<WetSandMaterial>>()
@@ -419,14 +424,22 @@ mod tests {
         run(
             &mut app,
             "set_surface",
-            vec!["soil-loamy".into(), "0.5".into(), "0.1".into(), "0.1".into()],
+            vec![
+                "soil-loamy".into(),
+                "0.5".into(),
+                "0.1".into(),
+                "0.1".into(),
+            ],
         );
         let material = app
             .world()
             .resource::<Assets<SurfaceMaterial>>()
             .get(&painted_material(&app))
             .unwrap();
-        assert_eq!(material.extension.palette.base_low, Vec4::new(0.5, 0.1, 0.1, 1.0));
+        assert_eq!(
+            material.extension.palette.base_low,
+            Vec4::new(0.5, 0.1, 0.1, 1.0)
+        );
     }
 
     #[test]
@@ -481,7 +494,10 @@ mod tests {
         assert_eq!(output.as_deref(), Some("terrain rock: obsidian"));
         let extension = terrain_extension(&app);
         assert!(extension.override_shader.is_some());
-        assert_eq!(extension.palettes.rock, SurfaceKind::find("obsidian").unwrap().palette);
+        assert_eq!(
+            extension.palettes.rock,
+            SurfaceKind::find("obsidian").unwrap().palette
+        );
         assert_eq!(extension.surface.strata.z, LITHOLOGY_BLEND);
     }
 

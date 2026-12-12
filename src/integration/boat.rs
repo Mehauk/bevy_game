@@ -23,9 +23,12 @@ fn set_boat_speed(
     mut fleet: ResMut<BoatFleet>,
     mut output: ResMut<CommandOutput>,
 ) {
-    let Some(speed) =
-        arg_f32(&args, &mut output, 0, "Usage: set_boat_speed <metres per second>")
-    else {
+    let Some(speed) = arg_f32(
+        &args,
+        &mut output,
+        0,
+        "Usage: set_boat_speed <metres per second>",
+    ) else {
         return;
     };
     if speed <= 0.0 {

@@ -5,8 +5,8 @@ use crate::character::ground::stand_on_the_ground;
 use crate::character::types::{
     Character, GroundState, MovementState, SubmersionState, horizontal_speed,
 };
-use crate::utils::spawn::SpawnGroundHeight;
 use crate::utils::registry::commands::{CommandArgs, CommandOutput};
+use crate::utils::spawn::SpawnGroundHeight;
 
 const DEFAULT_SPEED_DELTA: f32 = 2.0;
 

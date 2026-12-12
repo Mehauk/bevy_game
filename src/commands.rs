@@ -245,7 +245,8 @@ mod tests {
         let history = app.world().resource::<CommandHistory>();
         assert_eq!(history.entries.len(), HISTORY_LIMIT);
         assert_eq!(
-            history.entries.front().unwrap().command, "ok 5",
+            history.entries.front().unwrap().command,
+            "ok 5",
             "the five oldest lines are gone"
         );
     }
@@ -331,9 +332,7 @@ mod tests {
         *world.resource_mut::<CommandArgs>() = CommandArgs {
             args: vec!["outer".to_string()],
         };
-        world
-            .resource_mut::<CommandOutput>()
-            .set("outer output");
+        world.resource_mut::<CommandOutput>().set("outer output");
         let system_id = world
             .resource::<CommandRegistry>()
             .get("test>inner")

@@ -1,11 +1,11 @@
 use avian3d::prelude::{LinearVelocity, Position};
 use bevy::prelude::*;
-use bevy_shader_kit::WaterMaterial;
+use world_water::WaterMaterial;
 use world_water::WaterSurface;
 use world_water::boat::{Boat, BoatFleet, BoatSystems, HULL_BEAM, HULL_LENGTH};
 
 use crate::character::{CAPSULE_RADIUS, CAPSULE_TOTAL_HEIGHT, Character, SubmersionState};
-use crate::wake::{WakeMotion, WakeRig, WakeStraddle, WakeSystems, WakeTrail, WakeField};
+use crate::wake::{WakeField, WakeMotion, WakeRig, WakeStraddle, WakeSystems, WakeTrail};
 
 const HULL_FULL_SPEED: f32 = 6.0;
 const SWIMMER_BEAM: f32 = CAPSULE_RADIUS * 2.0 + 0.3;
@@ -68,14 +68,17 @@ fn steer_hulls(
 }
 
 fn steer_surface_movers(
-    mut straddlers: Query<(
-        Option<&Transform>,
-        Option<&Position>,
-        Option<&LinearVelocity>,
-        Option<&SubmersionState>,
-        &mut WakeMotion,
-        &mut WakeTrail,
-    ), (With<WakeStraddle>, Without<Boat>)>,
+    mut straddlers: Query<
+        (
+            Option<&Transform>,
+            Option<&Position>,
+            Option<&LinearVelocity>,
+            Option<&SubmersionState>,
+            &mut WakeMotion,
+            &mut WakeTrail,
+        ),
+        (With<WakeStraddle>, Without<Boat>),
+    >,
 ) {
     for (transform, position, velocity, submersion, mut motion, mut trail) in &mut straddlers {
         if submersion.is_some_and(|state| !state.breaks_surface()) {
@@ -116,8 +119,8 @@ fn publish_wakes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy_shader_kit::WakeSet;
     use crate::wake::WakePlugin;
+    use world_water::WakeSet;
 
     fn fleet_app(enabled: bool) -> App {
         let mut app = App::new();
@@ -129,10 +132,7 @@ mod tests {
                 ..default()
             })
             .add_observer(rig_hull)
-            .add_systems(
-                Update,
-                steer_hulls.before(WakeSystems::Trail),
-            );
+            .add_systems(Update, steer_hulls.before(WakeSystems::Trail));
         app.world_mut().spawn(Boat {
             position: Vec2::ZERO,
             heading: 0.0,
@@ -203,7 +203,11 @@ mod tests {
     fn a_moored_ship_drops_its_wake() {
         let mut app = fleet_app(true);
         for step in 1..=6 {
-            for mut boat in app.world_mut().query::<&mut Boat>().iter_mut(app.world_mut()) {
+            for mut boat in app
+                .world_mut()
+                .query::<&mut Boat>()
+                .iter_mut(app.world_mut())
+            {
                 boat.position = Vec2::new(step as f32 * 4.0, 0.0);
             }
             app.update();
@@ -241,10 +245,7 @@ mod tests {
         app.update();
 
         let world = app.world_mut();
-        for mut velocity in world
-            .query::<&mut LinearVelocity>()
-            .iter_mut(world)
-        {
+        for mut velocity in world.query::<&mut LinearVelocity>().iter_mut(world) {
             velocity.0 = Vec3::ZERO;
         }
         app.update();
@@ -352,14 +353,25 @@ mod tests {
             );
         app.world_mut().spawn(Boat::default());
         for step in 1..=6 {
-            for mut boat in app.world_mut().query::<&mut Boat>().iter_mut(app.world_mut()) {
+            for mut boat in app
+                .world_mut()
+                .query::<&mut Boat>()
+                .iter_mut(app.world_mut())
+            {
                 boat.position = Vec2::new(step as f32 * 4.0, 0.0);
             }
             app.update();
         }
 
-        let material = app.world().resource::<Assets<WaterMaterial>>().get(&handle).unwrap();
-        assert_eq!(material.extension.wakes, app.world().resource::<WakeField>().set);
+        let material = app
+            .world()
+            .resource::<Assets<WaterMaterial>>()
+            .get(&handle)
+            .unwrap();
+        assert_eq!(
+            material.extension.wakes,
+            app.world().resource::<WakeField>().set
+        );
         assert!(material.extension.wakes.heads[0].count > 1);
     }
 
@@ -368,7 +380,7 @@ mod tests {
         let mut app = App::new();
         let mut materials = Assets::<WaterMaterial>::default();
         let handle = materials.add(WaterMaterial {
-            extension: bevy_shader_kit::WaterMaterialExt {
+            extension: world_water::WaterMaterialExt {
                 wakes: WakeSet::default(),
                 ..default()
             },
@@ -383,7 +395,18 @@ mod tests {
             .add_systems(Update, publish_wakes.after(WakeSystems::Pack));
         app.update();
 
-        let material = app.world().resource::<Assets<WaterMaterial>>().get(&handle).unwrap();
-        assert!(material.extension.wakes.heads.iter().all(|head| head.count == 0));
+        let material = app
+            .world()
+            .resource::<Assets<WaterMaterial>>()
+            .get(&handle)
+            .unwrap();
+        assert!(
+            material
+                .extension
+                .wakes
+                .heads
+                .iter()
+                .all(|head| head.count == 0)
+        );
     }
 }

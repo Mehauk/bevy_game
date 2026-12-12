@@ -1,0 +1,1 @@
+- [ ] create a new subcrate world_geology following https://developer.nvidia.com/gpugems/gpugems3/part-i-geometry/chapter-1-generating-complex-procedural-terrains-using-gpu exactly. map out each and every idea/part of the articles. keep referneces to sections of the article in the plan.

@@ -18,7 +18,9 @@ fn sync_submersion(
 ) {
     let now = probe.now();
     for (position, transform, mut submersion) in &mut characters {
-        let at = position.map(|position| position.0).unwrap_or(transform.translation);
+        let at = position
+            .map(|position| position.0)
+            .unwrap_or(transform.translation);
         let surface = probe.surface(at.x, at.z, now);
         let measured = SubmersionState::measure(surface, at.y);
         if submersion.depth != measured.depth || submersion.water_height != measured.water_height {
@@ -43,9 +45,9 @@ mod tests {
                 ..default()
             }))
             .init_resource::<FloodField>()
-            .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(
-                20,
-            )))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(20),
+            ))
             .insert_resource(SeaState {
                 sea_level,
                 coast_enabled: false,
@@ -72,7 +74,10 @@ mod tests {
         assert!((waist.depth - FEET_OFFSET).abs() < 1e-6, "waist-deep");
 
         let dry = measure_at(FEET_OFFSET, 0.0);
-        assert!(dry.depth.abs() < 1e-6, "feet on the surface, swell damped at the shore");
+        assert!(
+            dry.depth.abs() < 1e-6,
+            "feet on the surface, swell damped at the shore"
+        );
 
         let above = measure_at(FEET_OFFSET + 0.5, 0.0);
         assert!(above.depth < 0.0, "above the surface reads negative");

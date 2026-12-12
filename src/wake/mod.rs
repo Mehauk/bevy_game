@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use bevy::prelude::*;
-use bevy_shader_kit::{
+use world_water::{
     KELVIN_SLOPE, MAX_WAKE_NODES, MAX_WAKE_NODES_PER_HEAD, MAX_WAKE_SURGES, MAX_WAKES, WakeHead,
     WakeNode, WakeSet, WakeSurge,
 };
@@ -261,10 +261,12 @@ fn pack_wakes(
     if field.enabled {
         ranked.extend(movers.iter().filter(|(_, trail)| trail.len() >= 2));
         ranked.sort_by(|left, right| right.0.beam.total_cmp(&left.0.beam));
-        surges.extend(movers.iter().flat_map(|(_, trail)| trail.surges.iter().copied()));
-        surges.sort_by(|left, right| {
-            (right.gain * right.beam).total_cmp(&(left.gain * left.beam))
-        });
+        surges.extend(
+            movers
+                .iter()
+                .flat_map(|(_, trail)| trail.surges.iter().copied()),
+        );
+        surges.sort_by(|left, right| (right.gain * right.beam).total_cmp(&(left.gain * left.beam)));
         surges.truncate(MAX_WAKE_SURGES);
     }
 
@@ -380,8 +382,10 @@ mod tests {
     }
 
     fn walked(legs: &[(Vec2, usize)]) -> WakeTrail {
-        let paced: Vec<(Vec2, usize, f32)> =
-            legs.iter().map(|(dir, count)| (*dir, *count, 6.0)).collect();
+        let paced: Vec<(Vec2, usize, f32)> = legs
+            .iter()
+            .map(|(dir, count)| (*dir, *count, 6.0))
+            .collect();
         walked_at(&paced)
     }
 
@@ -427,7 +431,11 @@ mod tests {
     fn a_corner_bends_the_frame_without_flipping_it() {
         let trail = walked(&[(Vec2::X, 6), (Vec2::Y, 6)]);
         let nodes: Vec<WakeNode> = trail.nodes.iter().copied().collect();
-        assert_eq!(nodes[0].tangent, Vec2::X, "the newest node runs along its leg");
+        assert_eq!(
+            nodes[0].tangent,
+            Vec2::X,
+            "the newest node runs along its leg"
+        );
         assert_eq!(
             nodes[nodes.len() - 1].tangent,
             Vec2::Y,
@@ -445,7 +453,10 @@ mod tests {
     fn a_stopped_mover_keeps_the_speed_of_its_older_nodes() {
         let trail = walked_at(&[(Vec2::X, 6, 0.0), (Vec2::Y, 6, 6.0)]);
         let nodes: Vec<WakeNode> = trail.nodes.iter().copied().collect();
-        assert_eq!(nodes[0].speed, 0.0, "the newest node knows the mover stopped");
+        assert_eq!(
+            nodes[0].speed, 0.0,
+            "the newest node knows the mover stopped"
+        );
         assert!(
             nodes[nodes.len() - 1].speed > 0.0,
             "an older node must keep the speed it was laid at, not the current one"
@@ -464,7 +475,10 @@ mod tests {
         let nodes = trail_of(&mut app);
         assert_eq!(head.count as usize, nodes.len());
         for (offset, node) in nodes.iter().enumerate() {
-            assert_eq!(set.nodes[head.first as usize + offset].position, node.position);
+            assert_eq!(
+                set.nodes[head.first as usize + offset].position,
+                node.position
+            );
         }
     }
 
@@ -477,7 +491,11 @@ mod tests {
         assert_eq!(nodes.len(), 1, "the mover plants one node where it sits");
         assert_eq!(nodes[0].position, Vec2::ZERO);
         assert_eq!(nodes[0].arc, 0.0);
-        assert_eq!(nodes[0].tangent, Vec2::Y, "the anchor knows which way it faces");
+        assert_eq!(
+            nodes[0].tangent,
+            Vec2::Y,
+            "the anchor knows which way it faces"
+        );
     }
 
     #[test]
@@ -487,7 +505,11 @@ mod tests {
 
         sail(&mut app, 0.0, 1.0);
         let nodes = trail_of(&mut app);
-        assert_eq!(nodes.len(), 1, "a shuffle shorter than a stride is not a wake");
+        assert_eq!(
+            nodes.len(),
+            1,
+            "a shuffle shorter than a stride is not a wake"
+        );
         assert_eq!(nodes[0].position, Vec2::new(0.0, 1.0));
     }
 
@@ -530,7 +552,10 @@ mod tests {
         let nodes = trail_of(&mut app);
         assert_eq!(nodes[0].arc, 0.0, "the bow is the zero of the trail");
         assert_eq!(nodes[1].arc, 4.0);
-        assert_eq!(nodes[2].arc, 8.0, "the arc follows the corner the mover turned");
+        assert_eq!(
+            nodes[2].arc, 8.0,
+            "the arc follows the corner the mover turned"
+        );
     }
 
     #[test]
@@ -591,10 +616,7 @@ mod tests {
         for step in 1..=6 {
             app.update();
             let world = app.world_mut();
-            for (index, mut motion) in world
-                .query::<&mut WakeMotion>()
-                .iter_mut(world)
-                .enumerate()
+            for (index, mut motion) in world.query::<&mut WakeMotion>().iter_mut(world).enumerate()
             {
                 motion.position.y = (step + index) as f32 * 4.0;
             }
@@ -766,7 +788,11 @@ mod tests {
         for _ in 0..120 {
             coast(&mut app, 24.0, 0.0);
         }
-        assert_eq!(set_of(&app).surge_count, 0, "a spent surge leaves the uniform");
+        assert_eq!(
+            set_of(&app).surge_count,
+            0,
+            "a spent surge leaves the uniform"
+        );
     }
 
     #[test]
@@ -784,7 +810,8 @@ mod tests {
             app.update();
         }
         assert_eq!(
-            set_of(&app).surge_count, 0,
+            set_of(&app).surge_count,
+            0,
             "a hull under water pushes no bow surge"
         );
     }
@@ -838,10 +865,7 @@ mod tests {
         }
         for step in 1..=MAX_WAKE_NODES_PER_HEAD + 4 {
             let world = app.world_mut();
-            for (index, mut motion) in world
-                .query::<&mut WakeMotion>()
-                .iter_mut(world)
-                .enumerate()
+            for (index, mut motion) in world.query::<&mut WakeMotion>().iter_mut(world).enumerate()
             {
                 motion.position.y = (step + index) as f32 * 4.0;
             }
@@ -876,4 +900,3 @@ mod tests {
         assert!(set_of(&app).heads.iter().all(|head| head.count == 0));
     }
 }
-

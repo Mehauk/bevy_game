@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use bevy_shader_kit::{MAX_RIPPLES, RippleSet, RippleWave};
+use world_water::{MAX_RIPPLES, RippleSet, RippleWave};
 
 use crate::utils::registry::commands::{CommandAppExt, CommandArgs, CommandOutput, command};
 use crate::utils::registry::debug_info::{DebugInfoAppExt, debug_info};

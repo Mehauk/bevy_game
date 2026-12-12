@@ -44,7 +44,9 @@ pub(super) fn find_unique_suffix<'a, T>(
     });
     let found = matches.next()?;
     if matches.next().is_some() {
-        warn!("Ambiguous {kind} shorthand '{name}': several {plural} end with this name; use the full name");
+        warn!(
+            "Ambiguous {kind} shorthand '{name}': several {plural} end with this name; use the full name"
+        );
         return None;
     }
     Some(found)

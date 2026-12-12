@@ -8,8 +8,8 @@ use bevy::prelude::*;
 
 use crate::utils::registry::debug_info::{DebugInfoAppExt, debug_info};
 
-pub use body::{Buoyant, BuoyancyProbe, BuoyancyWaterSamples, WaterPointSample};
-pub use hull::{settle_hulls, HullRide};
+pub use body::{BuoyancyProbe, BuoyancyWaterSamples, Buoyant, WaterPointSample};
+pub use hull::{HullRide, settle_hulls};
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BuoyancySystems {
@@ -204,7 +204,8 @@ mod tests {
         );
         let dry = handed_from(6.0, -2.0, Buoyant::capsule(0.45, 0.9, 4.0));
         assert_eq!(
-            dry, Vec3::ZERO,
+            dry,
+            Vec3::ZERO,
             "and a body the renderer shows underwater is dry as far as physics cares"
         );
     }

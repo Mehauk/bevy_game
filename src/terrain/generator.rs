@@ -220,8 +220,7 @@ fn massif_height(world: Vec2, seed: u32, octaves: u32, scale: f32, x: f32, z: f3
     let base = land_height(land.mask);
     let field = tectonic_field(&tectonic, point);
     let shore = smoothstep(-1.0, 3.0, base);
-    let rolling =
-        fbm(seed, octaves, scale, x, z) * NOISE_AMPLITUDE * lerp(SEABED_DAMP, 1.0, shore);
+    let rolling = fbm(seed, octaves, scale, x, z) * NOISE_AMPLITUDE * lerp(SEABED_DAMP, 1.0, shore);
     let crests = (ridged_fbm(seed ^ 0x5A17, octaves, scale * SPINE_FREQUENCY, x, z) - 0.5)
         * SPINE_RELIEF
         * field.spine;
@@ -594,8 +593,7 @@ impl StitchFlags {
 
     pub fn without_finer(self) -> Self {
         Self(
-            self.0
-                & !(Self::FINER_NORTH | Self::FINER_SOUTH | Self::FINER_EAST | Self::FINER_WEST),
+            self.0 & !(Self::FINER_NORTH | Self::FINER_SOUTH | Self::FINER_EAST | Self::FINER_WEST),
         )
     }
 }
@@ -1243,12 +1241,7 @@ mod tests {
             octaves: 5,
             scale: 0.01,
         };
-        for (x, z) in [
-            (1500.0, 0.0),
-            (-1500.0, 0.0),
-            (0.0, 1500.0),
-            (0.0, -1500.0),
-        ] {
+        for (x, z) in [(1500.0, 0.0), (-1500.0, 0.0), (0.0, 1500.0), (0.0, -1500.0)] {
             assert_eq!(massif.sample(world, x, z), MASSIF_EDGE_DEPTH);
         }
         assert_eq!(
@@ -1612,7 +1605,8 @@ mod tests {
                         fine_y, coarse_y,
                         "lod {fine_lod} stitched to lod {coarse_lod} on the {border:?} border must share the coarse chord"
                     );
-                    let fine_normal = fine_normals[edge_vertex(fine_lines, border, false, line * 2)];
+                    let fine_normal =
+                        fine_normals[edge_vertex(fine_lines, border, false, line * 2)];
                     let coarse_normal =
                         coarse_normals[edge_vertex(coarse_lines, border, true, line)];
                     for axis in 0..3 {

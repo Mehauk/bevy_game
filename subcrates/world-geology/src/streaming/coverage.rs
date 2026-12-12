@@ -6,9 +6,11 @@ use bevy::{
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
-use bevy_shader_kit::marching_cubes::BlockKey;
+use crate::marching_cubes::BlockKey;
 
-use super::voxel::{VoxelStreamer, block_metres, key_origin};
+use super::voxel::{
+    CAVE_CARVE_REACH, SURFACE_DETAIL_REACH, VoxelStreamer, block_metres, key_origin,
+};
 use crate::{MacroWorld, WORLD_MIN, WORLD_SIZE};
 
 pub const COVERAGE_CELLS: u32 = 512;
@@ -30,8 +32,6 @@ pub fn empty_spans() -> Vec<f32> {
 fn cell_index(x: u32, z: u32) -> usize {
     (z * COVERAGE_CELLS + x) as usize * 2
 }
-
-const CUT_SLOP: f32 = 2.0;
 
 fn cell_height_range(ground: &dyn Fn(f32, f32) -> f32, x: f32, z: f32) -> (f32, f32) {
     let step = coverage_cell_metres() * 0.5;
@@ -67,14 +67,14 @@ pub fn stamp_spans(
                 }
                 let corner = Vec2::splat(WORLD_MIN) + Vec2::new(x as f32, z as f32) * cell;
                 let (low, high) = cell_height_range(ground, corner.x, corner.y);
-                let bottom = origin.y.max(low);
-                let top = (origin.y + size).min(high);
+                let bottom = origin.y.max(low - CAVE_CARVE_REACH);
+                let top = (origin.y + size).min(high + SURFACE_DETAIL_REACH);
                 if bottom > top {
                     continue;
                 }
                 let index = cell_index(x as u32, z as u32);
-                spans[index] = spans[index].min(bottom - CUT_SLOP);
-                spans[index + 1] = spans[index + 1].max(top + CUT_SLOP);
+                spans[index] = spans[index].min(bottom);
+                spans[index + 1] = spans[index + 1].max(top);
             }
         }
     }
@@ -203,15 +203,41 @@ mod tests {
         stamp_spans(
             &mut spans,
             [BlockKey::new([0, 0, 0], 2)].into_iter(),
-            &flat(8.0),
+            &flat(24.0),
         );
         let index = cell_of(0.0, 0.0);
-        assert_eq!(spans[index], 8.0 - CUT_SLOP);
-        assert_eq!(spans[index + 1], 8.0 + CUT_SLOP);
+        assert_eq!(spans[index], 24.0 - CAVE_CARVE_REACH);
+        assert_eq!(spans[index + 1], 24.0 + SURFACE_DETAIL_REACH);
         let far_corner = cell_of(block_metres(2) - 1.0, block_metres(2) - 1.0);
-        assert_eq!(spans[far_corner], 8.0 - CUT_SLOP);
+        assert_eq!(spans[far_corner], 24.0 - CAVE_CARVE_REACH);
         let beside = cell_of(block_metres(2), 0.0);
         assert!(spans[beside] > spans[beside + 1]);
+    }
+
+    #[test]
+    fn a_block_below_the_ground_is_cut_up_to_the_cave_reach() {
+        let mut spans = empty_spans();
+        stamp_spans(
+            &mut spans,
+            [BlockKey::new([0, -32, 0], 0)].into_iter(),
+            &flat(6.0),
+        );
+        let index = cell_of(0.0, 0.0);
+        assert_eq!(spans[index], 6.0 - CAVE_CARVE_REACH);
+        assert_eq!(spans[index + 1], 0.0);
+    }
+
+    #[test]
+    fn a_block_past_the_cave_reach_keeps_the_clipmap() {
+        let mut spans = empty_spans();
+        stamp_spans(
+            &mut spans,
+            [BlockKey::new([0, -128, 0], 0)].into_iter(),
+            &flat(6.0),
+        );
+        let index = cell_of(0.0, 0.0);
+        assert_eq!(spans[index], EMPTY_BOTTOM);
+        assert_eq!(spans[index + 1], EMPTY_TOP);
     }
 
     #[test]
@@ -236,8 +262,8 @@ mod tests {
             let mut spans = empty_spans();
             stamp_spans(&mut spans, order.into_iter(), &slope);
             let index = cell_of(0.0, 0.0);
-            assert_eq!(spans[index], 8.0 - CUT_SLOP);
-            assert_eq!(spans[index + 1], 24.0 + CUT_SLOP);
+            assert_eq!(spans[index], 0.0);
+            assert_eq!(spans[index + 1], 24.0 + SURFACE_DETAIL_REACH);
         }
     }
 

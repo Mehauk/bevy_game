@@ -2,6 +2,7 @@
 members = [
     "crates/bevy_script_menus",
     "crates/bevy_shader_kit",
+    "crates/bevy_shader_kit_build",
     "crates/bevy_splines",
     "subcrates/*",
 ]
@@ -30,6 +31,7 @@ bevy_script_menus = { path = "crates/bevy_script_menus", features = ["clipboard"
 bevy_shader_kit = { path = "crates/bevy_shader_kit" }
 bevy_splines = { path = "crates/bevy_splines" }
 world_water = { path = "subcrates/world_water" }
+world-geology = { path = "subcrates/world-geology", default-features = false }
 
 [dev-dependencies]
 toml = "1"

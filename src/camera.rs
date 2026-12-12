@@ -28,7 +28,11 @@ impl Plugin for CameraPlugin {
                 sync_camera_transform.in_set(CameraSystems::UpdateTransform),
             );
 
-        command!(app, "toggle between first and third person view", toggle_view_mode);
+        command!(
+            app,
+            "toggle between first and third person view",
+            toggle_view_mode
+        );
         command!(
             app,
             "Angle the camera: <yaw_deg> <pitch_deg> [distance] (negative pitch looks down)",
@@ -44,7 +48,11 @@ impl Plugin for CameraPlugin {
             "Pin the camera at a world point: <x> <y> <z> [yaw_deg] [pitch_deg]",
             place_camera
         );
-        command!(app, "Release the camera back to following the character", follow_camera);
+        command!(
+            app,
+            "Release the camera back to following the character",
+            follow_camera
+        );
         command!(
             app,
             "Orbit a named entity: <name> [back] [height] (mouse orbits, wheel zooms)",
@@ -131,9 +139,13 @@ impl CameraRig {
         self.anchor = None;
         self.view_mode = ViewMode::ThirdPerson;
         self.yaw = 0.0;
-        self.pitch =
-            -height.max(0.0).atan2(back.abs().max(MIN_CAMERA_CLIP)).clamp(0.0, PITCH_LIMIT);
-        self.distance = (back * back + height * height).sqrt().max(MIN_THIRD_PERSON_DIST);
+        self.pitch = -height
+            .max(0.0)
+            .atan2(back.abs().max(MIN_CAMERA_CLIP))
+            .clamp(0.0, PITCH_LIMIT);
+        self.distance = (back * back + height * height)
+            .sqrt()
+            .max(MIN_THIRD_PERSON_DIST);
     }
 
     pub fn apply_zoom(&mut self, scroll_y: f32) {
@@ -276,9 +288,7 @@ fn follow_entity(
             exact = Some(name.to_string());
             break;
         }
-        if lowered.contains(&needle)
-            && shortest.as_ref().is_none_or(|(len, _)| name.len() < *len)
-        {
+        if lowered.contains(&needle) && shortest.as_ref().is_none_or(|(len, _)| name.len() < *len) {
             shortest = Some((name.len(), name.to_string()));
         }
     }
@@ -313,7 +323,12 @@ fn follow_eye(followed: &Transform, rig: &CameraRig) -> (Vec3, Quat) {
         ViewMode::FirstPerson => (focus, orbit),
         ViewMode::ThirdPerson => {
             let eye = focus + orbit * Vec3::Z * rig.distance;
-            (eye, Transform::IDENTITY.looking_to(focus - eye, Vec3::Y).rotation)
+            (
+                eye,
+                Transform::IDENTITY
+                    .looking_to(focus - eye, Vec3::Y)
+                    .rotation,
+            )
         }
     }
 }
@@ -333,8 +348,9 @@ fn sync_camera_transform(
     let cam_pitch_rot = Quat::from_rotation_x(rig.pitch);
 
     if let Some(followed) = rig.follow.as_deref()
-        && let Some((_, followed_transform)) =
-            name_query.iter().find(|(name, _)| name.as_str() == followed)
+        && let Some((_, followed_transform)) = name_query
+            .iter()
+            .find(|(name, _)| name.as_str() == followed)
     {
         let (eye, facing) = follow_eye(followed_transform, &rig);
         cam_transform.translation = eye;
@@ -427,13 +443,19 @@ mod tests {
         for _ in 0..10_000 {
             rig.apply_look(Vec2::new(0.0, -1000.0));
         }
-        assert!((rig.pitch - PITCH_LIMIT).abs() < 1e-6, "pitch should clamp at +limit");
+        assert!(
+            (rig.pitch - PITCH_LIMIT).abs() < 1e-6,
+            "pitch should clamp at +limit"
+        );
 
         let mut rig = CameraRig::default();
         for _ in 0..10_000 {
             rig.apply_look(Vec2::new(0.0, 1000.0));
         }
-        assert!((rig.pitch + PITCH_LIMIT).abs() < 1e-6, "pitch should clamp at -limit");
+        assert!(
+            (rig.pitch + PITCH_LIMIT).abs() < 1e-6,
+            "pitch should clamp at -limit"
+        );
     }
 
     #[test]
@@ -598,17 +620,21 @@ mod tests {
             start,
         );
         assert_eq!(anchor, Some(Vec3::new(1.0, 2.0, 3.0)));
-        assert!((yaw - 0.5).abs() < 1e-6, "yaw is left alone when no direction is given");
+        assert!(
+            (yaw - 0.5).abs() < 1e-6,
+            "yaw is left alone when no direction is given"
+        );
         assert!((pitch + 0.3).abs() < 1e-6);
     }
 
     #[test]
     fn place_camera_without_a_position_leaves_the_rig_alone() {
-        let (anchor, _, _, output) = place(
-            vec!["1".to_string(), "2".to_string()],
-            CameraRig::default(),
+        let (anchor, _, _, output) =
+            place(vec!["1".to_string(), "2".to_string()], CameraRig::default());
+        assert_eq!(
+            anchor, None,
+            "an incomplete position must not pin the camera"
         );
-        assert_eq!(anchor, None, "an incomplete position must not pin the camera");
         assert_eq!(
             output.as_deref(),
             Some("Usage: place_camera <x> <y> <z> [yaw_deg] [pitch_deg]"),
@@ -619,7 +645,8 @@ mod tests {
     #[test]
     fn follow_camera_releases_the_anchor() {
         let mut app = App::new();
-        app.add_plugins(MinimalPlugins).init_resource::<CommandOutput>();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<CommandOutput>();
         let entity = app
             .world_mut()
             .spawn(CameraRig {
@@ -785,7 +812,8 @@ mod tests {
 
     #[test]
     fn follow_entity_without_a_name_leaves_the_rig_alone() {
-        let (followed, _, _, _, _, output) = follow(vec![], CameraRig::default(), &["Ship Pinnace"]);
+        let (followed, _, _, _, _, output) =
+            follow(vec![], CameraRig::default(), &["Ship Pinnace"]);
         assert_eq!(followed, None);
         assert_eq!(
             output.as_deref(),
@@ -800,14 +828,18 @@ mod tests {
             CameraRig::default(),
             &["Ship Pinnace"],
         );
-        assert_eq!(followed, None, "an unmatched name must not change the follow target");
+        assert_eq!(
+            followed, None,
+            "an unmatched name must not change the follow target"
+        );
         assert_eq!(output.as_deref(), Some("No entity named 'ghost'"));
     }
 
     #[test]
     fn follow_camera_releases_a_follow_target() {
         let mut app = App::new();
-        app.add_plugins(MinimalPlugins).init_resource::<CommandOutput>();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<CommandOutput>();
         let entity = app
             .world_mut()
             .spawn(CameraRig {

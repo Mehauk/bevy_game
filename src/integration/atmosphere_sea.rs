@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use world_water::{SeaState, weather_gains};
 
 #[cfg(test)]
-use bevy_shader_kit::WaterOptics;
+use world_water::WaterOptics;
 
 use crate::terrain::{SkyColors, SkyGloom, TerrainSystems};
 use crate::weather::{Weather, WeatherSystems};
@@ -129,7 +129,10 @@ mod tests {
         let zenith = Vec3::new(0.1, 0.2, 0.3);
         let horizon = Vec3::new(0.4, 0.5, 0.6);
         let optics = optics_under(zenith, horizon);
-        assert_eq!(optics.sky_zenith, zenith, "the water mirrors the overhead sky");
+        assert_eq!(
+            optics.sky_zenith, zenith,
+            "the water mirrors the overhead sky"
+        );
         assert_eq!(optics.sky_horizon, horizon, "and its horizon");
     }
 

@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use bevy_splines::{SampledSpline, SplineSpatialIndex, SplineFrame};
+use bevy_splines::{SampledSpline, SplineFrame, SplineSpatialIndex};
 use world_water::FloodField;
 
 use crate::terrain::Terrain;
@@ -89,11 +89,7 @@ pub(super) fn river_inflow(
     }
 }
 
-fn draw_river_debug(
-    registry: Res<DebugViewRegistry>,
-    index: Res<RiverIndex>,
-    mut gizmos: Gizmos,
-) {
+fn draw_river_debug(registry: Res<DebugViewRegistry>, index: Res<RiverIndex>, mut gizmos: Gizmos) {
     if registry.mode_index(SPLINES_LAYER) == OFF {
         return;
     }
@@ -159,7 +155,10 @@ mod tests {
         assert!(flow.length() < 2.1);
         assert!(river_flow(&index, 0.0, 50.0).length() < 1e-6);
         let bank = river_flow(&index, 0.0, 5.5);
-        assert!(bank.length() < flow.length(), "the flow tapers toward the bank");
+        assert!(
+            bank.length() < flow.length(),
+            "the flow tapers toward the bank"
+        );
     }
 
     #[test]
@@ -182,8 +181,15 @@ mod tests {
             app.update();
         }
         let field = app.world().resource::<FloodField>();
-        assert!(field.depth_at(0.0, 0.0) > 0.0, "the channel holds river water");
-        assert_eq!(field.depth_at(0.0, 100.0), 0.0, "nothing spills far from the bed");
+        assert!(
+            field.depth_at(0.0, 0.0) > 0.0,
+            "the channel holds river water"
+        );
+        assert_eq!(
+            field.depth_at(0.0, 100.0),
+            0.0,
+            "nothing spills far from the bed"
+        );
     }
 
     #[test]

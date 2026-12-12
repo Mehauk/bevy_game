@@ -1,0 +1,8 @@
+[package]
+name = "bevy_shader_kit_build"
+version = "0.1.0"
+edition = "2024"
+description = "WESL discovery and shader-registration codegen for bevy_shader_kit consumers"
+license = "MIT OR Apache-2.0"
+
+[dependencies]

@@ -46,7 +46,8 @@ pub struct BuoyancyWaterSamples {
 
 impl BuoyancyWaterSamples {
     pub fn fit(&mut self, probe_count: usize) {
-        self.samples.resize(probe_count, WaterPointSample::default());
+        self.samples
+            .resize(probe_count, WaterPointSample::default());
     }
 
     pub fn wetness(&self, probes: &[BuoyancyProbe], center: Vec3, rotation: Quat) -> f32 {
@@ -143,12 +144,7 @@ impl Buoyant {
         self
     }
 
-    pub fn wetness(
-        &self,
-        samples: &BuoyancyWaterSamples,
-        center: Vec3,
-        rotation: Quat,
-    ) -> f32 {
+    pub fn wetness(&self, samples: &BuoyancyWaterSamples, center: Vec3, rotation: Quat) -> f32 {
         samples.wetness(&self.probes, center, rotation)
     }
 }
@@ -170,10 +166,22 @@ mod tests {
     #[test]
     fn a_probe_reads_dry_above_the_surface() {
         assert_eq!(submerged_fraction(None, 0.0, 0.5), 0.0);
-        assert_eq!(submerged_fraction(Some(1.0), 2.0, 0.5), 0.0, "clearly above");
-        assert_eq!(submerged_fraction(Some(-1.0), -2.0, 0.5), 1.0, "clearly below");
+        assert_eq!(
+            submerged_fraction(Some(1.0), 2.0, 0.5),
+            0.0,
+            "clearly above"
+        );
+        assert_eq!(
+            submerged_fraction(Some(-1.0), -2.0, 0.5),
+            1.0,
+            "clearly below"
+        );
         assert_eq!(submerged_fraction(Some(0.0), 0.0, 0.5), 0.5, "straddling");
-        assert_eq!(submerged_fraction(Some(0.0), 0.0, 0.0), 0.0, "a point probes nothing");
+        assert_eq!(
+            submerged_fraction(Some(0.0), 0.0, 0.0),
+            0.0,
+            "a point probes nothing"
+        );
     }
 
     #[test]
@@ -190,7 +198,10 @@ mod tests {
     fn a_capsule_carries_most_of_its_lift_in_the_chest() {
         let buoyant = Buoyant::capsule(0.45, 0.9, 1.24);
         assert_eq!(buoyant.probes.len(), 2);
-        assert!(buoyant.probes[0].local_offset.y > 0.0, "the fat probe rides high");
+        assert!(
+            buoyant.probes[0].local_offset.y > 0.0,
+            "the fat probe rides high"
+        );
         assert!(buoyant.probes[0].weight > buoyant.probes[1].weight);
         assert!(buoyant.lift_enabled);
     }
@@ -200,7 +211,10 @@ mod tests {
         let buoyant = Buoyant::box_pontoons(Vec3::splat(0.3), 1.4);
         assert_eq!(buoyant.probes.len(), 4);
         for probe in &buoyant.probes {
-            assert!((probe.radius - 0.3).abs() < 1e-6, "draft follows the height");
+            assert!(
+                (probe.radius - 0.3).abs() < 1e-6,
+                "draft follows the height"
+            );
             assert!((probe.weight - 0.25).abs() < 1e-6);
         }
         let spread = buoyant

@@ -3,18 +3,18 @@ use bevy::{
     render::{
         render_resource::{
             BindGroup, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
-            BindGroupLayoutEntry, BindingType, Buffer,
-            BufferBindingType, BufferDescriptor, BufferSize, BufferUsages, CachedComputePipelineId,
-            CommandEncoderDescriptor, ComputePassDescriptor, ComputePipeline,
-            ComputePipelineDescriptor, PipelineCache, ShaderStages, ShaderType, StorageTextureAccess,
-            TextureFormat, TextureSampleType, TextureViewDimension, encase::UniformBuffer,
+            BindGroupLayoutEntry, BindingType, Buffer, BufferBindingType, BufferDescriptor,
+            BufferSize, BufferUsages, CachedComputePipelineId, CommandEncoderDescriptor,
+            ComputePassDescriptor, ComputePipeline, ComputePipelineDescriptor, PipelineCache,
+            ShaderStages, ShaderType, StorageTextureAccess, TextureFormat, TextureSampleType,
+            TextureViewDimension, encase::UniformBuffer,
         },
         renderer::{RenderDevice, RenderQueue},
     },
     shader::Shader,
 };
 
-pub(crate) fn queue_compute(
+pub fn queue_compute(
     pipeline_cache: &PipelineCache,
     label: &'static str,
     shader: Handle<Shader>,
@@ -33,7 +33,7 @@ pub(crate) fn queue_compute(
     })
 }
 
-pub(crate) fn encode_uniform<T>(value: &T) -> Vec<u8>
+pub fn encode_uniform<T>(value: &T) -> Vec<u8>
 where
     T: ShaderType + bevy::render::render_resource::encase::internal::WriteInto,
 {
@@ -42,7 +42,7 @@ where
     buffer.into_inner()
 }
 
-pub(crate) fn uniform_buffer(
+pub fn uniform_buffer(
     device: &RenderDevice,
     queue: &RenderQueue,
     label: &'static str,
@@ -58,7 +58,7 @@ pub(crate) fn uniform_buffer(
     buffer
 }
 
-pub(crate) fn sampled_2d(binding: u32) -> BindGroupLayoutEntry {
+pub fn sampled_2d(binding: u32) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry {
         binding,
         visibility: ShaderStages::COMPUTE,
@@ -71,7 +71,7 @@ pub(crate) fn sampled_2d(binding: u32) -> BindGroupLayoutEntry {
     }
 }
 
-pub(crate) fn sampled_3d(binding: u32, filterable: bool) -> BindGroupLayoutEntry {
+pub fn sampled_3d(binding: u32, filterable: bool) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry {
         binding,
         visibility: ShaderStages::COMPUTE,
@@ -84,7 +84,7 @@ pub(crate) fn sampled_3d(binding: u32, filterable: bool) -> BindGroupLayoutEntry
     }
 }
 
-pub(crate) fn storage_3d(binding: u32, format: TextureFormat) -> BindGroupLayoutEntry {
+pub fn storage_3d(binding: u32, format: TextureFormat) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry {
         binding,
         visibility: ShaderStages::COMPUTE,
@@ -97,7 +97,7 @@ pub(crate) fn storage_3d(binding: u32, format: TextureFormat) -> BindGroupLayout
     }
 }
 
-pub(crate) fn storage_3d_read(binding: u32, format: TextureFormat) -> BindGroupLayoutEntry {
+pub fn storage_3d_read(binding: u32, format: TextureFormat) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry {
         binding,
         visibility: ShaderStages::COMPUTE,
@@ -110,7 +110,7 @@ pub(crate) fn storage_3d_read(binding: u32, format: TextureFormat) -> BindGroupL
     }
 }
 
-pub(crate) fn storage(binding: u32, size: u64) -> BindGroupLayoutEntry {
+pub fn storage(binding: u32, size: u64) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry {
         binding,
         visibility: ShaderStages::COMPUTE,
@@ -123,7 +123,7 @@ pub(crate) fn storage(binding: u32, size: u64) -> BindGroupLayoutEntry {
     }
 }
 
-pub(crate) fn storage_read(binding: u32, size: u64) -> BindGroupLayoutEntry {
+pub fn storage_read(binding: u32, size: u64) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry {
         binding,
         visibility: ShaderStages::COMPUTE,
@@ -136,7 +136,7 @@ pub(crate) fn storage_read(binding: u32, size: u64) -> BindGroupLayoutEntry {
     }
 }
 
-pub(crate) fn uniform(binding: u32, size: u64) -> BindGroupLayoutEntry {
+pub fn uniform(binding: u32, size: u64) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry {
         binding,
         visibility: ShaderStages::COMPUTE,
@@ -149,7 +149,7 @@ pub(crate) fn uniform(binding: u32, size: u64) -> BindGroupLayoutEntry {
     }
 }
 
-pub(crate) fn bind_group(
+pub fn bind_group(
     device: &RenderDevice,
     label: &'static str,
     layout: &BindGroupLayout,
@@ -158,7 +158,7 @@ pub(crate) fn bind_group(
     device.create_bind_group(label, layout, entries)
 }
 
-pub(crate) fn dispatch(
+pub fn dispatch(
     device: &RenderDevice,
     queue: &RenderQueue,
     label: &'static str,
@@ -166,9 +166,8 @@ pub(crate) fn dispatch(
     bind_group: &BindGroup,
     groups: [u32; 3],
 ) {
-    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
-        label: Some(label),
-    });
+    let mut encoder =
+        device.create_command_encoder(&CommandEncoderDescriptor { label: Some(label) });
     {
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
             label: Some(label),
@@ -181,7 +180,7 @@ pub(crate) fn dispatch(
     queue.submit([encoder.finish()]);
 }
 
-pub(crate) fn dispatch_indirect(
+pub fn dispatch_indirect(
     device: &RenderDevice,
     queue: &RenderQueue,
     label: &'static str,
@@ -190,9 +189,8 @@ pub(crate) fn dispatch_indirect(
     indirect: &Buffer,
     offset: u64,
 ) {
-    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
-        label: Some(label),
-    });
+    let mut encoder =
+        device.create_command_encoder(&CommandEncoderDescriptor { label: Some(label) });
     {
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
             label: Some(label),
@@ -205,6 +203,6 @@ pub(crate) fn dispatch_indirect(
     queue.submit([encoder.finish()]);
 }
 
-pub(crate) fn groups_for(extent: u32, workgroup: u32) -> u32 {
+pub fn groups_for(extent: u32, workgroup: u32) -> u32 {
     extent.div_ceil(workgroup).max(1)
 }

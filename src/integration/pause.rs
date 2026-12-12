@@ -193,17 +193,26 @@ mod tests {
         pause(&mut app, Some(menu_b));
         app.update();
         app.update();
-        assert_eq!(*app.world().resource::<State<PlayState>>().get(), PlayState::Paused);
+        assert_eq!(
+            *app.world().resource::<State<PlayState>>().get(),
+            PlayState::Paused
+        );
 
         close(&mut app, "menu_b");
         app.update();
         app.update();
-        assert_eq!(*app.world().resource::<State<PlayState>>().get(), PlayState::Paused);
+        assert_eq!(
+            *app.world().resource::<State<PlayState>>().get(),
+            PlayState::Paused
+        );
 
         close(&mut app, "menu_a");
         app.update();
         app.update();
-        assert_eq!(*app.world().resource::<State<PlayState>>().get(), PlayState::Running);
+        assert_eq!(
+            *app.world().resource::<State<PlayState>>().get(),
+            PlayState::Running
+        );
     }
 
     #[test]
@@ -263,9 +272,14 @@ mod tests {
         let fresh = app.world_mut().spawn_empty().id();
         {
             let world = app.world_mut();
-            let pos = world.resource::<MenuManager>().index_of("keyboard").unwrap();
+            let pos = world
+                .resource::<MenuManager>()
+                .index_of("keyboard")
+                .unwrap();
             world.resource_mut::<MenuManager>().remove_at(pos);
-            world.resource_mut::<MenuManager>().push("keyboard".into(), fresh);
+            world
+                .resource_mut::<MenuManager>()
+                .push("keyboard".into(), fresh);
             world.write_message(MenuReloaded {
                 stale: keyboard,
                 fresh,
@@ -303,7 +317,10 @@ mod tests {
         app.update();
         app.update();
 
-        assert_eq!(*app.world().resource::<State<PlayState>>().get(), PlayState::Running);
+        assert_eq!(
+            *app.world().resource::<State<PlayState>>().get(),
+            PlayState::Running
+        );
         assert!(!app.world().resource::<Time<Virtual>>().is_paused());
     }
 

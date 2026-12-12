@@ -64,12 +64,7 @@ mod tests {
         current_at_with(sea_level, rate, at, true)
     }
 
-    fn current_at_with(
-        sea_level: f32,
-        rate: f32,
-        at: Vec2,
-        currents_enabled: bool,
-    ) -> Vec3 {
+    fn current_at_with(sea_level: f32, rate: f32, at: Vec2, currents_enabled: bool) -> Vec3 {
         let terrain = Terrain::new(TerrainConfig {
             world: Vec2::splat(300.0),
             generator: Generator::Crater,
@@ -99,7 +94,10 @@ mod tests {
     #[test]
     fn a_rising_tide_pushes_water_up_the_rim() {
         let current = current_at(-5.0, 0.05, Vec2::new(60.0, 0.0));
-        assert!(current.x < 0.0, "the current climbs the slope toward the plain");
+        assert!(
+            current.x < 0.0,
+            "the current climbs the slope toward the plain"
+        );
         assert!(current.length() > 1.0e-3);
     }
 

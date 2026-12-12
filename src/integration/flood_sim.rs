@@ -1,10 +1,8 @@
 use bevy::prelude::*;
-use bevy_shader_kit::{
-    BeachMaterial, SurfaceMaterial, WaterMaterial, WetSandMaterial, WorldField,
-};
-use world_water::{
-    FieldUpdate, FloodField, ScalarFieldUpload, SeaState, WaterSurface, WetSandSurface,
-};
+use bevy_shader_kit::WorldField;
+use world_geology::{BeachMaterial, SurfaceMaterial, WetSandMaterial, WetSandSurface};
+use world_water::WaterMaterial;
+use world_water::{FieldUpdate, FloodField, ScalarFieldUpload, SeaState, WaterSurface};
 
 use crate::terrain::{BeachSurface, SurfacePaint, Terrain};
 use crate::utils::registry::commands::{
@@ -25,16 +23,17 @@ pub(super) fn register(app: &mut App) {
         .init_resource::<Rain>()
         .add_systems(
             FixedUpdate,
-            (reset_flood_field, rain_falls, river_inflow, step_flood_field).chain(),
+            (
+                reset_flood_field,
+                rain_falls,
+                river_inflow,
+                step_flood_field,
+            )
+                .chain(),
         )
         .add_systems(
             Update,
-            (
-                upload_flood_depth,
-                upload_flood_wetness,
-                sync_beach_wetness,
-            )
-                .chain(),
+            (upload_flood_depth, upload_flood_wetness, sync_beach_wetness).chain(),
         );
 
     command!(app, "Pour water onto the land: <x> <z> [depth]", pour);
@@ -94,7 +93,8 @@ fn upload_flood_depth(
         return;
     };
     field.render_depths_into(&mut scratch);
-    let Some(update) = upload.sync(field.revision(), field.resolution, &scratch, &mut images) else {
+    let Some(update) = upload.sync(field.revision(), field.resolution, &scratch, &mut images)
+    else {
         return;
     };
     let FieldUpdate::Fresh(handle) = update else {
@@ -128,8 +128,12 @@ fn upload_flood_wetness(
     if surface.is_none() && beach_material.is_none() && painted_material.is_none() {
         return;
     }
-    let Some(update) = upload.sync(field.revision(), field.resolution, field.wetness(), &mut images)
-    else {
+    let Some(update) = upload.sync(
+        field.revision(),
+        field.resolution,
+        field.wetness(),
+        &mut images,
+    ) else {
         return;
     };
     let handle = match update {
@@ -164,10 +168,7 @@ fn sync_beach_wetness(
     beach: Option<Res<BeachSurface>>,
     mut materials: ResMut<Assets<BeachMaterial>>,
 ) {
-    let Some(handle) = beach
-        .as_deref()
-        .and_then(|beach| beach.material.clone())
-    else {
+    let Some(handle) = beach.as_deref().and_then(|beach| beach.material.clone()) else {
         return;
     };
     let Some(mut material) = materials.get_mut(&handle) else {
@@ -182,11 +183,7 @@ fn sync_beach_wetness(
     material.extension.wetness.map_gain = if enabled { 1.0 } else { 0.0 };
 }
 
-fn pour(
-    args: Res<CommandArgs>,
-    mut field: ResMut<FloodField>,
-    mut output: ResMut<CommandOutput>,
-) {
+fn pour(args: Res<CommandArgs>, mut field: ResMut<FloodField>, mut output: ResMut<CommandOutput>) {
     let (Some(x), Some(z)) = (args.get_f32(0), args.get_f32(1)) else {
         output.set("Usage: pour <x> <z> [depth]");
         return;
@@ -200,13 +197,8 @@ fn pour(
     output.set(format!("Poured {depth:.2} m at ({x:.1}, {z:.1})"));
 }
 
-fn rain(
-    args: Res<CommandArgs>,
-    mut rain: ResMut<Rain>,
-    mut output: ResMut<CommandOutput>,
-) {
-    let Some(millimetres) = arg_f32(&args, &mut output, 0, "Usage: rain <mm/s> (0 to stop)")
-    else {
+fn rain(args: Res<CommandArgs>, mut rain: ResMut<Rain>, mut output: ResMut<CommandOutput>) {
+    let Some(millimetres) = arg_f32(&args, &mut output, 0, "Usage: rain <mm/s> (0 to stop)") else {
         return;
     };
     if millimetres < 0.0 {
@@ -224,8 +216,8 @@ fn rain(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::time::TimeUpdateStrategy;
     use crate::utils::registry::commands::CommandRegistry;
+    use bevy::time::TimeUpdateStrategy;
     use world_water::SeaBed;
 
     struct Flat {
@@ -251,7 +243,6 @@ mod tests {
         field.reset(&Flat { ground: 5.0 }, 0.0);
         field
     }
-
 
     #[test]
     fn rain_pools_on_the_land_every_tick_it_falls() {

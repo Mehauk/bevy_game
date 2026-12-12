@@ -5,6 +5,10 @@ edition = "2024"
 description = "Composable WESL shader kit: distance field and water materials for Bevy"
 license = "MIT OR Apache-2.0"
 
+[features]
+default = ["test-utils"]
+test-utils = ["dep:wesl", "dep:naga"]
+
 [dependencies]
 bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_asset",
@@ -17,11 +21,15 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_shader",
     "bevy_log",
 ] }
+bevy_shader_kit_build = { path = "../bevy_shader_kit_build" }
+wesl = { version = "0.6.0", optional = true }
+naga = { version = "30.0.1", features = ["wgsl-in"], optional = true }
+
+[build-dependencies]
+bevy_shader_kit_build = { path = "../bevy_shader_kit_build" }
 
 [dev-dependencies]
-wesl = "0.6.0"
 png = "0.17"
-naga = { version = "30.0.1", features = ["wgsl-in"] }
 bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_asset",
     "bevy_image",

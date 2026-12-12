@@ -3,7 +3,7 @@ use bevy::prelude::*;
 
 use crate::utils::registry::commands::{CommandAppExt, CommandArgs, CommandOutput, command};
 
-use super::{Buoyant, BuoyancyWaterSamples};
+use super::{BuoyancyWaterSamples, Buoyant};
 
 const CRATE_SIZE: f32 = 0.6;
 const CRATE_DENSITY: f32 = 1.7;
@@ -61,10 +61,7 @@ mod tests {
     #[test]
     fn the_crate_collider_wraps_the_crate_mesh() {
         let collider = crate_collider();
-        let cuboid = collider
-            .shape()
-            .as_cuboid()
-            .expect("the crate is a box");
+        let cuboid = collider.shape().as_cuboid().expect("the crate is a box");
 
         assert_eq!(
             cuboid.half_extents,

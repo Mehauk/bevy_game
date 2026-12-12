@@ -8,7 +8,7 @@ use bevy_shader_kit::{WorldGridSpec, f16_bits, lerp, smoothstep};
 
 use super::{
     CLIMATE_LUT_SIZE, MAX_ELEVATION, MIN_ELEVATION, SEA_LEVEL, SkyrimWorldConfig, WORLD_MIN,
-    WORLD_SIZE, landmass_size,
+    WORLD_SIZE, flat_spot_blend_at, landmass_size,
 };
 use super::regions::blend_regions;
 
@@ -90,7 +90,7 @@ pub fn sea_floor(x: f32, z: f32) -> f32 {
 fn apply_flat_spots(config: &SkyrimWorldConfig, x: f32, z: f32, height: f32) -> f32 {
     let mut h = height;
     for spot in &config.flat_spots {
-        let blend = spot.blend_at(x, z);
+        let blend = flat_spot_blend_at(spot, x, z);
         if blend > 0.0 {
             h = lerp(h, spot.height, blend);
         }

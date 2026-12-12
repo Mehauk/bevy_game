@@ -247,13 +247,7 @@ where
     app.add_observer(observer).add_systems(
         Startup,
         move |mut commands: Commands, gameplay: Res<GameplayInputEntity>| {
-            spawn_gameplay_action::<A>(
-                &mut commands,
-                gameplay.0,
-                label,
-                settings,
-                &bindings,
-            );
+            spawn_gameplay_action::<A>(&mut commands, gameplay.0, label, settings, &bindings);
         },
     );
     app

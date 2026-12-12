@@ -159,13 +159,39 @@ pub(super) fn apply(
             *flow = *toward_water;
         }
     }
-    incise(config, inputs.hardness, inputs.fault, &filled, &order, &accumulation, heights, resolution, bounds_min, texel);
+    incise(
+        config,
+        inputs.hardness,
+        inputs.fault,
+        &filled,
+        &order,
+        &accumulation,
+        heights,
+        resolution,
+        bounds_min,
+        texel,
+    );
     thermal(config, inputs.hardness, heights, resolution, texel);
     let mut sediment = vec![0.0f32; heights.len()];
     let spec = WorldGridSpec::new(resolution, bounds_min, resolution.as_vec2() * texel);
-    hydraulic(config, inputs.hardness, heights, &mut sediment, &spec, texel);
+    hydraulic(
+        config,
+        inputs.hardness,
+        heights,
+        &mut sediment,
+        &spec,
+        texel,
+    );
     soften(config, inputs.hardness, heights, resolution);
-    dip_toward_reservoir(config, inputs.hardness, &reservoir, heights, resolution, bounds_min, texel);
+    dip_toward_reservoir(
+        config,
+        inputs.hardness,
+        &reservoir,
+        heights,
+        resolution,
+        bounds_min,
+        texel,
+    );
     let mut beach_base = vec![0.0f32; heights.len()];
     coastal_planation(
         config,
@@ -180,7 +206,15 @@ pub(super) fn apply(
     wave_cliffs(config, inputs, &reservoir, heights, resolution);
     coastal_barrier(config, inputs, heights, resolution, bounds_min, texel);
     let drainage = normalize_drainage(&accumulation);
-    let sediment = finish_sediment(sediment, inputs.hardness, &reservoir, heights, resolution, bounds_min, texel);
+    let sediment = finish_sediment(
+        sediment,
+        inputs.hardness,
+        &reservoir,
+        heights,
+        resolution,
+        bounds_min,
+        texel,
+    );
     ErosionField {
         drainage,
         flow,
@@ -249,16 +283,18 @@ fn reservoir_fields(
         if origin == usize::MAX || origin == index || !dist[index].is_finite() {
             continue;
         }
-        let here = bounds_min + (Vec2::new(
-            (index % resolution.x as usize) as f32,
-            (index / resolution.x as usize) as f32,
-        ) + Vec2::splat(0.5))
-            * texel;
-        let there = bounds_min + (Vec2::new(
-            (origin % resolution.x as usize) as f32,
-            (origin / resolution.x as usize) as f32,
-        ) + Vec2::splat(0.5))
-            * texel;
+        let here = bounds_min
+            + (Vec2::new(
+                (index % resolution.x as usize) as f32,
+                (index / resolution.x as usize) as f32,
+            ) + Vec2::splat(0.5))
+                * texel;
+        let there = bounds_min
+            + (Vec2::new(
+                (origin % resolution.x as usize) as f32,
+                (origin / resolution.x as usize) as f32,
+            ) + Vec2::splat(0.5))
+                * texel;
         let delta = there - here;
         if delta.length_squared() > 0.0 {
             dir[index] = delta.normalize();
@@ -343,8 +379,7 @@ fn drain(
             continue;
         }
         accumulation[best] += accumulation[here];
-        let here_pos = bounds_min
-            + (Vec2::new(ix as f32, iz as f32) + Vec2::splat(0.5)) * texel;
+        let here_pos = bounds_min + (Vec2::new(ix as f32, iz as f32) + Vec2::splat(0.5)) * texel;
         let there_pos = bounds_min
             + (Vec2::new(
                 (best % resolution.x as usize) as f32,
@@ -409,8 +444,7 @@ fn incise(
         let slope = ((filled[here] - filled[best]) / span).max(0.0);
         let area = accumulation[here] / 1000.0;
         let seam = fault.get(here).copied().unwrap_or(0.0);
-        let erodibility =
-            lerp(1.0, SOFT_INCISION, hardness[here]) * (1.0 + FAULT_BIAS * seam);
+        let erodibility = lerp(1.0, SOFT_INCISION, hardness[here]) * (1.0 + FAULT_BIAS * seam);
         let cut = (config.stream_power * area.sqrt() * slope * erodibility).min(MAX_INCISION);
         heights[here] -= cut;
     }
@@ -517,11 +551,9 @@ fn hydraulic(
                 break;
             }
             let gradient = Vec2::new(
-                (sample(heights, pos.x + texel.x, pos.y)
-                    - sample(heights, pos.x - texel.x, pos.y))
+                (sample(heights, pos.x + texel.x, pos.y) - sample(heights, pos.x - texel.x, pos.y))
                     / (2.0 * texel.x),
-                (sample(heights, pos.x, pos.y + texel.y)
-                    - sample(heights, pos.x, pos.y - texel.y))
+                (sample(heights, pos.x, pos.y + texel.y) - sample(heights, pos.x, pos.y - texel.y))
                     / (2.0 * texel.y),
             );
             velocity = velocity * DROP_INERTIA - gradient * (1.0 - DROP_INERTIA);
@@ -599,14 +631,16 @@ fn soften(config: &ErosionConfig, hardness: &[f32], heights: &mut [f32], resolut
                     .collect::<Vec<f32>>()
             })
             .concat();
-        heights.as_mut().par_chunk_map_mut(pool, width, |chunk_index, chunk| {
-            let start = chunk_index * width;
-            for (offset, height) in chunk.iter_mut().enumerate() {
-                let index = start + offset;
-                let softness = (1.0 - hardness[index]).max(0.0).powf(1.5);
-                *height = lerp(*height, smoothed[index], softness * 0.5);
-            }
-        });
+        heights
+            .as_mut()
+            .par_chunk_map_mut(pool, width, |chunk_index, chunk| {
+                let start = chunk_index * width;
+                for (offset, height) in chunk.iter_mut().enumerate() {
+                    let index = start + offset;
+                    let softness = (1.0 - hardness[index]).max(0.0).powf(1.5);
+                    *height = lerp(*height, smoothed[index], softness * 0.5);
+                }
+            });
     }
 }
 
@@ -725,7 +759,13 @@ pub(super) fn coastal_barrier(
         return;
     }
     let target = inputs.sea_level + config.barrier_coast + config.barrier_padding;
-    let ocean = reservoir_fields(inputs.ocean_reservoir, heights, resolution, bounds_min, texel);
+    let ocean = reservoir_fields(
+        inputs.ocean_reservoir,
+        heights,
+        resolution,
+        bounds_min,
+        texel,
+    );
     let crest_rise = config.barrier_offset + config.barrier_width * 0.25;
     let crest_fall = config.barrier_offset + config.barrier_width * 0.75;
     for iz in 0..resolution.y {
@@ -742,13 +782,13 @@ pub(super) fn coastal_barrier(
                 continue;
             }
             let crest = smoothstep(config.barrier_offset, crest_rise, dist)
-                * (1.0 - smoothstep(
-                    crest_fall,
-                    config.barrier_offset + config.barrier_width,
-                    dist,
-                ));
-            let berm =
-                1.0 - smoothstep(BERM_SOFT_BELOW, BERM_STONY_ABOVE, inputs.hardness[here]);
+                * (1.0
+                    - smoothstep(
+                        crest_fall,
+                        config.barrier_offset + config.barrier_width,
+                        dist,
+                    ));
+            let berm = 1.0 - smoothstep(BERM_SOFT_BELOW, BERM_STONY_ABOVE, inputs.hardness[here]);
             let weight = config.coastal_barrier * crest * berm;
             heights[here] = heights[here].max(lerp(heights[here], target, weight));
         }
@@ -787,7 +827,8 @@ fn finish_sediment(
             } else {
                 0.0
             };
-            let lowland = 1.0 - smoothstep(0.0, 3.0, heights[here] - reservoir.height[here].max(0.0));
+            let lowland =
+                1.0 - smoothstep(0.0, 3.0, heights[here] - reservoir.height[here].max(0.0));
             let softness = (1.0 - hardness[here]).max(0.0);
             sediment[here] =
                 (sediment[here] * gain + softness * near_water * lowland * 0.5).clamp(0.0, 1.0);
@@ -842,7 +883,13 @@ mod tests {
         let hardness = vec![0.0f32; (resolution * resolution) as usize];
         let mut heights = spike_grid(resolution);
         for _ in 0..8 {
-            thermal(&config, &hardness, &mut heights, UVec2::splat(resolution), Vec2::splat(1.0));
+            thermal(
+                &config,
+                &hardness,
+                &mut heights,
+                UVec2::splat(resolution),
+                Vec2::splat(1.0),
+            );
         }
         let before = max_slope(&spike_grid(resolution), resolution, 1.0);
         let after = max_slope(&heights, resolution, 1.0);
@@ -865,7 +912,13 @@ mod tests {
         };
         let hardness = vec![1.0f32; (resolution * resolution) as usize];
         let mut heights = spike_grid(resolution);
-        thermal(&config, &hardness, &mut heights, UVec2::splat(resolution), Vec2::splat(1.0));
+        thermal(
+            &config,
+            &hardness,
+            &mut heights,
+            UVec2::splat(resolution),
+            Vec2::splat(1.0),
+        );
         let after = max_slope(&heights, resolution, 1.0);
         assert!(
             after > (30.0f32).to_radians().tan(),
@@ -883,7 +936,13 @@ mod tests {
         let hardness = vec![0.3f32; (resolution * resolution) as usize];
         let before = spike_grid(resolution);
         let mut after = before.clone();
-        thermal(&config, &hardness, &mut after, UVec2::splat(resolution), Vec2::splat(1.0));
+        thermal(
+            &config,
+            &hardness,
+            &mut after,
+            UVec2::splat(resolution),
+            Vec2::splat(1.0),
+        );
         let sum_before: f32 = before.iter().sum();
         let sum_after: f32 = after.iter().sum();
         assert!((sum_before - sum_after).abs() < 1.0e-3);
@@ -1058,7 +1117,10 @@ mod tests {
         );
         let row = |iz: usize| heights[iz * resolution as usize + resolution as usize / 2];
         assert!(row(1) < row(8), "soft ground must slope toward the water");
-        assert!(row(8) < row(15), "the slope must keep falling away from the water");
+        assert!(
+            row(8) < row(15),
+            "the slope must keep falling away from the water"
+        );
         assert!(heights.iter().all(|height| height.is_finite()));
     }
 
@@ -1179,9 +1241,24 @@ mod tests {
         assert_eq!(first, second, "the same seed must carve the same gullies");
         assert_eq!(field_a.drainage, field_b.drainage);
         assert!(first.iter().all(|height| height.is_finite()));
-        assert!(field_a.drainage.iter().all(|value| (0.0..=1.0).contains(value)));
-        assert!(field_a.sediment.iter().all(|value| (0.0..=1.0).contains(value)));
-        assert!(field_a.flow.iter().all(|vector| vector.length() <= 1.0 + 1.0e-5));
+        assert!(
+            field_a
+                .drainage
+                .iter()
+                .all(|value| (0.0..=1.0).contains(value))
+        );
+        assert!(
+            field_a
+                .sediment
+                .iter()
+                .all(|value| (0.0..=1.0).contains(value))
+        );
+        assert!(
+            field_a
+                .flow
+                .iter()
+                .all(|vector| vector.length() <= 1.0 + 1.0e-5)
+        );
     }
 
     #[test]

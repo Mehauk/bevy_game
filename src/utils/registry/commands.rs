@@ -105,9 +105,11 @@ impl CommandAppExt for App {
             self.init_resource::<CommandRegistry>();
         }
         let system_id = self.register_system(system);
-        self.world_mut()
-            .resource_mut::<CommandRegistry>()
-            .register(name.into(), description, system_id);
+        self.world_mut().resource_mut::<CommandRegistry>().register(
+            name.into(),
+            description,
+            system_id,
+        );
         self
     }
 }
@@ -151,13 +153,9 @@ impl CommandRegistry {
         if let Some(entry) = self.get(name) {
             return Some(entry);
         }
-        find_unique_suffix(
-            &self.commands,
-            name,
-            "command",
-            "commands",
-            |entry| entry.name.as_str(),
-        )
+        find_unique_suffix(&self.commands, name, "command", "commands", |entry| {
+            entry.name.as_str()
+        })
     }
 }
 
@@ -189,7 +187,10 @@ mod tests {
 
         assert!(reg.find_command("respawn_character").is_some());
         assert!(reg.find_command("RESPAWN_CHARACTER").is_some());
-        assert!(reg.find_command("character").is_none(), "a namespace segment is not a command");
+        assert!(
+            reg.find_command("character").is_none(),
+            "a namespace segment is not a command"
+        );
     }
 
     #[test]
@@ -201,7 +202,11 @@ mod tests {
         reg.register("dev>toggle".into(), "first", first);
         reg.register("dev>toggle".into(), "second", second);
 
-        assert_eq!(reg.commands.len(), 1, "a re-registered command must not appear twice");
+        assert_eq!(
+            reg.commands.len(),
+            1,
+            "a re-registered command must not appear twice"
+        );
         let entry = reg.get("dev>toggle").unwrap();
         assert_eq!(entry.description, "second");
         assert_eq!(entry.system_id, second);
@@ -238,7 +243,12 @@ mod tests {
     fn register_command_initializes_the_registry_lazily() {
         let mut app = App::new();
         app.register_command("test>lazy", "d", || {});
-        assert!(app.world().resource::<CommandRegistry>().get("test>lazy").is_some());
+        assert!(
+            app.world()
+                .resource::<CommandRegistry>()
+                .get("test>lazy")
+                .is_some()
+        );
     }
 
     #[test]
@@ -281,8 +291,15 @@ mod tests {
         let present = CommandArgs {
             args: vec!["3.5".to_string()],
         };
-        assert_eq!(arg_f32(&present, &mut output, 0, "Usage: thing <n>"), Some(3.5));
-        assert_eq!(output.take(), None, "a parsed argument must not touch the output");
+        assert_eq!(
+            arg_f32(&present, &mut output, 0, "Usage: thing <n>"),
+            Some(3.5)
+        );
+        assert_eq!(
+            output.take(),
+            None,
+            "a parsed argument must not touch the output"
+        );
     }
 
     fn a_registered_command() {}
@@ -297,10 +314,10 @@ mod tests {
         let name = reg.commands[0].name.as_str();
         assert_eq!(name, "utils>registry>commands>tests>a_registered_command");
         assert_eq!(
-            reg.find_command("a_registered_command").map(|c| c.name.as_str()),
+            reg.find_command("a_registered_command")
+                .map(|c| c.name.as_str()),
             Some(name),
             "the last segment is what the user types"
         );
     }
-
 }

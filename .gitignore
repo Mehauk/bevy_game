@@ -2,5 +2,5 @@
 repomix-output.xml
 docs/.compiled/
 screenshots/
-crates/bevy_shader_kit/src/generated_shaders.rs
+generated_shaders.rs
 .tmp_mc

@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use bevy::render::render_resource::ShaderType;
 
 pub const LBM_D2Q9_E: [IVec2; 9] = [
     IVec2::ZERO,
@@ -345,6 +346,42 @@ impl LbmGrid {
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, ShaderType)]
+pub struct LbmSimUniform {
+    pub tau: f32,
+    pub gravity: f32,
+    pub lattice_speed: f32,
+    pub bed_friction: f32,
+    pub time_step: f32,
+    pub inflow_x: f32,
+    pub inflow_y: f32,
+    pub outflow_depth: f32,
+    pub width: u32,
+    pub height: u32,
+    pub pad0: u32,
+    pub pad1: u32,
+}
+
+impl LbmSimUniform {
+    pub fn new(grid: &LbmGrid) -> Self {
+        Self {
+            tau: grid.params.tau,
+            gravity: grid.params.gravity,
+            lattice_speed: grid.params.lattice_speed,
+            bed_friction: grid.params.bed_friction,
+            time_step: grid.params.time_step,
+            inflow_x: grid.inflow_velocity.x,
+            inflow_y: grid.inflow_velocity.y,
+            outflow_depth: grid.outflow_depth,
+            width: grid.width as u32,
+            height: grid.height as u32,
+            pad0: 0,
+            pad1: 0,
+        }
+    }
+}
+
 pub struct LbmFlowMap {
     pub width: usize,
     pub height: usize,
@@ -567,5 +604,35 @@ mod tests {
             .map(|x| grid.velocity[grid.index(x, 24)].y.abs())
             .fold(0.0f32, f32::max);
         assert!(wake > 0.005, "the wake carries no transverse motion: {wake}");
+    }
+
+    #[test]
+    fn the_sim_uniform_matches_the_shader_struct() {
+        assert_eq!(LbmSimUniform::min_size().get(), 48);
+        let source = include_str!("shaders/water/lbm_swe.wesl");
+        for field in [
+            "tau",
+            "gravity",
+            "lattice_speed",
+            "bed_friction",
+            "time_step",
+            "inflow_x",
+            "inflow_y",
+            "outflow_depth",
+            "width",
+            "height",
+        ] {
+            assert!(source.contains(&format!("{field}:")), "{field} missing");
+        }
+    }
+
+    #[test]
+    fn the_shader_mirrors_the_lattice_tables() {
+        let source = include_str!("shaders/water/lbm_swe.wesl");
+        assert!(source.contains("0.0, 1.0, 0.25, 1.0, 0.25, 1.0, 0.25, 1.0, 0.25"));
+        assert!(source.contains("0u, 5u, 6u, 7u, 8u, 1u, 2u, 3u, 4u"));
+        assert!(source.contains("0u, 5u, 4u, 3u, 2u, 1u, 8u, 7u, 6u"));
+        assert!(source.contains("0u, 1u, 8u, 7u, 6u, 5u, 4u, 3u, 2u"));
+        assert!(source.contains("1.0 - 5.0 / 6.0 * lbm_sim.gravity * h * inv_e2 - 2.0 / 3.0 * inv_e2 * uu"));
     }
 }

@@ -32,6 +32,7 @@ pub mod water;
 pub mod lbm_bake;
 pub mod swe;
 pub mod water_mesh;
+pub mod water_prepass;
 pub mod water_vt;
 pub mod wet;
 

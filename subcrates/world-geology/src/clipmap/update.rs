@@ -12,7 +12,8 @@ use bevy::{
             ComputePassDescriptor, ComputePipelineDescriptor, Extent3d, MapMode, Origin3d,
             PipelineCache, ShaderStages, ShaderType, StorageTextureAccess, TextureAspect,
             TexelCopyBufferInfo, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureFormat,
-            TextureSampleType, TextureView, TextureViewDimension, encase::UniformBuffer,
+            TextureSampleType, Texture, TextureView, TextureViewDescriptor, TextureViewDimension,
+            encase::UniformBuffer,
         },
         renderer::{RenderDevice, RenderQueue},
         texture::GpuImage,
@@ -29,6 +30,8 @@ pub const CLIPMAP_UPSAMPLE_SHADER_PATH: &str =
     "embedded://world_geology/shaders/clipmap/clipmap_upsample.wesl";
 pub const CLIPMAP_NORMALS_SHADER_PATH: &str =
     "embedded://world_geology/shaders/clipmap/clipmap_normals.wesl";
+pub const CLIPMAP_MIPS_SHADER_PATH: &str =
+    "embedded://world_geology/shaders/clipmap/clipmap_mips.wesl";
 
 pub fn kobbelt_midpoint(p0: f32, p1: f32, p2: f32, p3: f32) -> f32 {
     (-p0 + 9.0 * p1 + 9.0 * p2 - p3) * (1.0 / 16.0)
@@ -108,14 +111,17 @@ impl ClipmapProbe {
 pub(crate) struct ClipmapShaders {
     pub(crate) upsample: Handle<Shader>,
     pub(crate) normals: Handle<Shader>,
+    pub(crate) mips: Handle<Shader>,
 }
 
 #[derive(Resource, Default)]
 struct ClipmapRenderState {
     upsample: Option<CachedComputePipelineId>,
     normals: Option<CachedComputePipelineId>,
+    mips: Option<CachedComputePipelineId>,
     upsample_shader: Option<Handle<Shader>>,
     normals_shader: Option<Handle<Shader>>,
+    mips_shader: Option<Handle<Shader>>,
     textures: Option<ClipmapTextures>,
     config: Option<ClipmapConfig>,
     jobs: Vec<ClipmapJob>,
@@ -145,6 +151,7 @@ fn extract_clipmap_jobs(
     if state.upsample_shader.is_none() {
         state.upsample_shader = Some(shaders.upsample.clone());
         state.normals_shader = Some(shaders.normals.clone());
+        state.mips_shader = Some(shaders.mips.clone());
     }
     if state.textures.is_none()
         && let Some(gpu) = textures.as_deref()
@@ -241,6 +248,13 @@ fn normals_layout() -> BindGroupLayoutDescriptor {
     }
 }
 
+fn mips_layout() -> BindGroupLayoutDescriptor {
+    BindGroupLayoutDescriptor {
+        label: "clipmap_mips".into(),
+        entries: vec![storage(0, TextureFormat::Rgba8Unorm), sampled(1)],
+    }
+}
+
 fn pipeline_descriptor(
     label: &'static str,
     shader: Handle<Shader>,
@@ -310,6 +324,46 @@ fn dispatch(
 
 fn groups_for(extent: u32) -> u32 {
     extent.div_ceil(WORKGROUP).max(1)
+}
+
+fn mip_size(base: u32, level: u32) -> u32 {
+    (base >> level).max(1)
+}
+
+fn mip_view(texture: &Texture, mip: u32) -> TextureView {
+    texture.create_view(&TextureViewDescriptor {
+        label: Some("clipmap_normals_mip"),
+        format: Some(TextureFormat::Rgba8Unorm),
+        dimension: Some(TextureViewDimension::D2),
+        usage: None,
+        aspect: TextureAspect::All,
+        base_mip_level: mip,
+        mip_level_count: Some(1),
+        base_array_layer: 0,
+        array_layer_count: Some(1),
+    })
+}
+
+fn generate_mips(
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    pipeline: &bevy::render::render_resource::ComputePipeline,
+    layout: &bevy::render::render_resource::BindGroupLayout,
+    texture: &Texture,
+    base: u32,
+    mip_count: u32,
+) {
+    for level in 1..mip_count {
+        let src = mip_view(texture, level - 1);
+        let dst = mip_view(texture, level);
+        let group = device.create_bind_group(
+            "clipmap_mips",
+            layout,
+            &[texture_entry(0, &dst), texture_entry(1, &src)],
+        );
+        let size = mip_size(base, level);
+        dispatch(device, queue, pipeline, &group, [groups_for(size), groups_for(size)]);
+    }
 }
 
 fn run_job(
@@ -410,11 +464,22 @@ fn run_job(
         "clipmap_normal_params",
         &encode_uniform(&normal_params),
     );
+    let normals_mip0 = normals_image.texture.create_view(&TextureViewDescriptor {
+        label: Some("clipmap_normals_mip0"),
+        format: Some(TextureFormat::Rgba8Unorm),
+        dimension: Some(TextureViewDimension::D2),
+        usage: None,
+        aspect: TextureAspect::All,
+        base_mip_level: 0,
+        mip_level_count: Some(1),
+        base_array_layer: 0,
+        array_layer_count: Some(1),
+    });
     let normals_group = device.create_bind_group(
         "clipmap_normals",
         normals_layout,
         &[
-            texture_entry(0, &normals_image.texture_view),
+            texture_entry(0, &normals_mip0),
             texture_entry(1, &elevation.texture_view),
             texture_entry(2, &coarse.texture_view),
             uniform_entry(3, &normal_buffer),
@@ -444,9 +509,11 @@ fn run_clipmap_updates(
         .keepalive
         .retain(|(kept, _)| *kept + KEEPALIVE_FRAMES >= frame);
     if state.upsample.is_none() {
-        let (Some(upsample_shader), Some(normals_shader)) =
-            (state.upsample_shader.clone(), state.normals_shader.clone())
-        else {
+        let (Some(upsample_shader), Some(normals_shader), Some(mips_shader)) = (
+            state.upsample_shader.clone(),
+            state.normals_shader.clone(),
+            state.mips_shader.clone(),
+        ) else {
             return;
         };
         state.upsample = Some(pipeline_cache.queue_compute_pipeline(pipeline_descriptor(
@@ -461,8 +528,16 @@ fn run_clipmap_updates(
             normals_layout(),
             "compute_clipmap_normals",
         )));
+        state.mips = Some(pipeline_cache.queue_compute_pipeline(pipeline_descriptor(
+            "clipmap_mips",
+            mips_shader,
+            mips_layout(),
+            "compute_clipmap_mips",
+        )));
     }
-    let (Some(upsample_id), Some(normals_id)) = (state.upsample, state.normals) else {
+    let (Some(upsample_id), Some(normals_id), Some(mips_id)) =
+        (state.upsample, state.normals, state.mips)
+    else {
         return;
     };
     let (Some(upsample), Some(normals)) = (
@@ -471,6 +546,7 @@ fn run_clipmap_updates(
     ) else {
         return;
     };
+    let mips = pipeline_cache.get_compute_pipeline(mips_id);
     let upsample_layout = pipeline_cache.get_bind_group_layout(&upsample_layout());
     let normals_layout = pipeline_cache.get_bind_group_layout(&normals_layout());
     let (Some(textures), Some(config)) = (state.textures.clone(), state.config) else {
@@ -496,6 +572,31 @@ fn run_clipmap_updates(
             &mut state.keepalive,
             frame,
         );
+    }
+    if let Some(mips_pipeline) = mips {
+        let mips_pipeline_layout = pipeline_cache.get_bind_group_layout(&mips_layout());
+        let mip_count = 1 + (config.n * 2).ilog2();
+        let mut levels: Vec<u32> = Vec::new();
+        for job in &jobs {
+            if !levels.contains(&job.level) {
+                levels.push(job.level);
+            }
+        }
+        for level in levels {
+            if let Some(handle) = textures.normals.get(level as usize)
+                && let Some(image) = images.get(handle)
+            {
+                generate_mips(
+                    &device,
+                    &queue,
+                    mips_pipeline,
+                    &mips_pipeline_layout,
+                    &image.texture,
+                    config.n * 2,
+                    mip_count,
+                );
+            }
+        }
     }
 }
 

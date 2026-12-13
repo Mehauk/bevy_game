@@ -45,18 +45,19 @@ pub fn elevation_image(config: &ClipmapConfig) -> Image {
 }
 
 pub fn normals_image(config: &ClipmapConfig) -> Image {
-    let mut image = Image::new_fill(
+    let size = config.n * 2;
+    let mut image = Image::new_uninit(
         Extent3d {
-            width: config.n * 2,
-            height: config.n * 2,
+            width: size,
+            height: size,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        &[128u8; 4],
         TextureFormat::Rgba8Unorm,
         RenderAssetUsages::RENDER_WORLD,
     );
     image.texture_descriptor.usage |= TextureUsages::STORAGE_BINDING;
+    image.texture_descriptor.mip_level_count = 1 + size.ilog2();
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
         address_mode_v: ImageAddressMode::Repeat,
@@ -98,18 +99,19 @@ pub struct ClipmapKitPlugin;
 
 impl Plugin for ClipmapKitPlugin {
     fn build(&self, app: &mut App) {
-        let (upsample, normals) = {
+        let (upsample, normals, mips) = {
             let assets = app.world().resource::<AssetServer>();
             (
                 assets.load(CLIPMAP_UPSAMPLE_SHADER_PATH),
                 assets.load(CLIPMAP_NORMALS_SHADER_PATH),
+                assets.load(update::CLIPMAP_MIPS_SHADER_PATH),
             )
         };
         app.add_plugins(MaterialPlugin::<ClipmapMaterial>::default())
             .init_resource::<ClipmapUpdateQueue>()
             .init_resource::<ClipmapProbe>()
             .add_systems(PreUpdate, update::retire_clipmap_jobs)
-            .insert_resource(update::ClipmapShaders { upsample, normals });
+            .insert_resource(update::ClipmapShaders { upsample, normals, mips });
     }
 
     fn finish(&self, app: &mut App) {
@@ -164,13 +166,12 @@ mod tests {
     }
 
     #[test]
-    fn the_normal_texture_is_double_res_and_neutral_filled() {
+    fn the_normal_texture_is_double_res_and_mipmapped() {
         let image = normals_image(&config());
         assert_eq!(image.width(), 510);
         assert_eq!(image.height(), 510);
         assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8Unorm);
-        let data = image.data.expect("the neutral fill is materialized");
-        assert_eq!(&data[..4], &[128, 128, 128, 128]);
-        assert_eq!(data.len(), 510 * 510 * 4);
+        assert_eq!(image.texture_descriptor.mip_level_count, 9);
+        assert!(image.texture_descriptor.usage.contains(TextureUsages::STORAGE_BINDING));
     }
 }

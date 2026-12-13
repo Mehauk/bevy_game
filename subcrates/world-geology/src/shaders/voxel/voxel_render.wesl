@@ -9,7 +9,9 @@ import bevy_render::view::perspective_camera_near;
 import world_geology::shaders::shading::climate_lut::ClimateLut;
 import world_geology::shaders::shading::terrain_shade::{terrain_detail_fade, terrain_surface_shade};
 import world_geology::shaders::surface::palette::SurfacePalette;
-import world_geology::shaders::voxel::mc_types::{crossfade_bias_metres, lod_voxel_metres};
+import world_geology::shaders::voxel::mc_types::{
+    ao_light, crossfade_bias_metres, lod_voxel_metres,
+};
 
 struct VoxelRenderParams {
     viewer_position_and_fade: vec4<f32>,
@@ -52,6 +54,27 @@ var<uniform> land_palette: SurfacePalette;
 @group(constants::MATERIAL_BIND_GROUP) @binding(109)
 var<uniform> rock_palette: SurfacePalette;
 
+@group(constants::MATERIAL_BIND_GROUP) @binding(121)
+var surface_colour_x: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(122)
+var surface_colour_y: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(123)
+var surface_colour_z: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(124)
+var surface_bump_x: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(125)
+var surface_bump_y: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(126)
+var surface_bump_z: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(127)
+var surface_sampler: sampler;
+
 @vertex
 fn vertex(input: VoxelVertex) -> VertexOutput {
     var out: VertexOutput;
@@ -83,15 +106,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let normal = normalize(in.world_normal);
     var occlusion = 1.0;
 @if(VERTEX_COLORS)
-    occlusion = in.color.r;
+    occlusion = ao_light(in.color.r);
     let shade = terrain_surface_shade(
         noise_volume_a,
         noise_volume_b,
         noise_volume_c,
         noise_volume_d,
-        climate,
         climate_lut,
         climate_sampler,
+        surface_colour_x,
+        surface_colour_y,
+        surface_colour_z,
+        surface_bump_x,
+        surface_bump_y,
+        surface_bump_z,
+        surface_sampler,
+        climate,
         land_palette,
         rock_palette,
         world,

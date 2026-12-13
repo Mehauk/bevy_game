@@ -90,6 +90,13 @@ pub fn lod_erosion_bias(voxel_size: f32) -> f32 {
     voxel_size * LOD_EROSION_FACTOR
 }
 
+pub fn density_erosion_bias(lod: u32, voxel_size: f32) -> f32 {
+    if lod == 0 {
+        return 0.0;
+    }
+    lod_erosion_bias(voxel_size)
+}
+
 pub fn edge_owner(cell: [i32; 3], edge: usize) -> ([i32; 3], u32) {
     let offset = EDGE_OWNER_OFFSET[edge];
     (
@@ -293,12 +300,12 @@ mod tests {
     }
 
     #[test]
-    fn coarser_lods_erode_the_surface_more() {
+    fn coarser_lods_erode_the_surface_and_lod_zero_does_not() {
         let biases: Vec<f32> = (0..LOD_VOXEL_METRES.len())
-            .map(|lod| lod_erosion_bias(lod_voxel_metres(lod)))
+            .map(|lod| density_erosion_bias(lod as u32, lod_voxel_metres(lod)))
             .collect();
-        assert_eq!(biases, vec![0.175, 0.35, 0.7]);
-        assert!(biases.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(biases, vec![0.0, 0.35, 0.7]);
+        assert!(biases[1..].windows(2).all(|pair| pair[0] < pair[1]));
     }
 
     #[test]

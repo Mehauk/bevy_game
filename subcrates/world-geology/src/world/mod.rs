@@ -58,6 +58,7 @@ pub struct WorldSeeds {
     pub height: u64,
     pub control: u64,
     pub climate: u64,
+    pub surfaces: u64,
 }
 
 impl Default for WorldSeeds {
@@ -66,6 +67,7 @@ impl Default for WorldSeeds {
             height: 0x5A17_C0FF_EE11_2077,
             control: 0x9E37_79B9_7F4A_7C15,
             climate: 0x2545_F491_4F6C_DD1D,
+            surfaces: 0x632B_E550_F70F_3511,
         }
     }
 }

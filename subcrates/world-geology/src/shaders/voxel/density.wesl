@@ -17,6 +17,11 @@ const DENSITY_CAVE_DEPTH: f32 = 6.0;
 const DENSITY_FLAT_SPOT_BLEND: f32 = 0.9;
 const DENSITY_RIDGE_BROAD_WEIGHT: f32 = 0.6666667;
 const DENSITY_RIDGE_NARROW_WEIGHT: f32 = 0.3333333;
+const DENSITY_SHELF_STEP: f32 = 26.0;
+const DENSITY_SHELF_THICKNESS: f32 = 2.0;
+const DENSITY_SHELF_GAIN: f32 = 1.5;
+const DENSITY_TERRACE_STEP: f32 = 14.0;
+const DENSITY_TERRACE_GAIN: f32 = 0.25;
 
 struct FlatSpotZone {
     center: vec2<f32>,
@@ -36,6 +41,19 @@ fn density_plane(ws: vec3<f32>, base_height: f32, relief: f32) -> f32 {
 
 fn density_floor_fill(ws_y: f32, hard_floor_y: f32) -> f32 {
     return saturate((hard_floor_y - ws_y) * DENSITY_FLOOR_RAMP) * DENSITY_FLOOR_GAIN;
+}
+
+fn shelf_rise(y: f32, step: f32) -> f32 {
+    return y - floor(y / step) * step;
+}
+
+fn density_shelf_fill(ws_y: f32, volumetric: f32) -> f32 {
+    let ledge = shelf_rise(ws_y, DENSITY_SHELF_STEP);
+    return smoothstep(DENSITY_SHELF_THICKNESS, 0.0, ledge) * DENSITY_SHELF_GAIN * volumetric;
+}
+
+fn density_terrace_cut(ws_y: f32, volumetric: f32) -> f32 {
+    return shelf_rise(ws_y, DENSITY_TERRACE_STEP) * DENSITY_TERRACE_GAIN * volumetric;
 }
 
 fn ridged_3d(broad: texture_3d<f32>, narrow: texture_3d<f32>, p: vec3<f32>) -> f32 {
@@ -124,8 +142,10 @@ fn density_full(
     let relief = density_relief(control);
     let plane = density_plane(ws, base_height, relief);
     let warped = ws + density_warp(v0, v1, v2, v3, ws, control.b);
-    let detail = fbm_6_octaves(v0, v1, v2, v3, warped) * control.g * control.a;
+    let detail = fbm_9_octaves(v0, v1, v2, v3, warped) * control.g * control.a;
     var density = plane + detail;
+    density += density_shelf_fill(ws.y, control.a);
+    density -= density_terrace_cut(ws.y, control.a);
     density += density_floor_fill(ws.y, hard_floor_y);
     density -= density_cave_carve(v0, v1, v2, v3, warped, control.a, base_height - ws.y);
     return density;
@@ -150,6 +170,8 @@ fn density_light(
     let warped = ws + density_warp(v0, v1, v2, v3, ws, control.b);
     let detail = fbm_6_octaves(v0, v1, v2, v3, warped) * control.g * control.a;
     var density = plane + detail;
+    density += density_shelf_fill(ws.y, control.a);
+    density -= density_terrace_cut(ws.y, control.a);
     density += density_floor_fill(ws.y, hard_floor_y);
     return density;
 }
@@ -173,8 +195,10 @@ fn density_probe(
     let relief = density_relief(control);
     let plane = density_plane(ws, base_height, relief);
     let warped = ws + density_warp(v0, v1, v2, v3, ws, control.b);
-    let detail = fbm_6_octaves(v0, v1, v2, v3, warped) * control.g * control.a;
+    let detail = fbm_9_octaves(v0, v1, v2, v3, warped) * control.g * control.a;
     var density = plane + detail;
+    density += density_shelf_fill(ws.y, control.a);
+    density -= density_terrace_cut(ws.y, control.a);
     density += density_floor_fill(ws.y, hard_floor_y);
     let carve = density_cave_carve(v0, v1, v2, v3, warped, control.a, base_height - ws.y);
     let solid = density_flattened(flat_spots, flat_spot_count, ws, relief, density - carve);

@@ -81,6 +81,19 @@ pub struct ClipmapMaterialExt {
     pub height_field: WorldField,
     #[uniform(120)]
     pub flat_spots: FlatSpotArray,
+    #[texture(121)]
+    #[sampler(127)]
+    pub surface_colour_x: Handle<Image>,
+    #[texture(122)]
+    pub surface_colour_y: Handle<Image>,
+    #[texture(123)]
+    pub surface_colour_z: Handle<Image>,
+    #[texture(124)]
+    pub surface_bump_x: Handle<Image>,
+    #[texture(125)]
+    pub surface_bump_y: Handle<Image>,
+    #[texture(126)]
+    pub surface_bump_z: Handle<Image>,
 }
 
 impl Default for ClipmapMaterialExt {
@@ -117,6 +130,12 @@ impl Default for ClipmapMaterialExt {
             control_field: WorldField::default(),
             height_field: WorldField::default(),
             flat_spots: FlatSpotArray::default(),
+            surface_colour_x: Handle::default(),
+            surface_colour_y: Handle::default(),
+            surface_colour_z: Handle::default(),
+            surface_bump_x: Handle::default(),
+            surface_bump_y: Handle::default(),
+            surface_bump_z: Handle::default(),
         }
     }
 }

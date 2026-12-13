@@ -30,7 +30,7 @@ use bevy::{
 };
 use bevy_shader_kit::ShaderKitPlugin;
 use world_geology::{
-    TerrainKitPlugin,
+    TerrainKitPlugin, bake_surface_tiles,
     marching_cubes::{
         BlockKey, DrawVoxelIndirect, MAIN_OPAQUE_DRAW, MAIN_TRANSPARENT_DRAW, MarchingCubesPlugin,
         VoxelBuildQueue, VoxelDensitySource, VoxelMaterial, VoxelMaterialExt, VoxelSlotDraw,
@@ -85,6 +85,7 @@ fn headless_app() -> App {
         .resource_mut::<Assets<Mesh>>()
         .add(voxel_dummy_mesh());
     let noise = create_noise_volumes(7, &mut world.resource_mut::<Assets<Image>>());
+    let surfaces = bake_surface_tiles(7, &mut world.resource_mut::<Assets<Image>>());
     let material = world
         .resource_mut::<Assets<VoxelMaterial>>()
         .add(VoxelMaterial {
@@ -93,6 +94,12 @@ fn headless_app() -> App {
                 noise_b: noise.textures[1].clone(),
                 noise_c: noise.textures[2].clone(),
                 noise_d: noise.textures[3].clone(),
+                surface_colour_x: surfaces.colour_x.clone(),
+                surface_colour_y: surfaces.colour_y.clone(),
+                surface_colour_z: surfaces.colour_z.clone(),
+                surface_bump_x: surfaces.bump_x.clone(),
+                surface_bump_y: surfaces.bump_y.clone(),
+                surface_bump_z: surfaces.bump_z.clone(),
                 ..default()
             },
             ..default()

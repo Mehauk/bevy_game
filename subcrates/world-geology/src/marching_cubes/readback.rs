@@ -10,6 +10,18 @@ use crate::marching_cubes::pool::{BlockKey, MAX_BLOCKS_BUILT_PER_FRAME};
 pub const INDEX_COUNT_BYTES: u64 = 4;
 pub const READBACK_CAPACITY: usize = MAX_BLOCKS_BUILT_PER_FRAME * 2;
 
+pub(crate) fn f32_at(bytes: &[u8], offset: usize) -> f32 {
+    f32::from_le_bytes(
+        bytes[offset..offset + 4]
+            .try_into()
+            .expect("four bytes of float"),
+    )
+}
+
+pub(crate) fn u32_at(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(bytes[offset..offset + 4].try_into().expect("four bytes of int"))
+}
+
 struct Pending {
     key: BlockKey,
     slot: usize,
@@ -126,6 +138,131 @@ impl IndexCountReadbacks {
         self.pending.push(Pending {
             key,
             slot,
+            value: Arc::clone(&value),
+            _keepalive: None,
+        });
+        value
+    }
+}
+
+pub trait ReplyReadback: Sized + Send + Sync + 'static {
+    const LABEL: &'static str;
+    const BYTES: u64;
+    const CAPACITY: usize;
+
+    fn decode_replies(bytes: &[u8]) -> Vec<Self>;
+}
+
+struct PendingReplies<T: ReplyReadback> {
+    value: Arc<Mutex<Option<Vec<T>>>>,
+    _keepalive: Option<Buffer>,
+}
+
+pub struct ReplyReadbacks<T: ReplyReadback> {
+    capacity: usize,
+    pending: Vec<PendingReplies<T>>,
+}
+
+impl<T: ReplyReadback> Default for ReplyReadbacks<T> {
+    fn default() -> Self {
+        Self::with_capacity(T::CAPACITY)
+    }
+}
+
+impl<T: ReplyReadback> ReplyReadbacks<T> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            capacity,
+            pending: Vec::new(),
+        }
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    pub fn pending_len(&self) -> usize {
+        self.pending.len()
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.pending.len() >= self.capacity
+    }
+
+    pub fn begin(
+        &mut self,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+        source: &Buffer,
+        count: usize,
+    ) -> bool {
+        if self.is_full() || count == 0 {
+            return false;
+        }
+        let size = count as u64 * T::BYTES;
+        let staging = device.create_buffer(&BufferDescriptor {
+            label: Some(T::LABEL),
+            size,
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
+            label: Some(T::LABEL),
+        });
+        encoder.copy_buffer_to_buffer(source, 0, &staging, 0, size);
+        queue.submit([encoder.finish()]);
+        let value = Arc::new(Mutex::new(None));
+        let shared = Arc::clone(&value);
+        let mapped = staging.clone();
+        staging.map_async(MapMode::Read, 0..size, move |result| {
+            if result.is_err() {
+                return;
+            }
+            let decoded = {
+                let view = mapped
+                    .get_mapped_range(0..size)
+                    .expect("the replies map after a copy");
+                T::decode_replies(&view)
+            };
+            if let Ok(mut completed) = shared.lock() {
+                *completed = Some(decoded);
+            }
+            mapped.unmap();
+        });
+        self.pending.push(PendingReplies {
+            value,
+            _keepalive: Some(staging),
+        });
+        true
+    }
+
+    pub fn take_completed(&mut self) -> Vec<T> {
+        let mut completed = Vec::new();
+        self.pending.retain(|pending| {
+            match pending
+                .value
+                .lock()
+                .ok()
+                .and_then(|mut value| value.take())
+            {
+                Some(replies) => {
+                    completed.extend(replies);
+                    false
+                }
+                None => true,
+            }
+        });
+        completed
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inject(&mut self) -> Arc<Mutex<Option<Vec<T>>>> {
+        let value = Arc::new(Mutex::new(None));
+        self.pending.push(PendingReplies {
             value: Arc::clone(&value),
             _keepalive: None,
         });

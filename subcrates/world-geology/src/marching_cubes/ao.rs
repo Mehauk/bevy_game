@@ -2,118 +2,182 @@ use bevy::math::Vec3;
 
 use crate::marching_cubes::tables::RAY_DIRS_32;
 
-pub const AO_SAMPLES: u32 = 5;
-pub const AO_SHORT_RAYS: u32 = 16;
-pub const AO_LONG_RAYS: u32 = 4;
-pub const AO_SHORT_SCALE: f32 = 8.0;
-pub const AO_LONG_SCALE: f32 = 24.0;
+pub const AO_RAYS: u32 = 32;
+pub const AO_SHORT_SAMPLES: u32 = 16;
+pub const AO_LONG_SAMPLES: u32 = 4;
+pub const AO_SHORT_FUZZ: f32 = 8.0;
+pub const AO_LONG_FUZZ: f32 = 0.5;
+pub const AO_LONG_STEP_METRES: f32 = 32.0;
 
-pub fn ray_occlusion(
-    solid: &dyn Fn(Vec3) -> f32,
+pub fn ray_visibility(
+    near: &dyn Fn(Vec3) -> f32,
+    far: &dyn Fn(Vec3) -> f32,
     origin: Vec3,
-    normal: Vec3,
+    voxel_metres: f32,
     ray: u32,
-    scale: f32,
 ) -> f32 {
-    let step = scale / AO_SAMPLES as f32;
-    let direction = RAY_DIRS_32[ray as usize] + normal;
-    let mut total = 0.0;
-    for sample in 0..AO_SAMPLES {
-        let reach = step * (sample as f32 + 0.5);
-        total += solid(origin + direction * reach) * (1.0 - reach / scale);
+    let dir = RAY_DIRS_32[ray as usize];
+    let mut visibility = 1.0;
+    for step in 1..=AO_SHORT_SAMPLES {
+        visibility *= (-near(origin + dir * step as f32) * AO_SHORT_FUZZ).clamp(0.0, 1.0);
+        if visibility <= 0.0 {
+            return 0.0;
+        }
     }
-    total / AO_SAMPLES as f32
+    for step in 1..=AO_LONG_SAMPLES {
+        let reach = AO_LONG_STEP_METRES * step as f32 / voxel_metres;
+        visibility *= (-far(origin + dir * reach) * AO_LONG_FUZZ).clamp(0.0, 1.0);
+        if visibility <= 0.0 {
+            return 0.0;
+        }
+    }
+    visibility
 }
 
-pub fn ray_group(
-    solid: &dyn Fn(Vec3) -> f32,
+pub fn ambient_occlusion(
+    near: &dyn Fn(Vec3) -> f32,
+    far: &dyn Fn(Vec3) -> f32,
     origin: Vec3,
-    normal: Vec3,
-    first_ray: u32,
-    rays: u32,
-    scale: f32,
+    voxel_metres: f32,
 ) -> f32 {
-    let mut total = 0.0;
-    for index in 0..rays {
-        total += ray_occlusion(solid, origin, normal, first_ray + index, scale);
+    let mut visibility = 0.0;
+    for ray in 0..AO_RAYS {
+        visibility += ray_visibility(near, far, origin, voxel_metres, ray);
     }
-    total / rays as f32
+    (1.0 - visibility / AO_RAYS as f32).clamp(0.0, 1.0)
 }
 
-pub fn ambient_occlusion(solid: &dyn Fn(Vec3) -> f32, origin: Vec3, normal: Vec3) -> f32 {
-    let near = ray_group(solid, origin, normal, 0, AO_SHORT_RAYS, AO_SHORT_SCALE);
-    let far = ray_group(solid, origin, normal, AO_SHORT_RAYS, AO_LONG_RAYS, AO_LONG_SCALE);
-    (1.0 - (near + far)).clamp(0.0, 1.0)
+pub fn ao_light(occlusion: f32) -> f32 {
+    (1.0 - 2.0 * occlusion).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+    const AIR: f32 = -100.0;
+    const ROCK: f32 = 1.0;
 
-    fn open_sky(_: Vec3) -> f32 {
-        0.0
+    fn open_air(_: Vec3) -> f32 {
+        AIR
     }
 
     fn solid_everywhere(_: Vec3) -> f32 {
-        1.0
+        ROCK
     }
 
     fn solid_above(height: f32) -> impl Fn(Vec3) -> f32 {
-        move |at: Vec3| (at.y >= height) as u8 as f32
+        move |at: Vec3| {
+            if at.y >= height {
+                ROCK
+            } else {
+                AIR
+            }
+        }
+    }
+
+    fn faint_cap(at: Vec3) -> f32 {
+        if at.length() <= 1.001 {
+            -0.075
+        } else {
+            AIR
+        }
     }
 
     #[test]
-    fn ground_under_open_sky_is_not_occluded() {
-        assert_eq!(ambient_occlusion(&open_sky, Vec3::ZERO, UP), 1.0);
+    fn ground_under_open_sky_is_wide_open() {
+        let occlusion = ambient_occlusion(&open_air, &open_air, Vec3::ZERO, 1.0);
+        assert_eq!(occlusion, 0.0);
+        assert_eq!(ao_light(occlusion), 1.0);
     }
 
     #[test]
     fn a_buried_point_is_fully_occluded() {
-        let buried = ambient_occlusion(&solid_everywhere, Vec3::ZERO, UP);
-        assert!(buried < 1e-4, "buried read {buried}");
+        let occlusion = ambient_occlusion(&solid_everywhere, &solid_everywhere, Vec3::ZERO, 1.0);
+        assert_eq!(occlusion, 1.0);
+        assert_eq!(ao_light(occlusion), 0.0);
     }
 
     #[test]
     fn a_ceiling_over_the_point_darkens_it() {
-        let covered = ambient_occlusion(&solid_above(2.0), Vec3::ZERO, UP);
-        assert!(covered < 1.0, "covered read {covered}");
+        let covered = ambient_occlusion(&solid_above(2.0), &open_air, Vec3::ZERO, 1.0);
         assert!(covered > 0.0, "covered read {covered}");
+        assert!(covered < 1.0, "covered read {covered}");
     }
 
     #[test]
     fn a_higher_ceiling_darkens_less() {
-        let low = ambient_occlusion(&solid_above(2.0), Vec3::ZERO, UP);
-        let high = ambient_occlusion(&solid_above(40.0), Vec3::ZERO, UP);
-        assert!(high > low, "high {high} low {low}");
-        assert!(high > 0.99, "a ceiling far above should barely read: {high}");
+        let low = ambient_occlusion(&solid_above(2.0), &open_air, Vec3::ZERO, 1.0);
+        let high = ambient_occlusion(&solid_above(10.0), &open_air, Vec3::ZERO, 1.0);
+        assert!(high > 0.0, "high ceiling read {high}");
+        assert!(high < low, "high {high} low {low}");
+    }
+
+    #[test]
+    fn the_far_field_darkens_beyond_the_short_samples() {
+        let near_only = ambient_occlusion(&open_air, &open_air, Vec3::ZERO, 1.0);
+        let far_only = ambient_occlusion(&open_air, &solid_above(4.0), Vec3::ZERO, 1.0);
+        assert_eq!(near_only, 0.0);
+        assert!(far_only > 0.0, "the long rays contributed nothing");
+    }
+
+    #[test]
+    fn the_long_reach_is_measured_in_world_metres() {
+        let fine = ambient_occlusion(&open_air, &solid_above(40.0), Vec3::ZERO, 1.0);
+        let coarse = ambient_occlusion(&open_air, &solid_above(40.0), Vec3::ZERO, 4.0);
+        assert!(
+            coarse < fine,
+            "the long rays reach a fixed distance in metres, not in voxels: coarse {coarse} fine {fine}"
+        );
+    }
+
+    #[test]
+    fn a_faint_sample_dimms_a_ray_without_blocking_it() {
+        let occlusion = ambient_occlusion(&faint_cap, &faint_cap, Vec3::ZERO, 1.0);
+        assert!(
+            (occlusion - 0.4).abs() < 1e-4,
+            "one sample at density 0.05 leaves 60% visible: {occlusion}"
+        );
     }
 
     #[test]
     fn occlusion_never_leaves_the_unit_range() {
         for height in [-4.0f32, 0.0, 1.0, 3.0, 9.0, 30.0, 100.0] {
-            let ao = ambient_occlusion(&solid_above(height), Vec3::ZERO, UP);
-            assert!((0.0..=1.0).contains(&ao), "ceiling {height} read {ao}");
-        }
-        for axis in 0..3 {
-            for sign in [1.0, -1.0] {
-                let mut normal = Vec3::ZERO;
-                normal[axis] = sign;
-                let ao = ambient_occlusion(&solid_above(-1.0), Vec3::ZERO, normal);
-                assert!((0.0..=1.0).contains(&ao), "normal {normal:?} read {ao}");
-            }
+            let occlusion = ambient_occlusion(&solid_above(height), &open_air, Vec3::ZERO, 1.0);
+            assert!(
+                (0.0..=1.0).contains(&occlusion),
+                "ceiling {height} read {occlusion}"
+            );
         }
     }
 
     #[test]
-    fn a_group_of_solid_rays_averages_rather_than_sums() {
-        let one = ray_group(&solid_everywhere, Vec3::ZERO, UP, 0, 1, AO_SHORT_SCALE);
-        let all = ray_group(&solid_everywhere, Vec3::ZERO, UP, 0, AO_SHORT_RAYS, AO_SHORT_SCALE);
-        assert!(all <= 1.0, "group read {all}");
-        assert!(
-            (one - all).abs() < 1e-6,
-            "every solid ray occludes alike, so the mean must not depend on the ray count"
-        );
+    fn a_blocked_ray_stops_sampling_its_remaining_steps() {
+        let calls = std::cell::Cell::new(0u32);
+        let counting = |_| {
+            calls.set(calls.get() + 1);
+            ROCK
+        };
+        let visibility = ray_visibility(&counting, &open_air, Vec3::ZERO, 1.0, 0);
+        assert_eq!(visibility, 0.0);
+        assert_eq!(calls.get(), 1, "a fully blocked ray must not walk the rest of the range");
+    }
+
+    #[test]
+    fn an_unblocked_ray_walks_every_sample() {
+        let calls = std::cell::Cell::new(0u32);
+        let counting = |_| {
+            calls.set(calls.get() + 1);
+            AIR
+        };
+        let visibility = ray_visibility(&counting, &counting, Vec3::ZERO, 1.0, 0);
+        assert_eq!(visibility, 1.0);
+        assert_eq!(calls.get(), AO_SHORT_SAMPLES + AO_LONG_SAMPLES);
+    }
+
+    #[test]
+    fn half_an_open_sky_is_already_in_full_shadow() {
+        assert_eq!(ao_light(0.5), 0.0);
+        assert_eq!(ao_light(0.25), 0.5);
     }
 }

@@ -1,10 +1,12 @@
 pub mod ao;
 pub mod build_queue;
+pub mod collision_pass;
 pub mod constants;
 pub mod density;
 pub mod draw;
 pub mod density_pass;
 pub mod extract_pass;
+pub mod foreign_ao;
 pub mod pool;
 pub mod readback;
 pub mod render;
@@ -12,20 +14,26 @@ pub mod tables;
 pub mod types;
 
 pub use ao::{
-    AO_LONG_RAYS, AO_LONG_SCALE, AO_SAMPLES, AO_SHORT_RAYS, AO_SHORT_SCALE, ambient_occlusion,
-    ray_group, ray_occlusion,
+    AO_LONG_FUZZ, AO_LONG_SAMPLES, AO_LONG_STEP_METRES, AO_RAYS, AO_SHORT_FUZZ, AO_SHORT_SAMPLES,
+    ambient_occlusion, ao_light, ray_visibility,
 };
 pub use build_queue::{
     MarchingCubesPlugin, VoxelBuildHealth, VoxelBuildQueue, VoxelDensitySource,
     VoxelScratchImages, block_uniform, block_world_origin,
 };
+pub use collision_pass::{
+    COLLISION_PROBE_LOD, COLLISION_REPLY_BYTES, COLLISION_REQUEST_BYTES, COLLISION_SHADER_PATH,
+    COLLISION_WORKGROUP, CollisionInputs, CollisionPass, CollisionProbeHealth, CollisionProbeQueue,
+    CollisionReply, CollisionReplyReadbacks, CollisionRequest, DensityProbe, MAX_PROBES_PER_FRAME,
+    PROBE_PUSH_OUT, PROBE_RAYMARCH,
+};
 pub use constants::{
     CELLS_PER_AXIS, CELLS_PER_BLOCK, CORNERS_PADDED, DENSITY_TEXELS, EDGE_OWNER_OFFSET,
     EDGE_OWNER_SLOT, LOD_BLOCK_METRES, LOD_EROSION_FACTOR, LOD_VOXEL_METRES, MARGIN_VOXELS,
     MAX_FLAT_SPOTS, MAX_INDICES_PER_BLOCK, MAX_POOL_BLOCKS, MAX_TRIANGLES_PER_CELL,
-    MAX_VERTICES_PER_BLOCK, METHOD3_UNIQUE_EDGES, VERTEX_ID_VOLUME, VOXELS_PER_AXIS, density_texel,
-    density_world_pos, edge_owner, lod_block_metres, lod_erosion_bias, lod_voxel_metres,
-    vertex_id_texel,
+    MAX_VERTICES_PER_BLOCK, METHOD3_UNIQUE_EDGES, VERTEX_ID_VOLUME, VOXELS_PER_AXIS,
+    density_erosion_bias, density_texel, density_world_pos, edge_owner, lod_block_metres,
+    lod_erosion_bias, lod_voxel_metres, vertex_id_texel,
 };
 pub use draw::{
     DrawVoxelIndirect, DrawVoxelIndirectCmd, MAIN_OPAQUE_DRAW, MAIN_TRANSPARENT_DRAW,
@@ -35,6 +43,15 @@ pub use draw::{
 pub use density_pass::{
     BUILD_DENSITIES_SHADER_PATH, DENSITY_FORMAT, DENSITY_WORKGROUP, DensityFields, DensityInputs,
     DensityPass, FlatSpotArray, density_groups, density_scratch_image,
+};
+pub use foreign_ao::{
+    FOREIGN_AO_PROBE_LOD, FOREIGN_AO_REPLY_BYTES, FOREIGN_AO_REQUEST_BYTES,
+    FOREIGN_AO_SHADER_PATH, FOREIGN_AO_WORKGROUP, ForeignAoHealth, ForeignAoInputs, ForeignAoPass,
+    ForeignAoQueue, ForeignAoReadbacks, ForeignAoReply, ForeignAoRequest, ForeignObject,
+    ForeignObjectAo, MAX_OBJECTS_PER_FRAME, OBJECT_AO_RAYS, OBJECT_FAR_FUZZ, OBJECT_FAR_SAMPLES,
+    OBJECT_FAR_STEP_METRES, OBJECT_NEAR_FUZZ, OBJECT_NEAR_SAMPLES, OBJECT_NEAR_SPAN,
+    collect_foreign_object_ao, decode_object_replies, encode_object_requests, object_ambient,
+    object_near_step, object_occlusion, object_ray_visibility, publish_foreign_object_probes,
 };
 pub use extract_pass::{
     BlockBuild, CELLS_WORKGROUP, CellsInputs, CellsPass, IndicesInputs, IndicesPass,
@@ -59,9 +76,10 @@ pub use tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST, RAY_DIRS_32};
 pub use types::{DensityParams, FlatSpotZone, IndirectArgs, TerrainVertex, VoxelBlockUniform};
 pub use density::{
     CAVE_FREQUENCY, CAVE_GAIN, CAVE_THRESHOLD, CAVE_WIDTH, FLAT_SPOT_BLEND, FLOOR_GAIN, FLOOR_RAMP,
-    RELIEF_FLOOR, RIDGE_MIX, WARP_LOW_FREQUENCY,
-    WARP_LOW_OFFSET, WARP_MED_FREQUENCY, WARP_MED_OFFSET, cave_carve, density_plane,
-    flat_spot_blend, floor_fill, relief_scale, ridged_vein, warp_offset,
+    RELIEF_FLOOR, RIDGE_MIX, SHELF_GAIN, SHELF_STEP, SHELF_THICKNESS, TERRACE_GAIN, TERRACE_STEP,
+    WARP_LOW_FREQUENCY, WARP_LOW_OFFSET, WARP_MED_FREQUENCY, WARP_MED_OFFSET, cave_carve,
+    density_plane, flat_spot_blend, floor_fill, relief_scale, ridged_vein, shelf_fill, shelf_rise,
+    terrace_cut, warp_offset,
 };
 pub use bevy_shader_kit::noise3d::{
     NOISE_CHANNELS, NOISE_FREQUENCIES, NOISE_LIGHT_OCTAVES, NOISE_OCTAVES, NOISE_VOLUME_COUNT,
@@ -84,7 +102,7 @@ mod shader_sync {
     };
     use super::tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST};
     use crate::wesl_probe::{
-        MC_PREP_INDIRECT, MC_TABLES, MC_TYPES, constant, u32_list, vec_rows,
+        BUILD_DENSITIES, MC_PREP_INDIRECT, MC_TABLES, MC_TYPES, constant, u32_list, vec_rows,
     };
 
     fn shader_constant(name: &str) -> u32 {
@@ -142,6 +160,17 @@ mod shader_sync {
         assert_eq!(shader_constant("MARGIN_VOXELS"), MARGIN_VOXELS);
         assert_eq!(shader_constant("CORNERS_PADDED"), CORNERS_PADDED);
         assert_eq!(shader_constant("CELLS_PER_AXIS"), CELLS_PER_AXIS);
+    }
+
+    #[test]
+    fn only_coarser_blocks_shrink_their_density() {
+        assert!(MC_TYPES.contains("fn density_erosion_bias(lod: u32, voxel_size: f32) -> f32 {"));
+        assert!(
+            MC_TYPES.contains("if (lod == 0u) {"),
+            "the finest blocks must keep the exact surface"
+        );
+        assert!(BUILD_DENSITIES
+            .contains("density_erosion_bias(block.lod, block.origin_and_voxel_size.w)"));
     }
 
     #[test]

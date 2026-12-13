@@ -31,6 +31,8 @@ fn every_self_contained_entry_point_validates_as_wgsl() {
         "voxel/mc_prep_indirect",
         "voxel/mc_vertices",
         "voxel/mc_indices",
+        "voxel/collision_pass",
+        "voxel/foreign_ao",
     ] {
         assert!(
             report.entry_points.iter().any(|name| name == expected),

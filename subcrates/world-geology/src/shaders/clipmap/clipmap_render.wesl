@@ -78,6 +78,27 @@ var<uniform> height_field: WorldField;
 @group(constants::MATERIAL_BIND_GROUP) @binding(120)
 var<uniform> flat_spots: array<FlatSpotZone, MAX_FLAT_SPOTS>;
 
+@group(constants::MATERIAL_BIND_GROUP) @binding(121)
+var surface_colour_x: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(122)
+var surface_colour_y: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(123)
+var surface_colour_z: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(124)
+var surface_bump_x: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(125)
+var surface_bump_y: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(126)
+var surface_bump_z: texture_2d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(127)
+var surface_sampler: sampler;
+
 fn clipmap_volumetric_cutout(world: vec3<f32>) -> bool {
     if (cutout.reach <= 0.0) {
         return false;
@@ -175,9 +196,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         noise_volume_b,
         noise_volume_c,
         noise_volume_d,
-        climate,
         climate_lut,
         climate_sampler,
+        surface_colour_x,
+        surface_colour_y,
+        surface_colour_z,
+        surface_bump_x,
+        surface_bump_y,
+        surface_bump_z,
+        surface_sampler,
+        climate,
         land_palette,
         rock_palette,
         world,

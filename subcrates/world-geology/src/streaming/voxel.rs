@@ -275,12 +275,34 @@ pub struct Crossfade {
 }
 
 impl Crossfade {
-    pub fn fade(&self) -> f32 {
-        1.0 - (self.elapsed / CROSSFADE_SECONDS).min(1.0)
+    pub fn progress(&self) -> f32 {
+        (self.elapsed / CROSSFADE_SECONDS).min(1.0)
     }
 
     pub fn finished(&self) -> bool {
         self.elapsed >= CROSSFADE_SECONDS
+    }
+
+    fn partner_lod(&self, key: BlockKey) -> Option<u32> {
+        if self.outgoing == key {
+            self.incoming.first().map(|incoming| incoming.lod)
+        } else if self.incoming.contains(&key) {
+            Some(self.outgoing.lod)
+        } else {
+            None
+        }
+    }
+
+    pub fn fade_for(&self, key: BlockKey) -> Option<f32> {
+        let partner = self.partner_lod(key)?;
+        if key.lod >= partner {
+            return Some(1.0);
+        }
+        Some(if self.incoming.contains(&key) {
+            self.progress()
+        } else {
+            1.0 - self.progress()
+        })
     }
 }
 
@@ -378,10 +400,7 @@ impl VoxelStreamer {
     }
 
     pub fn fade_for(&self, key: BlockKey) -> Option<f32> {
-        self.crossfades
-            .iter()
-            .find(|fade| fade.outgoing == key)
-            .map(Crossfade::fade)
+        self.crossfades.iter().find_map(|fade| fade.fade_for(key))
     }
 
     pub fn invalidate(&mut self) {
@@ -598,6 +617,12 @@ pub fn setup_voxel_draw(
             noise_b: macro_world.noise.textures[1].clone(),
             noise_c: macro_world.noise.textures[2].clone(),
             noise_d: macro_world.noise.textures[3].clone(),
+            surface_colour_x: macro_world.surfaces.colour_x.clone(),
+            surface_colour_y: macro_world.surfaces.colour_y.clone(),
+            surface_colour_z: macro_world.surfaces.colour_z.clone(),
+            surface_bump_x: macro_world.surfaces.bump_x.clone(),
+            surface_bump_y: macro_world.surfaces.bump_y.clone(),
+            surface_bump_z: macro_world.surfaces.bump_z.clone(),
             land_palette: palettes.land,
             rock_palette: palettes.rock,
             ..default()
@@ -666,6 +691,7 @@ pub fn sync_voxel_blocks(
             let entity = commands
                 .spawn((
                     Name::new(format!("Voxel Block {slot}")),
+                    Transform::from_translation(key_center(*key)),
                     Mesh3d(rig.mesh.clone()),
                     MeshMaterial3d(handle),
                     visibility(visible),
@@ -1111,10 +1137,42 @@ mod tests {
         assert_eq!(streamer.crossfades[0].incoming, vec![key_at(at, 2)]);
         streamer.note_index_count(key_at(at, 2), 12);
         assert_eq!(streamer.fade_for(key_at(at, 0)), Some(1.0));
+        assert_eq!(
+            streamer.fade_for(key_at(at, 2)),
+            Some(1.0),
+            "the coarser block is always drawn opaque"
+        );
         streamer.advance(CROSSFADE_SECONDS * 0.5);
         assert!((streamer.fade_for(key_at(at, 0)).unwrap() - 0.5).abs() < 0.01);
+        assert_eq!(streamer.fade_for(key_at(at, 2)), Some(1.0));
         streamer.advance(CROSSFADE_SECONDS);
         assert!(streamer.crossfades.is_empty());
+        assert_eq!(streamer.fade_for(key_at(at, 0)), None);
+    }
+
+    #[test]
+    fn an_approaching_viewer_fades_the_finer_block_in_over_the_coarse_one() {
+        let at = Vec3::new(80.0, 0.0, 80.0);
+        let coarse = vec![Candidate {
+            key: key_at(at, 2),
+            distance: 1.0,
+        }];
+        let near = vec![Candidate {
+            key: key_at(at, 0),
+            distance: 1.0,
+        }];
+        let mut streamer = VoxelStreamer::default();
+        streamer.plan(at, &coarse);
+        streamer.plan(at, &near);
+        assert_eq!(streamer.crossfades.len(), 1);
+        assert_eq!(streamer.crossfades[0].outgoing, key_at(at, 2));
+        assert_eq!(streamer.fade_for(key_at(at, 2)), Some(1.0));
+        assert_eq!(streamer.fade_for(key_at(at, 0)), Some(0.0));
+        streamer.note_index_count(key_at(at, 0), 12);
+        streamer.advance(CROSSFADE_SECONDS * 0.5);
+        assert!((streamer.fade_for(key_at(at, 0)).unwrap() - 0.5).abs() < 0.01);
+        assert_eq!(streamer.fade_for(key_at(at, 2)), Some(1.0));
+        streamer.advance(CROSSFADE_SECONDS);
         assert_eq!(streamer.fade_for(key_at(at, 0)), None);
     }
 
@@ -1133,7 +1191,7 @@ mod tests {
         streamer.plan(at, &near);
         streamer.plan(at, &coarse);
         assert!(streamer.pool.slot_of(key_at(at, 0)).is_some());
-        assert_eq!(streamer.fade_for(key_at(at, 2)), None);
+        assert_eq!(streamer.fade_for(key_at(at, 2)), Some(1.0));
         assert_eq!(streamer.fade_for(key_at(at, 0)), Some(1.0));
         streamer.advance(CROSSFADE_SECONDS);
         assert_eq!(
@@ -1187,6 +1245,49 @@ mod tests {
             .filter(|entity| entity.get::<Visibility>() == Some(&Visibility::Visible))
             .count();
         assert_eq!(visible, 1);
+    }
+
+    #[test]
+    fn a_block_entity_stands_at_the_centre_of_its_own_block() {
+        let blocks = candidates_around(
+            Vec3::ZERO,
+            &sampler_with(1.0),
+            &flat_ground,
+            &always_visible,
+            3,
+        );
+        let mut streamer = VoxelStreamer::default();
+        streamer.plan(Vec3::ZERO, &blocks);
+        let rig = VoxelDrawRig {
+            mesh: Handle::default(),
+            shared: VoxelMaterialExt::default(),
+            materials: vec![None; MAX_POOL_BLOCKS as usize],
+            draws: vec![None; MAX_POOL_BLOCKS as usize],
+        };
+        let mut app = App::new();
+        app.add_plugins(AssetPlugin::default())
+            .insert_resource(streamer)
+            .insert_resource(rig)
+            .insert_resource(GeologyViewer::default())
+            .init_asset::<VoxelMaterial>()
+            .init_resource::<VoxelOcclusionView>();
+        let sync = app.world_mut().register_system(sync_voxel_blocks);
+        app.world_mut().run_system(sync).unwrap();
+        let world = app.world();
+        let drawn = world
+            .resource::<VoxelDrawRig>()
+            .draws
+            .iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        assert!(!drawn.is_empty());
+        for draw in drawn {
+            let transform = world
+                .entity(draw.entity)
+                .get::<Transform>()
+                .expect("a block entity carries a transform");
+            assert_eq!(transform.translation, key_center(draw.key));
+        }
     }
 
     #[test]

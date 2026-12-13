@@ -11,17 +11,17 @@ use bevy::{
 };
 
 use bevy_shader_kit::compute::{
-    bind_group, dispatch, dispatch_indirect, encode_uniform, groups_for, queue_compute,
+    bind_group, dispatch, dispatch_indirect, encode_uniform, groups_for, queue_compute, sampled_2d,
     sampled_3d, storage, storage_3d, storage_3d_read, storage_read, uniform, uniform_buffer,
 };
 use crate::marching_cubes::constants::CELLS_PER_AXIS;
-use crate::marching_cubes::density_pass::{DensityInputs, DensityPass};
+use crate::marching_cubes::density_pass::{DensityFields, DensityInputs, DensityPass, FlatSpotArray};
 use crate::marching_cubes::pool::{
     DISPATCH_CELLS_BYTES, DISPATCH_VERTS_BYTES, NONEMPTY_CELLS_BYTES, SLOT_INDEX_BUFFER_BYTES,
     SLOT_VERTEX_BUFFER_BYTES, SlotBuffers, VERT_REQUEST_BYTES, VoxelScratch, COUNTER_BYTES,
     VERTEX_ID_FORMAT,
 };
-use crate::marching_cubes::types::{IndirectArgs, VoxelBlockUniform};
+use crate::marching_cubes::types::{DensityParams, IndirectArgs, VoxelBlockUniform};
 
 pub const MC_CELLS_SHADER_PATH: &str = "embedded://world_geology/shaders/voxel/mc_cells.wesl";
 pub const MC_PREP_INDIRECT_SHADER_PATH: &str =
@@ -70,6 +70,15 @@ fn vertices_layout() -> BindGroupLayoutDescriptor {
             storage(2, SLOT_VERTEX_BUFFER_BYTES),
             uniform(3, VoxelBlockUniform::min_size().get()),
             storage_read(4, COUNTER_BYTES),
+            sampled_2d(5),
+            sampled_2d(6),
+            sampled_3d(7, true),
+            sampled_3d(8, true),
+            sampled_3d(9, true),
+            sampled_3d(10, true),
+            uniform(11, DensityFields::min_size().get()),
+            uniform(12, DensityParams::min_size().get()),
+            uniform(13, FlatSpotArray::min_size().get()),
         ],
     }
 }
@@ -100,10 +109,9 @@ pub struct PrepInputs<'a> {
 }
 
 pub struct VerticesInputs<'a> {
-    pub density_vol: &'a TextureView,
+    pub density: &'a DensityInputs<'a>,
     pub scratch: &'a VoxelScratch,
     pub vertex_buffer: &'a Buffer,
-    pub block: VoxelBlockUniform,
 }
 
 pub struct IndicesInputs<'a> {
@@ -282,39 +290,80 @@ impl VerticesPass {
             return false;
         };
         let layout = pipeline_cache.get_bind_group_layout(&vertices_layout());
+        let density = inputs.density;
         let block = uniform_buffer(
             device,
             queue,
             "mc_vertices_block",
-            &encode_uniform(&inputs.block),
+            &encode_uniform(&density.block),
         );
-        let group = bind_group(
+        let fields = uniform_buffer(
             device,
-            "mc_vertices",
-            &layout,
-            &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: BindingResource::TextureView(inputs.density_vol),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: inputs.scratch.vert_requests.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: inputs.vertex_buffer.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: block.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 4,
-                    resource: inputs.scratch.counters.as_entire_binding(),
-                },
-            ],
+            queue,
+            "mc_vertices_fields",
+            &encode_uniform(&density.fields),
         );
+        let params = uniform_buffer(
+            device,
+            queue,
+            "mc_vertices_params",
+            &encode_uniform(&density.params),
+        );
+        let spots = uniform_buffer(
+            device,
+            queue,
+            "mc_vertices_spots",
+            &encode_uniform(&density.flat_spots),
+        );
+        let mut entries = vec![
+            BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::TextureView(density.density_out),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: inputs.scratch.vert_requests.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 2,
+                resource: inputs.vertex_buffer.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 3,
+                resource: block.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 4,
+                resource: inputs.scratch.counters.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 5,
+                resource: BindingResource::TextureView(density.control_map),
+            },
+            BindGroupEntry {
+                binding: 6,
+                resource: BindingResource::TextureView(density.height_map),
+            },
+            BindGroupEntry {
+                binding: 11,
+                resource: fields.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 12,
+                resource: params.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 13,
+                resource: spots.as_entire_binding(),
+            },
+        ];
+        for (slot, volume) in density.noise_volumes.iter().enumerate() {
+            entries.push(BindGroupEntry {
+                binding: 7 + slot as u32,
+                resource: BindingResource::TextureView(volume),
+            });
+        }
+        let group = bind_group(device, "mc_vertices", &layout, &entries);
         dispatch_indirect(
             device,
             queue,
@@ -328,13 +377,15 @@ impl VerticesPass {
     }
 }
 
-#[derive(Resource, Clone, Default)]
+#[derive(Resource, Clone, Default, PartialEq)]
 pub struct VoxelShaders {
     pub density: Handle<Shader>,
     pub cells: Handle<Shader>,
     pub prep: Handle<Shader>,
     pub vertices: Handle<Shader>,
     pub indices: Handle<Shader>,
+    pub collision: Handle<Shader>,
+    pub foreign_ao: Handle<Shader>,
 }
 
 pub struct BlockBuild<'a> {
@@ -409,10 +460,9 @@ impl VoxelExtract {
             device,
             queue,
             &VerticesInputs {
-                density_vol,
+                density: &build.density,
                 scratch: build.scratch,
                 vertex_buffer: &build.slot.vertex_buffer,
-                block,
             },
         );
         self.indices.run(
@@ -501,7 +551,6 @@ impl IndicesPass {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::marching_cubes::ao::{AO_LONG_SCALE, AO_SHORT_SCALE};
     use crate::marching_cubes::constants::CELLS_PER_AXIS;
     use crate::marching_cubes::pool::THREADS_PER_WORKGROUP;
     use crate::wesl_probe::{
@@ -549,7 +598,7 @@ mod tests {
 
     #[test]
     fn the_vertex_layout_matches_the_shader_bindings() {
-        assert_eq!(bindings(MC_VERTICES), vec![0, 1, 2, 3, 4]);
+        assert_eq!(bindings(MC_VERTICES), (0..=13).collect::<Vec<u32>>());
         let declared: Vec<u32> = vertices_layout()
             .entries
             .iter()
@@ -625,21 +674,50 @@ mod tests {
     }
 
     #[test]
-    fn the_ambient_occlusion_covers_thirty_two_rays() {
-        assert!(AO.contains("const AO_SHORT_RAYS: u32 = 16u;"));
-        assert!(AO.contains("const AO_LONG_RAYS: u32 = 4u;"));
-        assert!(AO.contains(&format!("const AO_SHORT_SCALE: f32 = {AO_SHORT_SCALE:.1};")));
-        assert!(AO.contains(&format!("const AO_LONG_SCALE: f32 = {AO_LONG_SCALE:.1};")));
-        assert!(AO.contains("mc_ray_dir(ray)"));
+    fn the_ambient_occlusion_casts_thirty_two_unbiased_rays() {
+        assert!(AO.contains("const AO_RAYS: u32 = 32u;"));
+        assert!(AO.contains("const AO_SHORT_SAMPLES: u32 = 16u;"));
+        assert!(AO.contains("const AO_LONG_SAMPLES: u32 = 4u;"));
+        assert!(AO.contains("const AO_SHORT_FUZZ: f32 = 8.0;"));
+        assert!(AO.contains("const AO_LONG_FUZZ: f32 = 0.5;"));
+        assert!(AO.contains("let dir = mc_ray_dir(ray);"));
+        assert!(
+            !AO.contains("mc_ray_dir(ray) + normal"),
+            "the rays are a constant full-sphere set, not a normal-biased hemisphere"
+        );
     }
 
     #[test]
-    fn the_ambient_occlusion_is_an_average_of_unit_rays() {
+    fn a_ray_stays_visible_only_while_every_sample_stays_in_the_air() {
+        assert!(AO.contains("visibility = visibility * saturate(-d * AO_SHORT_FUZZ);"));
+        assert!(AO.contains("visibility = visibility * saturate(-d * AO_LONG_FUZZ);"));
+        assert!(AO.contains("return clamp(1.0 - visibility / f32(AO_RAYS), 0.0, 1.0);"));
+    }
+
+    #[test]
+    fn the_long_range_samples_come_from_the_light_density_function() {
+        assert!(AO.contains("fn density_beyond_block("));
+        assert!(AO.contains("density_light("));
+        assert!(AO.contains("density_flattened("));
+        assert!(AO.contains("density_erosion_bias(block.lod"));
+        assert!(AO.contains("AO_LONG_STEP_METRES * f32(step)"));
         assert!(
-            AO.contains("solid_fraction(volume, at) * (1.0 - reach / scale)"),
-            "each sample must weigh the solid fraction by how near it is"
+            AO.contains("voxel_world_pos_f(block, origin + dir * reach)"),
+            "the metre budget is spent in voxels, so the far sample must be scaled back to world metres"
         );
-        assert!(AO.contains("return total / f32(rays);"));
-        assert!(!AO.contains("total * scale"), "a ray reach is not an occlusion weight");
+    }
+
+    #[test]
+    fn the_vertex_pass_binds_the_far_field_the_ao_rays_need() {
+        let declared: Vec<u32> = vertices_layout()
+            .entries
+            .iter()
+            .map(|entry| entry.binding)
+            .collect();
+        assert!(declared.contains(&5) && declared.contains(&6));
+        assert!(declared.contains(&7));
+        assert!(declared.contains(&13));
+        assert!(MC_VERTICES.contains("var control_map: texture_2d<f32>;"));
+        assert!(MC_VERTICES.contains("var<uniform> flat_spots: array<FlatSpotZone, MAX_FLAT_SPOTS>;"));
     }
 }

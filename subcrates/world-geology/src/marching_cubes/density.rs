@@ -16,6 +16,11 @@ pub const CAVE_GAIN: f32 = 8.0;
 pub const CAVE_DEPTH: f32 = 6.0;
 pub const FLAT_SPOT_BLEND: f32 = 0.9;
 pub const RIDGE_MIX: [f32; 2] = [2.0 / 3.0, 1.0 / 3.0];
+pub const SHELF_STEP: f32 = 26.0;
+pub const SHELF_THICKNESS: f32 = 2.0;
+pub const SHELF_GAIN: f32 = 1.5;
+pub const TERRACE_STEP: f32 = 14.0;
+pub const TERRACE_GAIN: f32 = 0.25;
 
 pub fn flat_spot_blend(inner_radius: f32, outer_radius: f32, distance: f32) -> f32 {
     smoothstep(outer_radius, inner_radius, distance) * FLAT_SPOT_BLEND
@@ -31,6 +36,18 @@ pub fn density_plane(base_height: f32, y: f32, relief: f32) -> f32 {
 
 pub fn floor_fill(hard_floor_y: f32, y: f32) -> f32 {
     ((hard_floor_y - y) * FLOOR_RAMP).clamp(0.0, 1.0) * FLOOR_GAIN
+}
+
+pub fn shelf_rise(y: f32, step: f32) -> f32 {
+    y - (y / step).floor() * step
+}
+
+pub fn shelf_fill(y: f32, volumetric: f32) -> f32 {
+    smoothstep(SHELF_THICKNESS, 0.0, shelf_rise(y, SHELF_STEP)) * SHELF_GAIN * volumetric
+}
+
+pub fn terrace_cut(y: f32, volumetric: f32) -> f32 {
+    shelf_rise(y, TERRACE_STEP) * TERRACE_GAIN * volumetric
 }
 
 pub fn ridged_vein(broad: f32, narrow: f32) -> f32 {
@@ -52,7 +69,22 @@ pub fn warp_offset(low: Vec3A, medium: Vec3A, warp: f32) -> Vec3A {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wesl_probe::{DENSITY, constant};
+    use crate::wesl_probe::{DENSITY, constant, function_body};
+
+    #[test]
+    fn the_full_density_evaluates_every_nine_octaves() {
+        for name in ["density_full", "density_probe"] {
+            let body = function_body(DENSITY, name);
+            assert!(body.contains("fbm_9_octaves("), "{name} must evaluate nine octaves");
+            assert!(!body.contains("fbm_6_octaves("), "{name} must not drop three octaves");
+        }
+        let light = function_body(DENSITY, "density_light");
+        assert!(
+            light.contains("fbm_6_octaves("),
+            "the long-range density keeps the cheap six octaves"
+        );
+        assert!(!light.contains("fbm_9_octaves("));
+    }
 
     fn same(a: f32, b: f32) -> bool {
         (a - b).abs() < 1.0e-6
@@ -76,6 +108,11 @@ mod tests {
             ("DENSITY_FLAT_SPOT_BLEND", FLAT_SPOT_BLEND),
             ("DENSITY_RIDGE_BROAD_WEIGHT", RIDGE_MIX[0]),
             ("DENSITY_RIDGE_NARROW_WEIGHT", RIDGE_MIX[1]),
+            ("DENSITY_SHELF_STEP", SHELF_STEP),
+            ("DENSITY_SHELF_THICKNESS", SHELF_THICKNESS),
+            ("DENSITY_SHELF_GAIN", SHELF_GAIN),
+            ("DENSITY_TERRACE_STEP", TERRACE_STEP),
+            ("DENSITY_TERRACE_GAIN", TERRACE_GAIN),
         ];
         for (name, value) in pairs {
             let declared = constant(DENSITY, name);
@@ -125,6 +162,49 @@ mod tests {
         assert!(same(floor_fill(floor, floor - 50.0), FLOOR_GAIN));
         let half = floor_fill(floor, floor - 1.0 / FLOOR_RAMP / 2.0);
         assert!(half > 0.0 && half < FLOOR_GAIN, "the fill must ramp, not step");
+    }
+
+    #[test]
+    fn shelves_thicken_the_terrain_across_a_thin_band() {
+        assert!(SHELF_STEP > TERRACE_STEP);
+        assert!(same(shelf_fill(0.0, 1.0), SHELF_GAIN));
+        assert_eq!(shelf_fill(SHELF_THICKNESS, 1.0), 0.0);
+        assert_eq!(shelf_fill(SHELF_STEP, 1.0), shelf_fill(0.0, 1.0), "shelves repeat every step");
+        assert_eq!(shelf_fill(-SHELF_STEP, 1.0), shelf_fill(0.0, 1.0));
+        let middle = shelf_fill(SHELF_THICKNESS * 0.5, 1.0);
+        assert!(middle > 0.0 && middle < SHELF_GAIN, "the band must fade, not step");
+        assert_eq!(shelf_fill(7.0, 0.0), 0.0, "non-volumetric ground grows no shelves");
+    }
+
+    #[test]
+    fn terraces_are_cut_deeper_toward_the_next_tread() {
+        assert_eq!(terrace_cut(0.0, 1.0), 0.0);
+        assert_eq!(terrace_cut(TERRACE_STEP, 1.0), 0.0, "treads repeat every step");
+        assert!(terrace_cut(TERRACE_STEP - 0.5, 1.0) > terrace_cut(2.0, 1.0));
+        assert!(same(
+            terrace_cut(TERRACE_STEP - 0.5, 1.0),
+            (TERRACE_STEP - 0.5) * TERRACE_GAIN
+        ));
+        assert_eq!(terrace_cut(9.0, 0.0), 0.0);
+        for y in [-40.0, -1.0, 0.0, 1.0, 13.9, 27.5] {
+            let cut = terrace_cut(y, 1.0);
+            assert!(
+                (0.0..TERRACE_STEP * TERRACE_GAIN).contains(&cut),
+                "y {y} cut {cut}, outside one tread's worth"
+            );
+        }
+    }
+
+    #[test]
+    fn every_density_variant_builds_shelves_and_terraces() {
+        for name in ["density_full", "density_light", "density_probe"] {
+            let body = function_body(DENSITY, name);
+            assert!(body.contains("density_shelf_fill(ws.y, control.a)"), "{name} grows no shelves");
+            assert!(
+                body.contains("density_terrace_cut(ws.y, control.a)"),
+                "{name} cuts no terraces"
+            );
+        }
     }
 
     #[test]

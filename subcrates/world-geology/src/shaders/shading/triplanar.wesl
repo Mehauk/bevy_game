@@ -67,6 +67,14 @@ fn triplanar_bump_sample(value: f32) -> f32 {
     return value * TRIPLANAR_BUMP_CENTER;
 }
 
+fn triplanar_bump_mix(procedural: TriplanarBump, baked: TriplanarBump, weight: f32) -> TriplanarBump {
+    return TriplanarBump(
+        mix(procedural.along_x, baked.along_x, weight),
+        mix(procedural.along_y, baked.along_y, weight),
+        mix(procedural.along_z, baked.along_z, weight),
+    );
+}
+
 fn triplanar_bump_along_x(bump: vec2<f32>) -> vec3<f32> {
     return vec3<f32>(0.0, bump.x, bump.y);
 }

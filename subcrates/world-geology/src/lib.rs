@@ -49,6 +49,7 @@ pub use material_viewer::{
     apply_viewer_specialization, neighbor_modification, subject_modification, viewer_material,
 };
 pub use shading::{
+    BAKED_COLOUR_RANGE, BAKED_TILE_METRES, BAKED_TILE_TEXELS, BakedSurfaces, bake_surface_tiles,
     CLIMATE_NOISE_OCTAVES, ClimateLut, DEFAULT_NOISE_FREQUENCY, DEFAULT_SLOPE_BIAS, PATCH_WEIGHT,
     PERTURB_AMPLITUDES, PERTURB_FREQUENCIES, RAPID_WEIGHT, RAPID_Y_FREQUENCY, RAPID_Y_SEED,
     STRATA_AMPLITUDES, STRATA_FREQUENCIES, STRATA_GAIN, STRATA_POWER, TRIPLANAR_BUMP_CENTER,
@@ -97,6 +98,7 @@ pub struct MacroWorld {
     pub height: Handle<Image>,
     pub climate: Handle<Image>,
     pub noise: NoiseVolumes,
+    pub surfaces: BakedSurfaces,
     pub spec: WorldGridSpec,
     pub control_sampler: streaming::voxel::ControlSampler,
     heights: Arc<Vec<f32>>,
@@ -134,6 +136,7 @@ fn build_macro_world(
         height,
         climate,
         noise: create_noise_volumes(config.seeds.control, &mut images),
+        surfaces: bake_surface_tiles(config.seeds.surfaces, &mut images),
         spec: control_map::control_spec(CONTROL_RESOLUTION),
         control_sampler: streaming::voxel::control_sampler(Arc::clone(&control_texels)),
         heights: Arc::new(heights),

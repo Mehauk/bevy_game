@@ -89,6 +89,19 @@ pub struct VoxelMaterialExt {
     pub land_palette: SurfacePalette,
     #[uniform(109)]
     pub rock_palette: SurfacePalette,
+    #[texture(121)]
+    #[sampler(127)]
+    pub surface_colour_x: Handle<Image>,
+    #[texture(122)]
+    pub surface_colour_y: Handle<Image>,
+    #[texture(123)]
+    pub surface_colour_z: Handle<Image>,
+    #[texture(124)]
+    pub surface_bump_x: Handle<Image>,
+    #[texture(125)]
+    pub surface_bump_y: Handle<Image>,
+    #[texture(126)]
+    pub surface_bump_z: Handle<Image>,
 }
 
 impl MaterialExtension for VoxelMaterialExt {
@@ -177,6 +190,10 @@ mod tests {
     use super::*;
     use crate::marching_cubes::constants::LOD_VOXEL_METRES;
     use crate::marching_cubes::types::TerrainVertex;
+    use crate::shading::surface_bake::{
+        BAKED_BUMP_X_BINDING, BAKED_BUMP_Z_BINDING, BAKED_COLOUR_X_BINDING, BAKED_COLOUR_Z_BINDING,
+        BAKED_SAMPLER_BINDING,
+    };
     use crate::wesl_probe::{MC_TYPES, VOXEL_RENDER, bindings, struct_fields};
     use bevy::mesh::MeshVertexBufferLayouts;
 
@@ -204,10 +221,9 @@ mod tests {
     #[test]
     fn the_material_binds_every_slot_the_shader_declares() {
         let declared = bindings(VOXEL_RENDER);
-        assert_eq!(
-            declared,
-            (PARAMS_BINDING..=ROCK_PALETTE_BINDING).collect::<Vec<u32>>()
-        );
+        let mut expected: Vec<u32> = (PARAMS_BINDING..=ROCK_PALETTE_BINDING).collect();
+        expected.extend(BAKED_COLOUR_X_BINDING..=BAKED_SAMPLER_BINDING);
+        assert_eq!(declared, expected);
         assert_eq!(binding_of("var<uniform> params"), PARAMS_BINDING);
         assert_eq!(binding_of("var<uniform> climate:"), CLIMATE_BINDING);
         assert_eq!(binding_of("var climate_lut"), CLIMATE_LUT_BINDING);
@@ -216,6 +232,11 @@ mod tests {
         assert_eq!(binding_of("var noise_volume_d"), NOISE_BINDING_FIRST + 3);
         assert_eq!(binding_of("var<uniform> land_palette"), LAND_PALETTE_BINDING);
         assert_eq!(binding_of("var<uniform> rock_palette"), ROCK_PALETTE_BINDING);
+        assert_eq!(binding_of("var surface_colour_x"), BAKED_COLOUR_X_BINDING);
+        assert_eq!(binding_of("var surface_colour_z"), BAKED_COLOUR_Z_BINDING);
+        assert_eq!(binding_of("var surface_bump_x"), BAKED_BUMP_X_BINDING);
+        assert_eq!(binding_of("var surface_bump_z"), BAKED_BUMP_Z_BINDING);
+        assert_eq!(binding_of("var surface_sampler"), BAKED_SAMPLER_BINDING);
     }
 
     #[test]
@@ -272,7 +293,7 @@ mod tests {
 
     #[test]
     fn the_pipeline_defines_the_channel_that_carries_vertex_ao() {
-        assert!(VOXEL_RENDER.contains("occlusion = in.color.r"));
+        assert!(VOXEL_RENDER.contains("occlusion = ao_light(in.color.r)"));
         let def: ShaderDefVal = AO_SHADER_DEF.into();
         let mut defs: Vec<ShaderDefVal> = vec![];
         define_in(&mut defs);

@@ -214,8 +214,9 @@ fn the_vertex_pass_keeps_every_stage_of_its_work() {
         "crossing_voxel",
         "gradient_normal",
         "ambient_occlusion",
-        "ray_occlusion",
+        "ray_visibility",
         "density_at_voxel",
+        "density_beyond_block",
     ] {
         assert!(
             defines(&wgsl, name),
@@ -268,6 +269,42 @@ fn the_collision_probes_keep_their_march_and_push_out() {
     assert!(
         wgsl.contains("flat_spots: array<"),
         "the probe must see the flat spots the baked mesh was flattened with:\n{wgsl}"
+    );
+}
+
+#[test]
+fn the_collision_pass_entry_keeps_both_probe_modes() {
+    let wgsl = transpiled_module("voxel/collision_pass");
+    for name in [
+        "collision_probe",
+        "probe_density",
+        "density_raymarch",
+        "density_push_out",
+        "density_surface_normal",
+    ] {
+        assert!(
+            defines(&wgsl, name),
+            "{name} was dropped from the transpiled collision pass:\n{wgsl}"
+        );
+    }
+    assert!(
+        wgsl.contains("arrayLength(&"),
+        "the collision guard against a short request buffer is gone:\n{wgsl}"
+    );
+}
+
+#[test]
+fn the_foreign_ao_entry_keeps_its_thirty_two_rays() {
+    let wgsl = transpiled_module("voxel/foreign_ao");
+    for name in ["foreign_ao_probe", "object_occlusion", "object_ray_visibility", "probe_density"] {
+        assert!(
+            defines(&wgsl, name),
+            "{name} was dropped from the transpiled foreign ao pass:\n{wgsl}"
+        );
+    }
+    assert!(
+        wgsl.contains("arrayLength(&"),
+        "the foreign ao guard against a short request buffer is gone:\n{wgsl}"
     );
 }
 

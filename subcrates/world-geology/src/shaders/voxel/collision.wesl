@@ -15,6 +15,7 @@ struct DensityProbe {
     params: DensityParams,
     erosion: f32,
     step: f32,
+    pad: vec2<f32>,
 }
 
 fn probe_density(

@@ -125,12 +125,23 @@ fn lod_erosion_bias(voxel_size: f32) -> f32 {
     return voxel_size * LOD_EROSION_FACTOR;
 }
 
+fn density_erosion_bias(lod: u32, voxel_size: f32) -> f32 {
+    if (lod == 0u) {
+        return 0.0;
+    }
+    return lod_erosion_bias(voxel_size);
+}
+
 fn lod_voxel_metres(lod: u32) -> f32 {
     return BASE_VOXEL_METRES * exp2(f32(lod));
 }
 
 fn crossfade_bias_metres(voxel_size: f32) -> f32 {
     return lod_erosion_bias(voxel_size) + voxel_size;
+}
+
+fn ao_light(occlusion: f32) -> f32 {
+    return saturate(1.0 - 2.0 * occlusion);
 }
 
 fn vertex_id_texel_of(owner: vec3<u32>, slot: u32) -> vec3<u32> {

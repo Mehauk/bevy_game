@@ -1,7 +1,7 @@
 import bevy_shader_kit::shaders::math::field2d::field2d_sample_rgba;
 import world_geology::shaders::voxel::mc_types::{
     CORNERS_PADDED, DensityFields, DensityParams, MAX_FLAT_SPOTS, VoxelBlockUniform,
-    density_world_pos, lod_erosion_bias,
+    density_erosion_bias, density_world_pos,
 };
 import world_geology::shaders::voxel::density::{
     FlatSpotZone, density_flattened, density_full, density_relief,
@@ -61,7 +61,7 @@ fn build_densities(@builtin(global_invocation_id) gid: vec3<u32>) {
         ws,
         params.elevation_min,
     );
-    density = density - lod_erosion_bias(block.origin_and_voxel_size.w);
+    density = density - density_erosion_bias(block.lod, block.origin_and_voxel_size.w);
     density = density_flattened(flat_spots, params.flat_spot_count, ws, relief, density);
     textureStore(density_out, texel, vec4<f32>(density, 0.0, 0.0, 0.0));
 }

@@ -19,6 +19,10 @@ use crate::marching_cubes::density_pass::{
     BUILD_DENSITIES_SHADER_PATH, DensityFields, DensityInputs, FlatSpotArray,
     density_scratch_image,
 };
+use crate::marching_cubes::collision_pass::{
+    COLLISION_SHADER_PATH, CollisionProbeQueue, CollisionProbeState, extract_collision_probes,
+    run_collision_probes,
+};
 use crate::marching_cubes::draw::{
     DrawVoxelIndirect, VoxelDrawCounts, VoxelSlotGpus, VoxelSlotTable, extract_voxel_slots,
     retarget_voxel_draw_functions,
@@ -26,6 +30,9 @@ use crate::marching_cubes::draw::{
 use crate::marching_cubes::extract_pass::{
     BlockBuild, MC_CELLS_SHADER_PATH, MC_INDICES_SHADER_PATH, MC_PREP_INDIRECT_SHADER_PATH,
     MC_VERTICES_SHADER_PATH, VoxelExtract, VoxelShaders,
+};
+use crate::marching_cubes::foreign_ao::{
+    FOREIGN_AO_SHADER_PATH, ForeignAoQueue, ForeignAoState, extract_foreign_ao, run_foreign_ao,
 };
 use bevy_shader_kit::noise3d::NOISE_VOLUME_COUNT;
 use crate::marching_cubes::pool::{
@@ -123,6 +130,7 @@ struct VoxelGpus {
 #[derive(Resource, Default)]
 struct VoxelBuildState {
     gpus: VoxelGpus,
+    wired: Option<VoxelShaders>,
     source: Option<VoxelDensitySource>,
     scratch_images: Option<VoxelScratchImages>,
     wanted: Vec<(BlockKey, usize)>,
@@ -158,7 +166,7 @@ fn extract_voxel_builds(
     state.wanted = queue.requested.clone();
 }
 
-fn gpu_view<'a>(
+pub(crate) fn gpu_view<'a>(
     images: &'a RenderAssets<GpuImage>,
     handle: &Handle<Image>,
 ) -> Option<&'a TextureView> {
@@ -175,6 +183,11 @@ fn run_voxel_builds(
     state: ResMut<VoxelBuildState>,
 ) {
     let state = state.into_inner();
+    let shaders: &VoxelShaders = shaders.into_inner();
+    if state.wired.as_ref() != Some(shaders) {
+        state.gpus.extract = None;
+        state.wired = Some(shaders.clone());
+    }
     let counts = slot_gpus.take_counts();
     if state.wanted.is_empty() && state.readbacks.pending_len() == 0 {
         let last = state.last;
@@ -190,7 +203,7 @@ fn run_voxel_builds(
         return;
     }
     if state.gpus.extract.is_none() {
-        state.gpus.extract = Some(VoxelExtract::new(&pipeline_cache, shaders.into_inner().clone()));
+        state.gpus.extract = Some(VoxelExtract::new(&pipeline_cache, shaders.clone()));
     }
     if slot_gpus.buffers.is_none() {
         slot_gpus.buffers = Some(VoxelSlotBuffers::new(&device, &queue));
@@ -348,6 +361,8 @@ impl Plugin for MarchingCubesPlugin {
                 prep: assets.load(MC_PREP_INDIRECT_SHADER_PATH),
                 vertices: assets.load(MC_VERTICES_SHADER_PATH),
                 indices: assets.load(MC_INDICES_SHADER_PATH),
+                collision: assets.load(COLLISION_SHADER_PATH),
+                foreign_ao: assets.load(FOREIGN_AO_SHADER_PATH),
             }
         };
         let scratch_images = {
@@ -360,6 +375,8 @@ impl Plugin for MarchingCubesPlugin {
         app.add_plugins(MaterialPlugin::<VoxelMaterial>::default())
             .init_resource::<VoxelDensitySource>()
             .init_resource::<VoxelBuildQueue>()
+            .init_resource::<CollisionProbeQueue>()
+            .init_resource::<ForeignAoQueue>()
             .insert_resource(scratch_images)
             .insert_resource(shaders);
     }
@@ -370,6 +387,8 @@ impl Plugin for MarchingCubesPlugin {
         };
         render_app
             .init_resource::<VoxelBuildState>()
+            .init_resource::<CollisionProbeState>()
+            .init_resource::<ForeignAoState>()
             .init_resource::<VoxelShaders>()
             .init_resource::<VoxelSlotTable>()
             .init_resource::<VoxelSlotGpus>()
@@ -381,11 +400,14 @@ impl Plugin for MarchingCubesPlugin {
                     extract_voxel_shaders,
                     extract_voxel_builds,
                     extract_voxel_slots,
+                    extract_collision_probes,
+                    extract_foreign_ao,
                 ),
             )
             .add_systems(
                 Render,
-                run_voxel_builds.in_set(RenderSystems::PrepareResources),
+                (run_voxel_builds, run_collision_probes, run_foreign_ao)
+                    .in_set(RenderSystems::PrepareResources),
             )
             .add_systems(
                 Render,

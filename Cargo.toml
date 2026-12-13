@@ -44,5 +44,8 @@ opt-level = 1
 debug = "line-tables-only"
 
 # Enable a large amount of optimization in the dev profile for dependencies.
+# debug = 0 keeps dependency line tables out of every linked exe; without it each
+# world_generation exe is ~1.2 GB and stale copies filled 164 GB of target/debug/deps.
 [profile.dev.package."*"]
 opt-level = 3
+debug = 0

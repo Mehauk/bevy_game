@@ -1,8 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const FEATURES: [&str; 17] = [
-    "boat",
+const FEATURES: [&str; 16] = [
     "buoyancy",
     "camera",
     "character",

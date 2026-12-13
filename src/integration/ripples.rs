@@ -1,8 +1,5 @@
 use avian3d::prelude::LinearVelocity;
 use bevy::prelude::*;
-use world_water::WaterMaterial;
-
-use world_water::WaterSurface;
 
 use crate::character::{CAPSULE_RADIUS, Character, SubmersionState};
 use crate::ripples::{RippleField, RippleSystems};
@@ -79,12 +76,9 @@ pub(super) fn register(app: &mut App) {
         .add_observer(track_water_contact)
         .add_systems(
             Update,
-            (
-                emit_character_splashes
-                    .in_set(RippleSystems::Emit)
-                    .run_if(splashes_enabled),
-                publish_ripples.in_set(RippleSystems::Publish),
-            ),
+            emit_character_splashes
+                .in_set(RippleSystems::Emit)
+                .run_if(splashes_enabled),
         );
 
     command!(app, "Toggle character splashes", toggle_splashes);
@@ -138,20 +132,6 @@ fn emit_character_splashes(
         };
         memory.straddling = straddling;
     }
-}
-
-fn publish_ripples(
-    field: Res<RippleField>,
-    surface: Option<Res<WaterSurface>>,
-    mut materials: ResMut<Assets<WaterMaterial>>,
-) {
-    let Some(surface) = surface else {
-        return;
-    };
-    let Some(mut material) = materials.get_mut(&surface.material) else {
-        return;
-    };
-    material.extension.waves = field.set();
 }
 
 #[cfg(test)]

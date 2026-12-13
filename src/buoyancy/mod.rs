@@ -1,34 +1,20 @@
-mod body;
-mod hull;
 mod props;
-mod solver;
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
 use crate::utils::registry::debug_info::{DebugInfoAppExt, debug_info};
 
-pub use body::{BuoyancyProbe, BuoyancyWaterSamples, Buoyant, WaterPointSample};
-pub use hull::{HullRide, settle_hulls};
-
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum BuoyancySystems {
-    Sample,
-    Apply,
-}
+pub use world_water::buoyancy::*;
 
 pub struct BuoyancyPlugin;
 
 impl Plugin for BuoyancyPlugin {
     fn build(&self, app: &mut App) {
-        app.configure_sets(
-            FixedUpdate,
-            BuoyancySystems::Sample.before(BuoyancySystems::Apply),
-        );
-        app.add_systems(
-            FixedUpdate,
-            (apply_buoyancy, settle_hulls).in_set(BuoyancySystems::Apply),
-        );
+        if !app.is_plugin_added::<BuoyancyCorePlugin>() {
+            app.add_plugins(BuoyancyCorePlugin);
+        }
+        app.add_systems(FixedUpdate, apply_buoyancy.in_set(BuoyancySystems::Apply));
 
         props::register(app);
         debug_info!(app, "Buoyancy", debug_buoyancy);
@@ -49,7 +35,7 @@ fn apply_buoyancy(
     for (buoyant, samples, gravity_scale, mass, mut forces) in &mut bodies {
         let center = forces.position();
         let rotation = forces.rotation();
-        let frame = solver::BodyFrame {
+        let frame = BodyFrame {
             center,
             rotation,
             velocity: forces.linear_velocity(),
@@ -57,12 +43,12 @@ fn apply_buoyancy(
             mass: mass.value(),
             gravity_scale: gravity_scale.copied().unwrap_or_default().0,
         };
-        solver::apply_to(buoyant, samples, &frame, gravity_strength, |at, force| {
+        apply_to(buoyant, samples, &frame, gravity_strength, |at, force| {
             forces.apply_force_at_point(force, at);
         });
 
         let wetness = buoyant.wetness(samples, center, rotation);
-        let damping = solver::angular_damping(buoyant, wetness, frame.angular_velocity);
+        let damping = angular_damping(buoyant, wetness, frame.angular_velocity);
         if damping != Vec3::ZERO {
             forces.apply_angular_acceleration(damping);
         }

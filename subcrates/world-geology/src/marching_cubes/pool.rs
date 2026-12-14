@@ -379,6 +379,12 @@ impl VoxelPool {
         self.slots[slot].index_count = index_count;
     }
 
+    pub fn touch(&mut self, key: BlockKey) {
+        if let Some(slot) = self.occupied.get(&key).copied() {
+            self.slots[slot].last_used = self.frame;
+        }
+    }
+
     pub fn mark_empty(&mut self, key: BlockKey) -> bool {
         let Some(slot) = self.occupied.remove(&key) else {
             return false;

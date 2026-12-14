@@ -143,7 +143,7 @@ struct VoxelBuildState {
     scratch_images: Option<VoxelScratchImages>,
     uniforms: Option<BuildUniforms>,
     wanted: Vec<(BlockKey, usize)>,
-    dispatched: HashSet<BlockKey>,
+    dispatched: HashSet<(BlockKey, usize)>,
     generation: u64,
     requests: Vec<(BlockKey, usize)>,
     readbacks: IndexCountReadbacks,
@@ -264,13 +264,13 @@ fn publish_health(
 
 fn undispatched(
     wanted: &[(BlockKey, usize)],
-    dispatched: &mut HashSet<BlockKey>,
+    dispatched: &mut HashSet<(BlockKey, usize)>,
 ) -> Vec<(BlockKey, usize)> {
-    dispatched.retain(|key| wanted.iter().any(|(wanted_key, _)| wanted_key == key));
+    dispatched.retain(|entry| wanted.contains(entry));
     wanted
         .iter()
         .copied()
-        .filter(|(key, _)| !dispatched.contains(key))
+        .filter(|entry| !dispatched.contains(entry))
         .collect()
 }
 
@@ -371,7 +371,7 @@ fn build_pending(
             return true;
         }
         built += 1;
-        dispatched.insert(*key);
+        dispatched.insert((*key, *slot));
         readbacks.begin(device, queue, &slot_buffers.args, *key, *slot, *generation);
         false
     });
@@ -492,10 +492,10 @@ mod tests {
     #[test]
     fn a_new_generation_clears_the_dispatched_set() {
         let mut state = VoxelBuildState::default();
-        state.dispatched.insert(key(1, 0));
+        state.dispatched.insert((key(1, 0), 0));
         sync_generation(&mut state, 0);
         assert!(
-            state.dispatched.contains(&key(1, 0)),
+            state.dispatched.contains(&(key(1, 0), 0)),
             "the same generation keeps its dispatches"
         );
         sync_generation(&mut state, 1);
@@ -529,18 +529,25 @@ mod tests {
         let wanted = vec![(key(1, 0), 0), (key(2, 0), 1)];
         let mut dispatched = HashSet::new();
         assert_eq!(undispatched(&wanted, &mut dispatched), wanted);
-        dispatched.insert(key(1, 0));
+        dispatched.insert((key(1, 0), 0));
         assert_eq!(undispatched(&wanted, &mut dispatched), vec![(key(2, 0), 1)]);
         assert_eq!(undispatched(&wanted, &mut dispatched), vec![(key(2, 0), 1)]);
     }
 
     #[test]
     fn a_block_that_stops_being_wanted_can_be_dispatched_again() {
-        let mut dispatched = HashSet::from([key(1, 0)]);
+        let mut dispatched = HashSet::from([(key(1, 0), 0)]);
         assert_eq!(undispatched(&[(key(2, 0), 1)], &mut dispatched), vec![(key(2, 0), 1)]);
-        assert!(!dispatched.contains(&key(1, 0)));
+        assert!(!dispatched.contains(&(key(1, 0), 0)));
         let wanted = vec![(key(1, 0), 0)];
         assert_eq!(undispatched(&wanted, &mut dispatched), wanted);
+    }
+
+    #[test]
+    fn a_block_reacquired_into_a_new_slot_is_dispatched_again() {
+        let mut dispatched = HashSet::from([(key(1, 0), 0)]);
+        let wanted = vec![(key(1, 0), 5)];
+        assert_eq!(undispatched(&wanted, &mut dispatched), vec![(key(1, 0), 5)]);
     }
 
     #[test]

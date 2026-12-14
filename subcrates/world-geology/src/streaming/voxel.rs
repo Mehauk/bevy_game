@@ -33,6 +33,7 @@ pub const SURFACE_MARGIN_METRES: f32 =
 pub const POOL_PRUNE_INTERVAL: u64 = 32;
 pub const RADIAL_FADE_INNER: f32 = 300.0;
 pub const RADIAL_FADE_OUTER: f32 = 384.0;
+pub const FRUSTUM_MARGIN_METRES: f32 = 32.0;
 
 pub fn block_metres(lod: u32) -> f32 {
     lod_block_metres(lod as usize)
@@ -269,26 +270,8 @@ pub fn candidates_around(
         }
     }
     candidates.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-    let quotas = [limit / 2, limit / 4, limit];
-    let mut kept: Vec<Candidate> = Vec::with_capacity(limit);
-    let mut held: Vec<Candidate> = Vec::new();
-    let mut taken = [0usize; 3];
-    for candidate in candidates {
-        if kept.len() == limit {
-            break;
-        }
-        let lod = candidate.key.lod as usize;
-        if taken[lod] < quotas[lod] {
-            taken[lod] += 1;
-            kept.push(candidate);
-        } else {
-            held.push(candidate);
-        }
-    }
-    let spare = limit - kept.len();
-    kept.extend(held.into_iter().take(spare));
-    kept.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-    kept
+    candidates.truncate(limit);
+    candidates
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -422,8 +405,13 @@ impl VoxelStreamer {
         let pool = &self.pool;
         self.crossfades.retain(|fade| {
             pool.slot_of(fade.outgoing).is_some()
-                && fade.incoming.iter().any(|key| kept.contains(key))
+                && fade.incoming.iter().all(|key| kept.contains(key))
         });
+        let live_outgoing: Vec<BlockKey> =
+            self.crossfades.iter().map(|fade| fade.outgoing).collect();
+        for outgoing in live_outgoing {
+            self.pool.touch(outgoing);
+        }
         let claimed: HashSet<BlockKey> = self
             .crossfades
             .iter()
@@ -520,7 +508,11 @@ pub fn plan_voxel_blocks(
                 .height_bounds
                 .bounds_in(at - Vec2::splat(size * 0.5), at + Vec2::splat(size * 0.5))
         },
-        &|aabb| frustum.intersects_obb_identity(aabb),
+        &|aabb| {
+            let mut grown = *aabb;
+            grown.half_extents += Vec3A::splat(FRUSTUM_MARGIN_METRES);
+            frustum.intersects_obb_identity(&grown)
+        },
         MAX_DESIRED_BLOCKS,
     );
     streamer.plan(viewer_position, &candidates);
@@ -1190,21 +1182,30 @@ mod tests {
     }
 
     #[test]
-    fn the_budget_gives_every_lod_its_own_share() {
-        let blocks = candidates_around(
+    fn the_budget_keeps_the_closest_blocks_and_never_a_far_one_over_a_near_one() {
+        let uncapped = candidates_around(
+            Vec3::ZERO,
+            &sampler_with(1.0),
+            &slope,
+            &always_visible,
+            MAX_DESIRED_BLOCKS,
+        );
+        let capped = candidates_around(
             Vec3::ZERO,
             &sampler_with(1.0),
             &slope,
             &always_visible,
             64,
         );
-        assert_eq!(blocks.len(), 64);
-        let fine = blocks.iter().filter(|block| block.key.lod == 0).count();
-        let middle = blocks.iter().filter(|block| block.key.lod == 1).count();
-        let coarse = blocks.iter().filter(|block| block.key.lod == 2).count();
-        assert!(fine <= 32, "lod 0 may not take more than half the budget, took {fine}");
-        assert!(middle <= 16, "lod 1 may not take more than a quarter, took {middle}");
-        assert!(coarse > 0, "lod 2 must never starve");
+        assert!(
+            capped.len() < uncapped.len(),
+            "a steep slope must overflow a 64-block budget for this to mean anything"
+        );
+        assert_eq!(
+            capped,
+            uncapped[..capped.len()],
+            "the budget keeps the nearest blocks; no far block survives while a nearer one is dropped"
+        );
     }
 
     #[test]

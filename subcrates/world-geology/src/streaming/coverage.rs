@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
@@ -9,7 +11,7 @@ use bevy::{
 use crate::marching_cubes::BlockKey;
 
 use super::voxel::{
-    CAVE_CARVE_REACH, SURFACE_DETAIL_REACH, VoxelStreamer, block_metres, key_origin,
+    CAVE_CARVE_REACH, SURFACE_MARGIN_METRES, VoxelStreamer, block_metres, key_origin,
 };
 use crate::{MacroWorld, WORLD_MIN, WORLD_SIZE};
 
@@ -33,17 +35,38 @@ fn cell_index(x: u32, z: u32) -> usize {
     (z * COVERAGE_CELLS + x) as usize * 2
 }
 
+struct Column {
+    required: u32,
+    drawn: u32,
+    bottom: f32,
+    top: f32,
+}
+
+impl Default for Column {
+    fn default() -> Self {
+        Self {
+            required: 0,
+            drawn: 0,
+            bottom: f32::INFINITY,
+            top: f32::NEG_INFINITY,
+        }
+    }
+}
+
 pub fn stamp_spans(
     spans: &mut [f32],
-    blocks: impl Iterator<Item = BlockKey>,
+    desired: impl Iterator<Item = BlockKey>,
+    is_drawn: &dyn Fn(BlockKey) -> bool,
     bounds: &dyn Fn(f32, f32, f32) -> (f32, f32),
 ) {
     let cell = coverage_cell_metres();
-    for key in blocks {
+    let mut columns: HashMap<usize, Column> = HashMap::new();
+    for key in desired {
         let origin = key_origin(key);
         let size = block_metres(key.lod);
         let reach = (size / cell).round() as i64;
         let base = ((origin - Vec3::splat(WORLD_MIN)) / cell).floor();
+        let drawn = is_drawn(key);
         for dz in 0..reach {
             for dx in 0..reach {
                 let x = base.x as i64 + dx;
@@ -54,14 +77,24 @@ pub fn stamp_spans(
                 let corner = Vec2::splat(WORLD_MIN) + Vec2::new(x as f32, z as f32) * cell;
                 let (low, high) = bounds(corner.x, corner.y, cell);
                 let bottom = origin.y.max(low - CAVE_CARVE_REACH);
-                let top = (origin.y + size).min(high + SURFACE_DETAIL_REACH);
+                let top = (origin.y + size).min(high + SURFACE_MARGIN_METRES);
                 if bottom > top {
                     continue;
                 }
-                let index = cell_index(x as u32, z as u32);
-                spans[index] = spans[index].min(bottom);
-                spans[index + 1] = spans[index + 1].max(top);
+                let column = columns.entry(cell_index(x as u32, z as u32)).or_default();
+                column.required += 1;
+                if drawn {
+                    column.drawn += 1;
+                    column.bottom = column.bottom.min(bottom);
+                    column.top = column.top.max(top);
+                }
             }
+        }
+    }
+    for (index, column) in columns {
+        if column.drawn > 0 && column.drawn == column.required {
+            spans[index] = spans[index].min(column.bottom);
+            spans[index + 1] = spans[index + 1].max(column.top);
         }
     }
 }
@@ -81,26 +114,28 @@ pub fn coverage_image(spans: &[f32]) -> Image {
     )
 }
 
-fn drawn_blocks(streamer: &VoxelStreamer) -> Vec<BlockKey> {
-    let mut blocks: Vec<BlockKey> = streamer
-        .desired
-        .iter()
-        .filter(|key| {
-            streamer.fade_for(**key).unwrap_or(1.0) >= 1.0
-                && streamer
-                    .pool
-                    .slot_of(**key)
-                    .is_some_and(|slot| streamer.pool.index_count(slot) > 0)
-        })
-        .copied()
-        .collect();
+fn is_opaque(streamer: &VoxelStreamer, key: BlockKey) -> bool {
+    streamer.fade_for(key).unwrap_or(1.0) >= 1.0
+        && streamer
+            .pool
+            .slot_of(key)
+            .is_some_and(|slot| streamer.pool.index_count(slot) > 0)
+}
+
+fn sorted_desired(streamer: &VoxelStreamer) -> Vec<BlockKey> {
+    let mut blocks: Vec<BlockKey> = streamer.desired.iter().copied().collect();
     blocks.sort_by_key(|key| (key.origin_voxel, key.lod));
     blocks
 }
 
-fn signature(blocks: &[BlockKey]) -> u64 {
+fn signature(desired: &[BlockKey], drawn: &[BlockKey]) -> u64 {
     let mut hasher = DefaultHasher::new();
-    for key in blocks {
+    desired.len().hash(&mut hasher);
+    for key in desired {
+        key.hash(&mut hasher);
+    }
+    drawn.len().hash(&mut hasher);
+    for key in drawn {
         key.hash(&mut hasher);
     }
     hasher.finish()
@@ -145,16 +180,23 @@ pub fn publish_voxel_coverage(
     mut coverage: ResMut<VoxelCoverage>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let blocks = drawn_blocks(&streamer);
-    let stamp = signature(&blocks);
+    let desired = sorted_desired(&streamer);
+    let drawn: Vec<BlockKey> = desired
+        .iter()
+        .copied()
+        .filter(|key| is_opaque(&streamer, *key))
+        .collect();
+    let stamp = signature(&desired, &drawn);
     if stamp == coverage.stamp {
         return;
     }
     coverage.stamp = stamp;
     coverage.spans = empty_spans();
+    let drawn_set: HashSet<BlockKey> = drawn.into_iter().collect();
     stamp_spans(
         &mut coverage.spans,
-        blocks.into_iter(),
+        desired.into_iter(),
+        &|key| drawn_set.contains(&key),
         &|x, z, cell| {
             world
                 .height_bounds
@@ -204,11 +246,12 @@ mod tests {
         stamp_spans(
             &mut spans,
             [BlockKey::new([0, 0, 0], 2)].into_iter(),
+            &|_| true,
             &flat(24.0),
         );
         let index = cell_of(0.0, 0.0);
         assert_eq!(spans[index], 24.0 - CAVE_CARVE_REACH);
-        assert_eq!(spans[index + 1], 24.0 + SURFACE_DETAIL_REACH);
+        assert_eq!(spans[index + 1], 24.0 + SURFACE_MARGIN_METRES);
         let far_corner = cell_of(block_metres(2) - 1.0, block_metres(2) - 1.0);
         assert_eq!(spans[far_corner], 24.0 - CAVE_CARVE_REACH);
         let beside = cell_of(block_metres(2), 0.0);
@@ -221,6 +264,7 @@ mod tests {
         stamp_spans(
             &mut spans,
             [BlockKey::new([0, -32, 0], 0)].into_iter(),
+            &|_| true,
             &flat(6.0),
         );
         let index = cell_of(0.0, 0.0);
@@ -234,6 +278,7 @@ mod tests {
         stamp_spans(
             &mut spans,
             [BlockKey::new([0, -128, 0], 0)].into_iter(),
+            &|_| true,
             &flat(6.0),
         );
         let index = cell_of(0.0, 0.0);
@@ -247,6 +292,7 @@ mod tests {
         stamp_spans(
             &mut spans,
             [BlockKey::new([0, 0, 0], 0)].into_iter(),
+            &|_| true,
             &flat(500.0),
         );
         let index = cell_of(0.0, 0.0);
@@ -265,10 +311,10 @@ mod tests {
         };
         for order in [[lower, upper], [upper, lower]] {
             let mut spans = empty_spans();
-            stamp_spans(&mut spans, order.into_iter(), &slope);
+            stamp_spans(&mut spans, order.into_iter(), &|_| true, &slope);
             let index = cell_of(0.0, 0.0);
             assert_eq!(spans[index], 0.0);
-            assert_eq!(spans[index + 1], 12.0 + SURFACE_DETAIL_REACH);
+            assert_eq!(spans[index + 1], 32.0);
         }
     }
 
@@ -278,10 +324,43 @@ mod tests {
         stamp_spans(
             &mut spans,
             [BlockKey::new([0, 0, 0], 0)].into_iter(),
+            &|_| true,
             &flat(8.0),
         );
         spans = empty_spans();
-        stamp_spans(&mut spans, [].into_iter(), &flat(8.0));
+        stamp_spans(&mut spans, [].into_iter(), &|_| true, &flat(8.0));
+        let index = cell_of(0.0, 0.0);
+        assert_eq!(spans[index], EMPTY_BOTTOM);
+        assert_eq!(spans[index + 1], EMPTY_TOP);
+    }
+
+    #[test]
+    fn a_fully_built_column_cuts_the_clipmap() {
+        let mut spans = empty_spans();
+        let lower = BlockKey::new([0, 0, 0], 0);
+        let upper = BlockKey::new([0, 32, 0], 0);
+        stamp_spans(
+            &mut spans,
+            [lower, upper].into_iter(),
+            &|_| true,
+            &flat(8.0),
+        );
+        let index = cell_of(0.0, 0.0);
+        assert_eq!(spans[index], 0.0);
+        assert_eq!(spans[index + 1], 32.0);
+    }
+
+    #[test]
+    fn a_column_with_a_missing_block_keeps_the_clipmap() {
+        let mut spans = empty_spans();
+        let lower = BlockKey::new([0, 0, 0], 0);
+        let upper = BlockKey::new([0, 32, 0], 0);
+        stamp_spans(
+            &mut spans,
+            [lower, upper].into_iter(),
+            &|key| key == lower,
+            &flat(8.0),
+        );
         let index = cell_of(0.0, 0.0);
         assert_eq!(spans[index], EMPTY_BOTTOM);
         assert_eq!(spans[index + 1], EMPTY_TOP);

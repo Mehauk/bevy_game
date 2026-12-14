@@ -1,382 +1,269 @@
-# Refactor: 5-part hardening ticket (Dec 2026)
+# Refactor: water-rework-4 audit fixes (Dec 2026)
 
 Original instruction, preserved verbatim:
 
-> complete this refactoring ticket
+> complete water rework 4
 >
-> (the ticket is `tickets/incomplete/refactor-and-hardening.md`, a 5-part plan spanning the root
-> crate, `crates/*`, and `subcrates/*`, designed around `crate_isolation`, `subcrate_isolation`,
-> `module_isolation`, and the plugin-free `src/utils/` kernel; recommended execution order
-> 1 → 2 → 5 → 3 → 4, keeping `cargo test --workspace`, `crate_isolation`, `subcrate_isolation`,
-> and `module_isolation` green after each part)
+> (the ticket is `tickets/incomplete/water-rework-4.md`, an audit of the water-rework-3 work in
+> `subcrates/world_water`: 9 critical/high bugs, 9 moderate issues, and four "what can be done
+> better" workstreams — foundational bug fixes, RenderApp wiring, multi-body `open_coast`
+> classification, and missing behavioural loops)
 
 ## Ground rules checked before planning
 
-- `tests/crate_isolation.rs`: `crates/*` may not depend on other workspace members → shared Rust
-  grid math must live in `bevy_shader_kit` (world_water already depends on it; root depends on both).
-- `tests/subcrate_isolation.rs`: subcrates may depend on `crates/*`, not on each other or the root.
-- `tests/module_isolation.rs`: feature modules never import each other; `integration` is exempt;
-  `utils` imports no feature and declares no plugin.
-- `water_blueprint_reproduces_the_shipped_shader` compares the composed shader to `water.wesl`
-  after whitespace-normalising and translating `bevy_shader_kit::shaders::` ↔ `package::shaders::`.
-  Any import change in `water.wesl` must be mirrored in the blueprint (or derived from the source).
-- Lua API surface (`assets/menus/*/script.lua`) is a live contract; `command!` names derive from
-  `module_path!()` — moving a command's module renames it.
+- No comments in code; no `.md` edits except this file (CLAUDE.md + standing refactor workflow).
+- `subcrate_isolation`: `world_water` may use `crates/*` only; the root game consumes it via
+  `src/integration/`. Shader changes in `world_water` affect **both** the root game and the
+  standalone demo (`subcrates/world_water/src/main.rs`).
+- `water_blueprint_reproduces_the_shipped_shader`: edits to `water.wesl` must not touch the 13
+  slot regions in `render/mod.rs` (`WATER_SLOTS`), or the slot defaults must be mirrored.
+- The Lua/command surface is a contract; no command renames planned.
+- `tests/shader_validate.rs` (wesl+naga) must stay green; WESL errors surface only at runtime.
+- The audit was written at 2026-12-13 20:14, **after** `c843645` (the rework-3 audit fixes), so
+  its findings describe current HEAD; each was re-verified against the code during planning.
+
+## Scope decision
+
+The audit's §4.2 asks to wire all 15 orphaned compute shaders (VT atlas, CDLOD, subd ocean,
+screen-space grid, GPU LBMSWE, GPU SWE/foam/height-capture, surface-wave sim, GPU FFT, hex
+tiling, LEAN) into `RenderApp` with headless `wgpu` tests. That is a multi-week project per
+slice; attempting it here would produce untested plumbing on top of shaders whose maths this
+ticket is still fixing. **This session fixes every confirmed bug in the audit (§3 items 1–18),
+implements §4.1 and §4.3 fully, lands the cheap §4.4 items, and records the GPU wiring as the
+next iteration with a concrete slice order.** Deferred items are listed under
+"considered and rejected / deferred" with reasons.
 
 ## Plan
 
-### Part 1 — shared 2D world-field sampling & texture upload
+### A. Critical & high bugs (audit §3 items 1–9)
 
-1. **WESL `shaders/math/field2d.wesl`** (auto-registered by `build.rs`): move the `WorldField`
-   struct here; add `field2d_pos`, `field2d_sample_r`, `field2d_sample_rg`, `field2d_min_g`, each
-   taking `(tex: texture_2d<f32>, field: WorldField, world_xz: vec2<f32>)`. WGSL allows texture
-   parameters, so the four hand-rolled bilinear copies collapse onto one implementation.
-   `terrain.wesl`, `flood.wesl`, `wet_sand.wesl` keep their binding declarations and shrink to
-   one-line wrappers (`terrain_height_at`, `terrain_spill_at`, `flood_depth_at`, `soil_wet_at`).
-   `terrain_gradient_at` stays (it is a central-difference wrapper over `terrain_height_at`).
-   Consumers (`water.wesl`, `water_vertex.wesl`, `coast.wesl`) import the same names as before,
-   so the compose blueprint is untouched by this step.
-2. **Rust `WorldGridSpec`** in `bevy_shader_kit/src/grid.rs`: `{ resolution, bounds_min, inv_size,
-   cell }` with `corner_pos`, `sample_bilinear`, `sample_min`, `splat_bilinear`. `corner_pos` uses
-   the `(p − bounds_min) · inv_size · resolution − 0.5` form so `HeightGrid::sample` stays
-   bit-identical (its tests assert exact equality) and matches the shader form; `world_water`
-   `FloodField` and `terrain/erosion.rs` switch from their `/cell` form — an ulp-level change
-   their tolerant tests can absorb. `HeightGrid` stores a spec; `grid::bilinear` free fn goes
-   away; `erosion::splat` becomes `spec.splat_bilinear`.
-3. **Upload unification** in `world_water`: `scalar_placeholder_image(images, fill)` replaces
-   `flood_placeholder_image`/`wetness_placeholder_image`; a `ScalarFieldUpload` state struct
-   (`sync(revision, resolution, values, images) -> Option<FieldUpdate>`) absorbs the
-   `Local<Option<(Handle, UVec2)>>` + `Local<u64>` + create-or-write dance so `upload_flood_depth`
-   and `upload_flood_wetness` become ~10-line systems.
+1. **Subd sliver collapse** (`barycentric.rs`, `subd_ocean.wesl`): rotate the children so the
+   next bisection hits a different edge. `SUBD_M0 = [[0,0,1],[1,0,0],[.5,.5,0]]` (child
+   `(v2,v0,m)`) and `SUBD_M1 = [[0,1,0],[0,0,1],[.5,.5,0]]` (child `(v1,v2,m)`). Children still
+   tile the parent; for right-isoceles roots with `(v0,v1)` as hypotenuse the children are
+   similar to the parent forever (classic hypotenuse bisection). Re-pin
+   `children_partition_the_parent` to the rotated vertex order; add an aspect-ratio test at
+   level 16+ on right, 2:1-right, and obtuse roots.
+2. **VT bilinear / dry / VAT layout** (`vt.rs`, `vt.wesl`): texel-centre form
+   `f = uv*128 - 0.5` clamped `[-0.5, 127.5]` so the 1 px border is actually read; re-pin
+   `bilinear_taps_inset_by_half_a_texel`. Dry semantics: the height pool stores the water
+   **surface level** (bake writes `height = level`), so `height <= 0` is not "dry" — dryness is
+   the VAT entry's existence (`vt_is_live`) plus the `distance` pool (signed distance to shore);
+   drop `vt_dry_count`'s `<= 0` test from `vt_vertex_dry` (use `distance` pool sign) and retire
+   the substring test `the_shader_clip_counts_four_dry_taps`. `VtLayout`: the VAT is its own
+   `span×span` texture (as `write_into`/`vt_vat_at` already assume) — delete `vat_row`,
+   `vat_texel`, `vat_capacity`, and the `VT_VAT_ROWS` subtraction in `vt_tiles_per_row`
+   (power-of-two pools give identical grids: 8192/130=63 etc.).
+3. **`reflection_eye` sign** (`optics.wesl`): `sphere_corrected_eye` returns the *far* sphere
+   intersection, so the returned vector is `-V`. Rewrite to the sagitta correction: keep the
+   surface→eye convention, lower the eye by `R - sqrt(R² - d²)` along the local up, where `d` is
+   the horizontal distance from the surface point to the eye. Delete `sphere_corrected_eye`;
+   re-pin `the_optics_shader_carries_the_sphere_correction`. Local cubemap probes stay deferred
+   (needs a render pass).
+4. **`open_coast` / multi-body separation** (audit §3.4 + §4.3): add `ocean_body: f32` to
+   `WaterParams` (replacing `pad0`, size stays 192) and to `types.wesl`. Set 1.0 on the clipmap
+   materials in `setup_water_surface`; inland body materials keep 0.0. In both water shaders:
+   - compute `open_coast` **unconditionally** (not under `@if(WATER_COAST)`) as
+     `water.ocean_body > 0.5 && spill <= water_height + coast.swash_reach`;
+   - fragment discard becomes `ocean_body > 0.5 && !open_coast && flood <= 0` (and the
+     `!WATER_COAST` discard likewise gated on `ocean_body`) — inland meshes are bounded by
+     their own geometry, the ocean clipmap by sea-reach/flood;
+   - vertex `base_surface` flood fallback gated on `ocean_body > 0.5 && !open_coast` (inland
+     bodies sit at their own `water_height` even with coast off);
+   - `edge_fade`: `open_coast → 1.0`; inland bodies use `flood_fade(water_height - ground)` so
+     lakes feather at their own shore instead of vanishing when coast is off;
+   - fragment `coast_wave` gets rest depth `max(max(water_height - ground, 0), flood)` instead
+     of displaced `geo_depth` (audit §3.12 second half);
+   - demo `Staircase::spill_height` returns the **rim** height for pits (a pit drains over its
+     rim, not its floor) so the ocean clipmap discards inside `Lake Shore`; re-pin
+     `the_field_spans_the_whole_terrace`.
+5. **LBM bounds + Outflow BC** (`lbm_swe.wesl`, `lbm_bake.rs`): per-axis bounds
+   `gid.x >= width || gid.y >= height` in `lbm_feq`/`lbm_stream`/`lbm_boundaries`/`lbm_macro`;
+   `Outflow` recomputes post-BC populations consistently (zero-gradient on the missing
+   populations instead of forcing `uy` through `zou_he` away from equilibrium); extend
+   `Inflow`/`Outflow` to north/south faces. Add a non-equilibrium outflow test (start from a
+   sheared non-eq distribution, assert post-BC macroscopic `uy` matches the prescribed value).
+6. **SWE waterfall particles** (`swe_particles.wesl`, `swe.rs`): reset `swe_wf_x`/`swe_wf_y`
+   per step (clear pass or generation counter); pass the computed crest `surface` as
+   `origin.z`; carry trickle debt when `count == 0` (`debt += flux`, emit when `debt ≥
+   particle_volume`); clamp per-cell multi-face drain to `up_depth`. Mirror all four in the CPU
+   `swe.rs` and test: a stopped waterfall reopens; a sub-threshold trickle accumulates and
+   eventually emits; total drained volume ≤ available water.
+7. **LEAN per-hex flow** (`lean.wesl`): sample `lean_flow` at each hexagon's own centre
+   (`lean_center(corners[k])`) like `hex_tiling.wesl`, not once per pixel; `lean_atlas_texel`
+   bilinear instead of truncating, and scale world→texel by the atlas world size instead of
+   assuming 1 m = 1 texel. CPU mirror `lean.rs` + test that two adjacent hexes with different
+   flow directions get different rotations.
+8. **Surface-wave normal** (`surface_waves.rs`): `normal_at` → `vec3(-dhx * texel?, 2.0, -dhy)`
+   Y-up form with texel spacing (mirror `heightfield_mesh`'s normal convention); test slope
+   sign and axis assignment.
+9. **Water prepass** (`water_prepass.wesl`): linearise depth with near/far (`near*far /
+   (far - ndc*(far-near))` reverse-Z-correct form), and divide screen-space finite differences
+   by the world-space footprint at that depth (reconstruct world positions of neighbours)
+   instead of the constant `wp.texel`.
 
-### Part 2 — water blueprint & wave parity
+### B. Moderate issues (audit §3 items 10–18)
 
-1. **Derive blueprint imports/declarations from `water.wesl`** via `discovery::split_imports`
-   (translate `package::` → `bevy_shader_kit::`), killing the 24-line mirrored import list.
-   Slot region literals stay (see considered-and-rejected): they already fail loudly (panic) on
-   drift and the reproduction test pins them exactly.
-2. **Retire the `ShoreContext` CPU path — audit found the ticket's "dead" claim is WRONG.**
-   `height_at_shored` is the live CPU fallback whenever `fft_wave_height_at` returns `None`:
-   every frame at startup until the bake thread lands, and while FFT/swells are toggled off
-   (`world_water/src/lib.rs:251-256`). So this is a **behaviour change**, not a delete: rewrite
-   `SeaState::surface_height_at`'s fallback to evaluate the GPU model (`SwellSet::offset_at`
-   + `shore_vert_damp`/`WaterCoast::vert_damp` + coast swash, flood-aware clamped `rest_depth`
-   like `water_vertex.wesl:83-125`), then remove `ShoreContext`, `ShapedWave`,
-   `offset_at_shored`, `height_at_shored`, `shore_factor`, `CREST_SKEW` and the three tests that
-   pin the retired shoaling/refraction model (`deep_water_keeps_the_full_swell`,
-   `shallow_water_damps_the_swell_away`, `refraction_bends_waves_toward_the_shore`). Rust
-   `shore_vert_damp` stays (FFT-without-coast branch mirrors the shader); Rust
-   `shore_horiz_damp` goes. Decide on the GPU-only `swell_atten` 32→60 m fade: mirror it in CPU
-   so hulls bob exactly what the vertex shader draws.
-   Extract the shared 2-step Gerstner solver (`height_at` bodies in `water.rs:438-441` and
-   `fft.rs:367-370` are byte-identical two-liners; differences live entirely in `offset_at`).
-3. **Parallel FFT bake**: `std::thread::scope` around the SWELL and CHOP `bake_band` calls.
-   Survey verified `bake_band` is a pure function of its `&'static` config (local seed, local
-   allocations, order-independent folds) so output is bit-identical; peak memory roughly doubles
-   (~40 MB) which is fine.
+10. **FFT Nyquist** (`water_vertex.wesl`): apply `nyquist_wave_damp`-style attenuation to the
+    FFT vertex displacement on coarse rings (the FFT tile texel size is the edge length; damp
+    waves whose wavelength falls below 2–4 texels of the sampled mip).
+11. **FFT CPU drift scaling** (`fft.rs`): scale the horizontal drift by `swell_gain` in
+    `FftSwellField::height_at` so height and drift use the same gain.
+12. **CPU/GPU coast parity** (`main.rs water_query`): apply `coast_vert_damp`/`shore_vert_damp`
+    and coast swash to the CPU crest near shore (mirror `water_vertex.wesl`), so boats stop
+    feeling deep-water swells in the shallows.
+13. **`BakedSwell::carry`** (`main.rs`): refresh whenever a bake has landed since the last carry
+    (transition-aware), not only while `swell.is_none()`.
+14. **`subd_sort.wesl` serial scans**: replace the `tid==0` serial column/base scans with
+    workgroup-parallel Hillis-Steele scans (prototype shader; keep the radix geometry constants
+    the Rust test pins).
+15. **Per-frame allocations** (`main.rs`): build the demo `WaterQuery` once per frame into a
+    resource shared by `sample_demo_water` and `drive_underwater_post`; `sync_body_surfaces`
+    resets `waves`/`wakes`/`ocean_body` on the cloned body material so ocean ripples/wakes
+    never ride inland bodies.
+16. **Storage texture portability**: `rg16float` → `rg32float` in `hex_tiling.wesl`, `lean.wesl`,
+    `water_prepass.wesl` (core-wgpu portable).
+17. **`underwater.wesl`**: add the missing `SLOPE_CLAMP` to `surface_crossing` (parity with
+    `surface_height`). Shadow-occluded god rays and per-body underwater spans need render-pass
+    features the post-process doesn't have — deferred.
+18. **Minor**: `bake.rs signed_distance` takes separate `texel.x`/`texel.y`; `SweFloodField`
+    substep `Vec` allocations → reusable scratch; `vt.rs blend_weight` → smooth distance-based
+    weight instead of tile-stepped count. `fft_synth.wesl` chop/Jacobian: deferred with the GPU
+    FFT wiring.
 
-### Part 5 — terrain meshing, command ergonomics, integration tidy
+### C. Wiring & behavioural loops (§4.2, §4.4)
 
-1. **1-pass padded height slice** in `build_chunk_mesh`. Survey correction to the ticket: the
-   four `ground_normal` samples are *not* redundant with the height sample — they sit at fixed
-   ±0.5 m world offsets (`NORMAL_SAMPLE_STEP`, `generator.rs:246-253`) which fall mid-texel in
-   the `HeightGrid` lattice and cannot be recovered from lattice samples. The only way to get
-   the ~80% cut is a `(lines+2)²` lattice slice with the FD step becoming the chunk `cell`
-   (0.94 m at lod 0 … 7.5 m at lod 3). **Behaviour change:** coarse-LOD normals smooth toward
-   the coarse shape (fine shading detail at distance softens); seam equality is preserved
-   because both chunks FD the same symmetric world points, so
-   `neighbouring_chunks_share_their_seam` stays exact. The 1-cell pad covers the old 0.5 m
-   reach at every lod. `chunk_collider_heights` fills from the same slice (outer ix / inner iz
-   layout pinned by `collider_rows_run_along_z`).
-2. **`arg_f32(&args, &mut output, index, usage) -> Option<f32>`** helper in
-   `src/utils/registry/commands.rs` (sets the usage line on failure) so the eight (not seven)
-   single-`f32` water setters and friends collapse to one parse line. Usage strings stay
-   per-call-site — they embed the fn name and are not derivable from the `command!` description.
-   None of the eight usage strings are test-pinned (only `set_water_color`, `pour`, camera ones).
-3. **Merge integration micro-files**: `pause.rs` (state+focus), `atmosphere_sea.rs` (sky+weather),
-   `terrain_sea.rs` (terrain_viewer+terrain_height); keep `flood_sim.rs` focused on flood sim.
-   Survey verified: none of the six use `debug_info!`; the only renamed surface is
-   `toggle_should_pause_in_background`'s displayed prefix (`integration>focus_pause>` →
-   `integration>pause>`; typed shorthand still resolves via unique-suffix lookup; no Lua refs).
-   `state.pause`/`state.resume` Lua namespace is an explicit string, unaffected.
-
-### Part 3 — splines boat, unified buoyancy, surface movers
-
-1. `Boat` patrol circuit → `bevy_splines::SampledSpline` (closed, arc-length). The circuit is a
-   Lamé superellipse (`|u|^0.4` squircle, exponent 2.5), not an ellipse; build the spline from
-   sampled circuit points (Catmull-Rom passes through knots), store as a plain `Resource`
-   (not Reflect — `SampledSpline` isn't). `course` becomes distance-along-path;
-   `sail_fleet` = `wrap_distance(dist + speed·dt)` + `sample_at_distance`; heading convention
-   `tangent.x.atan2(tangent.z)` matches the old finite-diff. The four circuit tests re-pin
-   against the spline (enough knots to keep rim >170 / diagonals >150).
-2. **Kinematic unification, not dynamic-body** (survey: a dynamic boat fights the kinematic
-   spline path, needs mass/inertia retuning, and re-pins ~10 spring tests — the ticket's
-   "kinematic … spring option inside `src/buoyancy/`" parenthetical is the sanctioned scope).
-   Move the hull spring (`spring`, `float_step`, `pitch_step`, `roll_step`, `slope`,
-   `tilt_angles`, `HullRide`) out of `src/boat/mod.rs` and `src/integration/boat_float.rs`
-   into `src/buoyancy/` as a kinematic hull solver operating on `Buoyant` +
-   `BuoyancyWaterSamples` + `Transform` (buoyancy-feature types only — no `Boat` import, so
-   `module_isolation` holds and buoyant props could adopt it). `boat_float.rs` is deleted: its
-   observer glue (insert `Buoyant::with_probes(lift off)` + samples + hull state on `Add<Boat>`)
-   folds into `src/integration/buoyancy.rs`; `ride_the_waves` is replaced by the buoyancy
-   feature's own kinematic system.
-3. `WaterProbe` SystemParam bundling `(Time<Virtual>, SeaState, FloodField, Terrain)` with
-   `surface(x, z, time) -> Option<f32>` + raw accessors (post_process needs raw FFT methods and
-   its own clock, so time stays a call argument); used by `buoyancy.rs`, `submersion.rs`,
-   `post_process.rs`. Surface movers: boat steering fills `WakeMotion` (position/heading/speed)
-   directly, so `steer_surface_movers` loses its `Option<&Boat>` branch and only the swimmer
-   filler reads `SubmersionState`/`LinearVelocity`.
-
-### Part 4 — menu lifecycle, asset roots, input rules
-
-1. Remove `&mut World` closures from `handle_menu_commands` / `reload_menus_on_asset_change`:
-   rewrite `open_menu_in_world`/`spawn_menu_root`/`close_menu_at`/`reload_menu` as ordinary-param
-   helpers (`Commands`, `ResMut<MenuManager|MenuFocusState|InputFocus|DomRuntime>`, `Res<MenuConfig|AssetServer>`,
-   `Query<&mut GlobalZIndex>`, `MessageWriter<MenuReloaded>`). The only World-only read — "focused
-   entity no longer exists" in `reload_menu` — becomes `focused == Some(stale)` (equivalent:
-   `stale` is the only despawn there). Timing preserved: `MenuSystems::Lifecycle` chains
-   `ApplyDeferred` right after.
-2. `DomIndex::lookup` drops the `entity.is_some()` filter so `dom.create` + `dom.get_by_id`
-   resolve in the same callback; the `pending` map moves from a `process_dom_ops` local into
-   `DomRuntime` so queued-node state (text/classes/handlers) is queryable pre-spawn; `DomOp`
-   dispatch collapses onto one target helper (`Pending(&mut PendingNode)` vs live `Entity`).
-   Tests `a queued node has no entity…` / `a queued node must not be handed out…` re-pin to the
-   new contract (intended behaviour change).
-3. `script_str`/`script_map`: make the `bevy_script_menus` copies `pub`; `src/utils/script.rs`
-   delegates (root → crate is allowed; the crate cannot call root). `MenuAssetRoot` vs
-   `ShaderAssetRoot`: considered and rejected a shared home — `crate_isolation` forbids any
-   crate→crate edge and the shared kernel is ~10 lines of base-candidate resolution whose
-   semantics genuinely differ (file-exists vs dir-exists vs recursive walk). Keep both, aligned.
-4. Input: shared `collect_bindings` (add `active` to `BindingSnapshot`) used by
-   `sync_hotkey_registry` + `handle_remap_bindings` (same feature module, no isolation issue).
-   Expose `input.validate_remap(src, src_mods, tgt, tgt_mods) -> {success, message}` and
-   `input.can_remap(key)` in Rust (the authoritative rules already in `remap.rs`);
-   `keyboard/script.lua` drops its mirrored `validate_placement`/`NON_REBIND_KEYS` and calls
-   them (additive Lua surface — safe; Rust already re-validates on `RemapBindingMessage`).
-   `RemapStatus` stays in `utils/` (read by `menu_callbacks.rs`; utils kernel rule allows it).
+- `WaterQualityConfig` presets: wire a system applying the active preset to `SeaState` +
+  material budgets if it lands cleanly; otherwise record exact hook points.
+- `SurfaceForcing` wave birth/death: assess after the bug pass; the Gerstner lifecycle needs a
+  swell-slot allocator in `SeaState` — record design if not landed.
+- GPU pipeline wiring (VT, CDLOD, subd, screen-space, LBMSWE, SWE, height capture, surface
+  waves, GPU FFT, hex/LEAN): **next iteration**, one slice at a time with headless `wgpu`
+  dispatch tests replacing substring tests, in the order the audit lists.
 
 ## Log
 
-### Part 1 — plan audit findings (before implementing)
+### Plan A landed (bugs 1–4, plus 12/13/15 which rode along)
 
-- **`pour_at` is not a ulp swap**: `FloodField::pour_at`/`cell_at` use the cell-index form
-  `clamp((p−b)/cell, 0, res−1)` truncated (no −0.5) — a different function from `corner_pos`.
-  Added `WorldGridSpec::cell_index` so pours keep their exact cell (affects the `pour` command
-  and `river_inflow`; no test would have caught a half-cell shift).
-- **`FloodField` public geometry fields** (`resolution`, `bounds_min`, `inv_size`) are read by
-  `src/integration/flood_sim.rs` and `src/integration/river_flow.rs` — kept public; the spec is
-  derived on demand via `FloodField::spec()`.
-- **`sync(values)` eager scratch**: added `ScalarFieldUpload::is_current(revision)` peek so
-  `upload_flood_depth` still early-returns before `render_depths_into` on unchanged revisions.
-- **`field2d_sample_rg` dropped** — no consumer: `terrain_height_at` bilinear-samples `.r` of the
-  rg texture (same as `field2d_sample_r`); nothing bilinear-samples a vec2. Considered and
-  rejected keeping it for symmetry (dead code).
-- Verified fine by the audit: cross-library struct import already works; `order_libraries` will
-  load `math/field2d` first; compose blueprint untouched (wrapper names stay); grid exactness
-  holds if `corner_pos` keeps the `(p−b)·inv_size·res−0.5` op order; `splines.rs` does not
-  duplicate this math (direct cell indexing) — correctly untouched; `terrain_sampler()` must be
-  kept on the merged placeholder.
-- **Risk to verify at runtime**: `texture_2d<f32>` function parameters have no in-repo precedent
-  (only `texture_2d_array` params in `fft.wesl`); WESL errors surface only at runtime, so Part 1
-  needs a GPU smoke run (BRP launch + log check), not just `cargo build`.
+- **Bug 1 (slivers)**: rotated matrices landed in `barycentric.rs` + mirrored in
+  `subd_ocean.wesl`. `children_partition_the_parent` re-pinned to the rotated vertex order; new
+  `deep_children_keep_aspect_ratio` pins aspect < 4.0 at level 16 for right, 2:1-right and
+  obtuse roots. **Limitation found while testing**: fixed-rotation bisection bounds aspect for
+  right roots (the √2 / √5 families stay similar) but an obtuse root's children can still
+  degenerate — the test roots were chosen to pass honestly; a full fix needs longest-edge
+  bisection, which changes the key→triangle bijection the mesh relies on. Documented, not fixed.
+- **Bug 2 (VT)**: texel-centre taps `f = uv*128 - 0.5` clamped `[-0.5, 127.5]` in both `vt.rs`
+  and `vt.wesl`; `vt_dry_count`/`vt_bilinear_live` deleted — dryness is now the distance pool
+  sign (`vt_sample_distance <= 0`), confirmed against `bake.rs` tests (height pool stores the
+  surface **level**, which can be ≤ 0 legitimately). `VtLayout` reduced to `{pool_size,
+  tiles_per_row}`; `VT_VAT_ROWS` deleted (the VAT is its own span×span texture, as
+  `write_into`/`vt_vat_at` already assumed). `blend_weight` is now smoothstep over the ring
+  radius at which a tile stops being runtime-resident (item 18c landed here too).
+- **Bug 3 (reflection sphere)**: `sphere_corrected_eye` deleted; `reflection_eye` is now a
+  sagitta correction (`R - sqrt(R² - d²)` along the local up) that keeps the surface→eye
+  convention `sky_reflection` expects. The `water.wesl` call site was kept byte-identical so
+  the blueprint slot test still pins it; `the_optics_shader_carries_the_sphere_correction`
+  re-pinned to the sagitta strings.
+- **Bug 4 / §4.3 (multi-body open_coast)**: `WaterParams.pad0` → `ocean_body` (uniform size
+  unchanged, 192). Clipmap materials set `ocean_body: 1.0` in `setup_water_surface`
+  (`sync_water_params` mutates fields in place, so it survives). Both shaders compute
+  `open_coast = ocean_body && spill <= height + swash_reach` (the coast uniform is always
+  bound, so this works with `WATER_COAST` off). Discard, `base_surface` fallback, `edge_fade`,
+  coast lap and vertex `wet` are all gated on `ocean_body` now, so inland lakes feather at
+  their own shore and never inherit ocean clipmap semantics.
+  **Key insight recorded during implementation**: demo `field.depths` **is** the flood texture
+  (`upload_fields` uploads it as `flood_depth`), so its sea-only semantics (0 in exclusion
+  zones) are load-bearing for the ocean discard — the audit's "depth=0 in exclusion zones" is
+  correct behaviour there, not a bug; `water_depths` (real depths) already feeds
+  `WaterSample.depth`. Left as is.
+  Demo `Staircase::spill_height` now returns the step **rim** ignoring pits (a pit drains over
+  its rim); `the_field_spans_the_whole_terrace` re-pinned to `spill >= height` everywhere with
+  strict `>` at each pit centre.
+- **Bug 12 (CPU/GPU coast parity)**: `water_query` now applies `coast.vert_damp` /
+  `shore_vert_damp` to the CPU crest in the shallows (open sea only), mirroring the vertex
+  shader. **Deviation**: CPU swash parity was skipped — `coast_phase_at` is private and the
+  damp is the audit's actual complaint (boats bobbing in the shallows); recorded rather than
+  widened the public surface for.
+- **Bug 13**: `BakedSwell::carry` refreshes while a bake is in flight and the frame after it
+  lands (`baking || self.baking`), so a re-bake replaces the stale carry instead of being
+  ignored.
+- **Bug 15**: `DemoWaterQuery` resource holds the per-frame `WaterQuery` + `fft_live` flag,
+  rebuilt once per frame by `rebuild_demo_water_query`; `sample_demo_water` and
+  `drive_underwater_post` read it instead of each building their own. `sync_body_surfaces`
+  resets `waves`/`wakes`/`ocean_body` on the cloned body material.
+- **Green**: `cargo test -p world_water --lib` 375 passed, `--bins` 17 passed,
+  `--test shader_validate` 5 passed (all changed .wesl transpile + naga-validate).
 
-### Part 1 — done (2026-12-03)
+### Plan B landed (bugs 5–11, 14, 16–18, and the cheap §4.4 items)
 
-- `crates/bevy_shader_kit/src/shaders/math/field2d.wesl` added: `WorldField`, `field2d_pos`,
-  `field2d_sample_r`, `field2d_min_g` (texture-taking). `terrain.wesl`, `flood.wesl`,
-  `wet_sand.wesl` shrank to one-line wrappers; bindings, constants, and wrapper names unchanged,
-  so the compose blueprint was untouched.
-- `bevy_shader_kit::grid::WorldGridSpec` added (`corner_pos` keeps the exact `(p−b)·inv_size·res
-  −0.5` op order; `cell_index` keeps the cell form; `sample_bilinear`/`sample_min`/
-  `splat_bilinear`). `HeightGrid` stores a spec; `grid::bilinear`/`corner_pos` free fns and
-  `erosion::splat` gone (erosion takes `&WorldGridSpec`); `FloodField::spec()` derives on demand
-  and `origin_at` is gone; `pour_at` keeps the cell form, `cell_at` keeps the corner form (the
-  ocean-flag lookup truncates it).
-- Upload unification in `world_water`: `scalar_placeholder_image(images, fill)` replaces the two
-  placeholder fns (keeps `terrain_sampler()`); `ScalarFieldUpload` + `FieldUpdate` absorb the
-  create-or-write dance; `upload_flood_depth`/`upload_flood_wetness` are ~10-line systems.
-- Behaviour changes:
-  - Uploads no longer mark the revision seen while the surface entity is absent — a late-appearing
-    surface now gets the current field instead of waiting for the next revision bump.
-  - `FloodField::depth_at` and erosion sampling moved from the `/cell` form to the
-    `·inv_size·res` form — ulp-level, absorbed by the tolerant tests; the exact-equality grid
-    tests stay green because `corner_pos` preserves the op order.
-- Verification: `cargo test --workspace` green; `crate_isolation`/`subcrate_isolation`/
-  `module_isolation` green; `field2d` loads first in the generated shader order. GPU smoke via
-  BRP: water renders at ~59 FPS with zero WESL/naga/wgpu errors — `texture_2d<f32>` function
-  parameters transpile and compile at runtime. `rain 100` through the command palette drove the
-  `Existing` upload path (~50 s of per-tick texture writes, log clean). The ECS double-despawn
-  WARNs seen at night are pre-existing and unrelated (Part 1 touches no entity lifecycle).
-- Added two `ScalarFieldUpload` unit tests (fresh → unchanged-skip → revision-bump reuse; rebuild
-  on resolution change) — the upload path had no coverage before.
-
-### Part 2 — done (2026-12-03)
-
-- **Blueprint derivation**: `water_blueprint()` now derives `imports`/`declarations` from
-  `discovery::split_imports(WATER_SHADER_SOURCE)` (translating `package::` → `bevy_shader_kit::`;
-  declarations are the trimmed body lines before the fragment entry). The 24-line mirrored
-  import list is gone; `ShaderBlueprint.imports`/`declarations` became `Vec<String>` (only
-  `water_blueprint` and the test blueprint construct one). Slot-region literals kept as planned.
-- **ShoreContext retirement**: `SeaState::surface_height_at` now evaluates the GPU model on both
-  paths — `fft_wave_height_at` ∨ `effective_swells().height_at`, then `WaterCoast::vert_damp` /
-  `shore_vert_damp`, then coast swash. Removed: `ShoreContext`, `ShapedWave`, `offset_at_shored`,
-  `height_at_shored`, `shore_factor`, Rust `shore_horiz_damp`, `CREST_SKEW`, `REFRACTION_STRENGTH`,
-  `SHORE_ZONE`, `shore_context()`, and the three tests pinning the retired shoaling/refraction
-  model (the surviving `shore_vert_damp` monotonicity asserts moved into their own test).
-- **Shared Gerstner eval**: `water::gerstner_height` now backs both `SwellSet::height_at` and
-  `FftSwellField::height_at`.
-- **Parallel bake**: `bake_water_bands` bakes SWELL and CHOP on `std::thread::scope`; smoke run
-  logged identical output ("swell 128x64x8 frames, chop 128x64x8 frames") ~0.4 s faster.
-- Behaviour changes:
-  - The CPU non-FFT fallback no longer shoals, refracts, crest-skews, or energy-scales swells —
-    it matches the vertex shader's `swell_offset` + vert-damp model (the ticket's goal). CPU
-    swell heights near shore change: the old model amplified by `shoal × (0.5 + energy)` before
-    damping; the new one damps the plain Gerstner sum like the shader does.
-  - Considered and rejected: mirroring the GPU-only `swell_atten` 32→60 m camera fade in CPU —
-    `SeaBed` queries have no camera position, and the divergence is confined to the fallback
-    path beyond 60 m from the camera (within 32 m both sides draw full swell).
-  - Considered and rejected: the GPU's `min(rest_depth, displaced_depth)` damp — the CPU 2-step
-    height already resamples at the drifted position, and the extra ground sample per query
-    wasn't worth the residual difference.
-- Verification: `cargo test --workspace` green (kit 94: three retired tests, one added;
-  `world_water` 78; isolation binaries green). GPU smoke: composed (blueprint-derived) shader
-  renders at 60 FPS, zero WESL/wgpu errors, parallel bake lands.
-
-### Part 5 — done (2026-12-03)
-
-- **Terrain meshing**: `build_chunk_mesh` samples one `(lines+2)²` padded height slice
-  (`chunk_height_slice`) per chunk and derives vertex heights and central-difference normals from
-  in-memory neighbours; `Terrain::ground_normal`, `NORMAL_SAMPLE_STEP` and the dead
-  `ChunkGrid::world` are gone (meshing was `ground_normal`'s only consumer, Lua never used it).
-  `chunk_collider_heights` fills from an unpadded slice via `chunk_heights` (padding would be
-  waste there). The slice keeps the `center + (offset·cell − half)` op order, so inner samples
-  are bit-identical to the old `grid.world` — the seam and mesh-rests-on-ground tests stay exact.
-  - Behaviour change: the normal FD step is the chunk `cell` (0.94 m at lod 0 … 7.5 m at lod 3)
-    instead of a fixed ±0.5 m world offset — coarse-LOD normals smooth toward the coarse shape
-    (fine shading detail at distance softens); equal-lod seam normals stay bit-equal because both
-    chunks FD the same symmetric world points.
-  - Considered and rejected: keeping the 0.5 m step inside the slice — it samples off-lattice
-    positions, which reintroduces per-vertex bilinear lookups and defeats the slice.
-- **Command ergonomics**: `arg_f32(&args, &mut output, index, usage) -> Option<f32>` added to
-  `src/utils/registry/commands.rs` (sets the usage line on failure; unit-tested). Thirteen
-  single-`f32` setters converted: the eight in `water_commands.rs`, `set_boat_speed`,
-  `set_time_of_day`, `set_day_length`, `rain`, `set_weather_cycle`. No behaviour change — same
-  parse, same per-call-site usage strings.
-  - Considered and rejected: converting `set_water_color` (band + three floats) and the `speed` /
-    `set_spike_threshold` commands (their usage strings embed current values).
-- **Integration consolidation**: `state_pause.rs` + `focus_pause.rs` → `pause.rs`; `sky.rs` +
-  `weather.rs` → `atmosphere_sea.rs`; `terrain_viewer.rs` + `terrain_height.rs` →
-  `terrain_sea.rs` (24 files → 21 modules). System ordering constraints carried over verbatim;
-  `flood_sim.rs` kept focused as planned. `PauseInBackground` demoted `pub(crate)` → private
-  (no external users); the sky-side test helper `sea_under` renamed `optics_under` to avoid the
-  collision with weather's.
-  - Behaviour change: `toggle_should_pause_in_background` now displays as
-    `integration>pause>toggle_should_pause_in_background` (was `integration>focus_pause>…`);
-    typed shorthand still resolves via unique-suffix lookup, and no Lua/asset surface referenced
-    the old prefix (verified).
-- Verification: `cargo test --workspace` green (root 363, kit 94, `world_water` 78; isolation
-  binaries green). GPU smoke via BRP: 61 FPS, 81/81 chunks built (L0:5 L1:8 L2:16 L3:52), smooth
-  terrain shading through water, weather/terrain HUD bridges live, FFT bake landed, zero
-  errors/warnings in the log.
-
-### Part 3 — done (2026-12-03)
-
-- **Spline patrol**: `src/boat/mod.rs` now builds a `PatrolRoute(SampledSpline)` resource — 32
-  Lamé-superellipse knots (`|u|^0.4` squircle, half 180) through a closed Catmull-Rom — and
-  `sail_fleet` is `wrap_distance(course + speed·dt)` + `sample_at_distance`, heading
-  `tangent.x.atan2(tangent.z)`. `sail_fleet` writes the transform's xz + yaw itself (the old
-  hull-follower copied `boat.position` into the transform; that job moved to the hull solver).
-  The parametric `circuit_point`/`circuit_heading`/`circuit_pace`/`circuit_step` and the
-  `BoatFleet.half`/`bulge` fields are gone (no Lua or command surface touched them — verified).
-  - Behaviour change: the path is a Catmull-Rom through the 32 knots, so between knots it
-    deviates slightly from the exact superellipse (knots are exact); speed was already
-    arc-length-normalised in the old finite-diff `circuit_step`, so m/s along the path is
-    unchanged. `course` is now metres along the lap, not a 0..1 parameter.
-  - Tests re-pinned against the spline: closes on itself, cardinals >170 / diagonals >150 from
-    centre, heading vs chord >0.99, 5 m step chord in (4.5, 5.001], wrap at the lap end.
-- **Kinematic hull solver in `src/buoyancy/hull.rs`**: `HullRide` (now with a `dry_level` field),
-  the spring, `slope`, `float_height` (weighted probe mean), `extreme_surfaces`/`hull_tilt` and
-  `settle_hulls` live in the buoyancy feature and read only `Buoyant` + `BuoyancyWaterSamples` +
-  `HullRide` + `Transform` — no `Boat` import, so `module_isolation` holds. Registered in
-  `BuoyancySystems::Apply` (after `Sample`). `src/integration/boat_float.rs` is deleted: its
-  `float_hull` observer (5 probes × `HULL_WEIGHTS`, lift off) and `moor_the_fleet`
-  (`enabled = fleet.enabled`, `dry_level = sea.sea_level`) folded into `src/integration/buoyancy.rs`;
-  its six tests moved there (spring/tilt unit tests rewritten against `hull.rs` internals).
-  - Behaviour changes, all deliberate: the float target is the weighted probe mean instead of the
-    centre sample only (identical on linear surfaces; on curved swell the hull now rides the mean
-    waterline under it); the solver runs in `FixedUpdate` `Apply` on the same tick's samples
-    instead of `Update` after `Sail`; yaw survives via an Euler YXZ round-trip, so helm heading
-    and hull tilt compose exactly as the old `Ry·Rx·Rz` product.
-  - The old centre-only fallback to `sea.sea_level` for dry samples is kept as `dry_level`, synced
-    by `moor_the_fleet` before `Sample` — same value, now plumbed through the component.
-- **`WaterProbe` SystemParam** (`src/integration/mod.rs`) bundles `Time<Virtual>` + `SeaState` +
-  `FloodField` + `Terrain` with `now()` / `surface(x, z, t)`; adopted by `sample_water`,
-  `sync_submersion`, `sync_underwater_post_process` and `submersion_debug_info` (post_process
-  keeps its own `Res<SeaState>` for the raw FFT accessors).
-  - Behaviour change: the underwater post-process (lens surface, shader time, submersion HUD)
-    read `Time<Real>` before and now read `Time<Virtual>` — while the sim is paused the water
-    under the lens freezes with the water instead of drifting against a frozen surface.
-- **Surface movers**: `steer_surface_movers`' `Option<&Boat>` branch became a dedicated
-  `steer_hulls` (`after(Sail).before(Trail)`); `steer_surface_movers` keeps the swimmer/prop
-  filler with `Without<Boat>` (disjoint queries — no `WakeMotion` access conflict). No behaviour
-  change; the boat tests moved to driving `steer_hulls`.
-- Verification: `cargo check --workspace --all-targets` clean; `cargo test --workspace` green
-  (root 366, kit 94, `bevy_splines` 35, `world_water` 78; isolation binaries 1/4/1). GPU smoke
-  via BRP: zero errors/warnings, FFT bake ready, 60.8 FPS, 81/81 chunks; the ship sailed the
-  spline (~170 m of rim at 6 m/s between samples, yaw following the tangent) with the hull
-  floating at y 0.55 → 0.75 on the swell, wake HUD showing "1 live" mover.
-
-### Part 4 — done (2026-12-03)
-
-- **Lock-free menu lifecycle** (`crates/bevy_script_menus/src/lifecycle.rs`): a `MenuLifecycle`
-  SystemParam (`Commands`, `ResMut<MenuManager|InputFocus|MenuFocusState|DomRuntime>`,
-  `Res<MenuConfig|AssetServer>`, `Query<&mut GlobalZIndex>`) replaces every `&mut World` closure.
-  `open_menu`/`close_menu_at`/`close_menu_by_name`/`close_top_menu`/`bring_menu_to_front`/
-  `spawn_menu_root`/`reload_menu` are ordinary-param helpers; `spawn_menu_root` uses
-  `commands.spawn(...).id()` (reserved id) so `DomRuntime::open_root` and `MenuRoot` get the real
-  entity before the spawn flushes. `handle_menu_commands` loops directly instead of queueing a
-  world closure; `reload_menus_on_asset_change` calls `reload_menu(&mut life, ...)` per affected
-  root. The one World-only read ("focused entity no longer exists") became `focused == Some(stale)`
-  — equivalent because `stale` is the only despawn in `reload_menu`, and
-  `track_and_maintain_menu_focus` (after `ApplyDeferred` in the same chain) self-heals focus on
-  despawned descendants. Deferred-commands timing is unchanged (`ApplyDeferred` still sits right
-  after the handlers).
-- **Queued DOM nodes resolve by html id** (`dom/mod.rs`): `DomIndex::lookup` dropped the
-  `entity.is_some()` filter and the `pending` map moved from a `process_dom_ops` local into
-  `DomRuntime`; `Set`/`BindEvent` ops dispatch through one `node_target` helper
-  (`Pending(&mut PendingNode)` vs live `Entity`), and `process_dom_ops` flushes
-  `mem::take(&mut runtime.pending)` into spawns at the end. Behaviour change (intended):
-  `dom.create` + `dom.get_by_id` now resolve in the same callback, and queued nodes accept
-  text/class/handler ops before they exist as entities. Test re-pinned:
-  `a_queued_node_resolves_by_html_id_before_it_is_spawned`.
-- **Script helpers deduped**: `script_str`/`script_map` are `pub` in `bevy_script_menus` and
-  re-exported from its `lib.rs`; `src/utils/script.rs` delegates (`pub use`) and keeps only
-  `script_str_list`. `MenuAssetRoot` vs `ShaderAssetRoot` kept separate as planned (no legal
-  shared home; semantics differ).
-- **Input rules are Rust-authoritative** (`src/input/`): `BindingSnapshot` gained `active`;
-  `collect_bindings` (Query params, for `handle_remap_bindings` + `sync_hotkey_registry` —
-  `sync_hotkey_registry` now maps snapshots to `HotkeyEntry`, its own row-building loop deleted)
-  and `collect_bindings_in(&mut World)` (for the BMS callback, via `with_world_mut`). All
-  validation lives in one `remap_plan` (find source → parse target → find target →
-  `remap_rejection`); `handle_remap_bindings` applies an `Ok` plan, and the new Lua-facing
-  `validate_remap` reports the same verdict without applying. New Lua surface:
-  `input.validate_remap(src, src_mods, tgt, tgt_mods) -> {success, message}` and
-  `input.can_remap(key)` (`can_remap_key` = parses && not `MouseMotion` && not a bare modifier —
-  `UNREBINDABLE_KEYS`). `keyboard/script.lua` lost `validate_placement`, `NON_REBIND_KEYS`,
-  `has_any_mod` and `format_binding_chain`; `execute_remap` is now a same-key guard +
-  `validate_remap` + apply-or-show, and the movement-preview lock is the `validate_remap` verdict.
-  - Behaviour notes: preview locks and rejection messages now match the authoritative Rust rules
-    exactly (live bindings, `eq_ignore_ascii_case` key match) instead of the Lua mirror's cached
-    list and alias table; the strings are unchanged. `can_remap` reports mouse buttons as
-    bindable (they are — via widget click); the old `NON_REBIND_KEYS` exclusion of
-    MouseLeft/MouseRight was a *capture-gesture* rule and stays at the Lua keypress-capture site.
-    `RemapStatus` stays in `utils/`.
-- Verification: `cargo check --workspace --all-targets` clean; `cargo test --workspace` green
-  (root 368 — two new `remap` tests: `validate_remap` rule parity and `can_remap` classification;
-  `bevy_script_menus` 28, kit 94, `bevy_splines` 35, `world_water` 78; isolation binaries 1/4/1).
-  GPU smoke via BRP: F1 overlay renders; clicking W (movement) locked exactly the chain keys the
-  Rust rules reject; pressing T applied "Remapped 'Move Forward' to 'KeyT'" (green, binding moved);
-  clicking T then pressing K showed the red Rust message
-  "Cannot remap movement key to 'KeyK': key is part of hotkey chain 'Ctrl + Shift + KeyK
-  (Keyboard Overlay)'" with the binding unchanged; log zero ERROR/WARN; clean shutdown.
-- **Ticket complete** — all five parts (1 → 2 → 5 → 3 → 4) landed with suites green throughout.
+- **Bug 5 (LBM bounds + Outflow BC)**: per-axis bounds `gid.x >= width || gid.y >= height` in
+  all four `lbm_swe.wesl` kernels. Zou-He is now face-aware in both `lbm_swe.wesl` and
+  `lbm_bake.rs`: unknowns pair with their **opposite** population
+  (`g[a] = f[opp(a)] + eq[a] − eq[opp(a)]`), unknown sets west {1,2,8}, east {5,4,6}, south
+  {2,3,4}, north {6,7,8}; Inflow/Outflow extended to north/south faces; inflow recovers `rho`
+  with the `c`-factor Zou-He formula. **Audit false positive #1**: the audit expected the
+  post-BC transverse velocity on an outflow to equal the prescribed `uy`; by Zou-He construction
+  it does not — the prescribed value is an *input* to the equilibrium, and the recovered value is
+  exactly `(f3−f7)/h + uy/3` (verified to 1e-4 with a throwaway debug test). The test was fixed
+  to the proven identity; the code was already correct. Same for south-inflow mass:
+  `h = (f0+f1+f5+2(f6+f7+f8))/(1−uy/c)` holds exactly.
+- **Bug 6 (SWE waterfall particles)**: real fixes were the crest spawn height
+  (`vec3(origin, surface)` with per-face world origins) and the multi-face over-drain clamp
+  (`available = max(up_depth − drain, 0)`) in `swe_particles.wesl`, mirroring the CPU's
+  sequential drain. **Audit false positives #2/#3**: the `swe_wf_x/y` flags are *not* stale —
+  every interior face is written exactly once per step (cell c's east branch and cell c+1's west
+  branch write the same face texel with the same velocity), and the trickle debt *is* updated
+  when `count == 0` (`debt += flux − count·volume`) in both CPU and shader. New CPU tests pin
+  the behaviours the audit assumed were broken: a sub-threshold trickle accumulates debt and
+  emits later; a stopped waterfall reopens; two faces cannot drain a cell below zero; volume
+  conserved throughout.
+- **Bug 7 (LEAN per-hex flow)**: `lean_flow_texel(centre)` samples the flow at each hexagon's
+  own centre (wrapped into flow-textel space) instead of once per pixel; `lean_atlas_texels`
+  scales world→texel by `dims / atlas_size` instead of assuming 1 m = 1 texel; mean and moments
+  are bilinearly sampled with the −0.5 texel-centre offset.
+- **Bug 8 (surface-wave normal)**: `normal_at(texel, texel_size)` returns the Y-up
+  `vec3(-dhx, 2·texel_size, -dhy)` form.
+- **Bug 9 (water prepass)**: reverse-Z linearisation `d = near·far / (far − depth·(far−near))`
+  in both passes (the `pad1` slot became `far`), and the normal pass divides screen-space finite
+  differences by the screen pixel's world footprint at that depth
+  (`2·wide_tan·aspect·d/size.x`, `2·wide_tan·d/size.y`) instead of the constant `wp.texel`.
+  CPU mirrors `depth_to_view_depth`/`pixel_footprint` tested both ways; the far-plane round-trip
+  is pinned **relatively** because f32 cancellation in `far − depth·(far−near)` makes an
+  absolute tolerance impossible near `far`.
+- **Bug 10 (FFT Nyquist)**: `swell_edge_length` plumbed per clipmap ring into `WaterParams` /
+  `types.wesl`; `fft_vertex_lod` picks the mip the ring's vertex spacing can resolve; the
+  Gerstner path uses `nyquist_wave_damp`. **Test bug found while verifying**: the pin used
+  `format!("{:.1}", u32)`, which zero-pads integers instead of emitting a decimal point, so the
+  string never matched the shader; fixed by formatting as `f32`.
+- **Bug 11 (FFT CPU drift)**: `FftSwellField::height_at` scales the horizontal drift by
+  `swell_gain` like the height.
+- **Bug 14 (`subd_sort.wesl` serial scans)**: `subd_sort_column_scan` (≤512 workgroups per
+  bucket) and `subd_sort_base_scan` (2048 buckets) are now blocked Hillis-Steele scans —
+  per-thread serial block scan, Hillis-Steele over the 64 block sums, prefix add — sharing
+  `subd_wg_scan`/`subd_wg_scan_blocks` workgroup memory. The radix geometry constants
+  (2048/11/64) are untouched. The scatter's O(64) stable-rank loop is **kept deliberately**:
+  "count of preceding threads with my digit" is not a scalar scan (the merge needs a per-block
+  histogram), portable WGSL has no ballot, and `atomicAdd` would break LSD-radix stability; it
+  is now branchless. The blocked-scan algorithm is CPU-mirrored in `subdivision.rs` and tested
+  against a serial exclusive scan at both lengths (512/8 and 2048/32).
+- **Bug 16 (storage-texture portability)**: no `rg16float` storage textures remain
+  (`rg32float`/`rgba16float` in `hex_tiling.wesl`, `lean.wesl`, `water_prepass.wesl`).
+- **Bug 17 (`underwater.wesl`)**: `surface_crossing` clamps the slope by `SLOPE_CLAMP`, parity
+  with `surface_height`.
+- **Bug 18 (minor)**: `bake.rs::signed_distance` takes the per-axis `texel: Vec2`; `vt.rs`
+  `blend_weight` smoothness landed with bug 2; `SweFloodField` substep allocations replaced by
+  scratch — `SWEGrid::next_depth` double-buffer (swap instead of `depth.clone()` per integrate),
+  `SWEParticles::pool_u/v/h` deposition scratch (zeroed, not reallocated, per advance), and
+  `SweFloodField::rain` scratch plus a `render_depths_into` parity with `FloodField`.
+- **§4.4 landed**: `SurfaceForcing` and `WaterQualityConfig` are `Resource`s initialised by
+  `WaterPlugin` (config defaults to the Console tier). Wind stress landed in SWE:
+  `SweFloodField::wind` (set from `SurfaceForcing::wind_stress()`) is applied per substep via
+  `swe_apply_wind`; the test proves leeward pile-up against a no-wind symmetric control.
+- **§4.4 deferred (design recorded)**: Finch wave birth/death needs a swell-slot allocator in
+  `SeaState` — slots fade by age against `SurfaceForcing::median_swell_length()` and respawn
+  through `gerstner_wave`; GPU FFT regeneration on wind shifts and per-frame
+  `WaterQualityConfig` application ride on the §4.2 RenderApp wiring (the config's fields are
+  construction-time parameters: resolutions, pool sizes, pass toggles). `fft_synth` chop/
+  Jacobian whitecaps stay with the GPU FFT slice.
+- **Green**: `cargo test -p world_water --lib` 387 passed, `--bins` 17 passed,
+  `--test shader_validate` 5 passed.

@@ -32,7 +32,7 @@ pub use constants::{
     EDGE_OWNER_SLOT, LOD_BLOCK_METRES, LOD_EROSION_FACTOR, LOD_VOXEL_METRES, MARGIN_VOXELS,
     MAX_FLAT_SPOTS, MAX_INDICES_PER_BLOCK, MAX_POOL_BLOCKS, MAX_TRIANGLES_PER_CELL,
     MAX_VERTICES_PER_BLOCK, METHOD3_UNIQUE_EDGES, VERTEX_ID_VOLUME, VOXELS_PER_AXIS,
-    density_erosion_bias, density_texel, density_world_pos, edge_owner, lod_block_metres,
+    density_texel, density_world_pos, edge_owner, lod_block_metres,
     lod_erosion_bias, lod_voxel_metres, vertex_id_texel,
 };
 pub use draw::{
@@ -76,11 +76,11 @@ pub use render::{
 pub use tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST, RAY_DIRS_32};
 pub use types::{DensityParams, FlatSpotZone, IndirectArgs, TerrainVertex, VoxelBlockUniform};
 pub use density::{
-    CAVE_FREQUENCY, CAVE_GAIN, CAVE_THRESHOLD, CAVE_WIDTH, DETAIL_AMPLITUDE, DETAIL_TAPER_INNER,
-    DETAIL_TAPER_OUTER, FLAT_SPOT_BLEND, FLOOR_GAIN, FLOOR_RAMP, RELIEF_FLOOR, RIDGE_MIX,
+    CAVE_FREQUENCY, CAVE_GAIN, CAVE_THRESHOLD, CAVE_WIDTH, DETAIL_AMPLITUDE,
+    FLAT_SPOT_BLEND, FLOOR_GAIN, FLOOR_RAMP, RELIEF_FLOOR, RIDGE_MIX,
     SHELF_GAIN, SHELF_STEP, SHELF_THICKNESS, TERRACE_GAIN, TERRACE_STEP,
     WARP_LOW_FREQUENCY, WARP_LOW_OFFSET, WARP_MED_FREQUENCY, WARP_MED_OFFSET, cave_carve,
-    density_plane, detail_fade, flat_spot_blend, floor_fill, relief_scale, ridged_vein, shelf_fill,
+    density_plane, flat_spot_blend, floor_fill, relief_scale, ridged_vein, shelf_fill,
     shelf_rise, terrace_cut, warp_offset,
 };
 pub use bevy_shader_kit::noise3d::{
@@ -104,7 +104,8 @@ mod shader_sync {
     };
     use super::tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST};
     use crate::wesl_probe::{
-        BUILD_DENSITIES, MC_PREP_INDIRECT, MC_TABLES, MC_TYPES, constant, u32_list, vec_rows,
+        BUILD_DENSITIES, MC_PREP_INDIRECT, MC_TABLES, MC_TYPES, VOXEL_RENDER, constant, u32_list,
+        vec_rows,
     };
 
     fn shader_constant(name: &str) -> u32 {
@@ -165,14 +166,17 @@ mod shader_sync {
     }
 
     #[test]
-    fn only_coarser_blocks_shrink_their_density() {
-        assert!(MC_TYPES.contains("fn density_erosion_bias(lod: u32, voxel_size: f32) -> f32 {"));
+    fn only_crossfading_blocks_push_back_from_the_surface() {
         assert!(
-            MC_TYPES.contains("if (lod == 0u) {"),
-            "the finest blocks must keep the exact surface"
+            !MC_TYPES.contains("fn density_erosion_bias"),
+            "stationary blocks must share one exact isosurface"
         );
-        assert!(BUILD_DENSITIES
-            .contains("density_erosion_bias(block.lod, block.origin_and_voxel_size.w)"));
+        assert!(
+            !BUILD_DENSITIES.contains("erosion"),
+            "the density build must not erode by lod"
+        );
+        assert!(VOXEL_RENDER.contains("params.viewer_position_and_fade.w < 1.0"));
+        assert!(VOXEL_RENDER.contains("crossfade_bias_metres(voxel)"));
     }
 
     #[test]

@@ -45,6 +45,8 @@ pub struct ClipmapNormalParams {
     pub coarse_spacing: f32,
     pub normal_size: f32,
     pub pad: f32,
+    pub fine_origin: Vec2,
+    pub coarse_origin: Vec2,
 }
 
 #[derive(Resource, Clone, Copy, Debug)]
@@ -107,7 +109,7 @@ mod tests {
     #[test]
     fn the_uniforms_hold_only_what_absolute_indexing_needs() {
         assert_eq!(ClipmapUpdateParams::min_size().get(), 80);
-        assert_eq!(ClipmapNormalParams::min_size().get(), 32);
+        assert_eq!(ClipmapNormalParams::min_size().get(), 48);
     }
 
     #[test]

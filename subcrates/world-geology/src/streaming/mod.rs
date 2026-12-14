@@ -58,7 +58,6 @@ impl Plugin for StreamingPlugin {
                 Update,
                 (
                     sync_viewer,
-                    voxel::sync_density_viewer,
                     apply_regeneration,
                     coverage::setup_coverage,
                     clipmap::setup_clipmaps,

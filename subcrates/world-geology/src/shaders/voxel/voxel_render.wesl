@@ -14,6 +14,8 @@ import world_geology::shaders::voxel::mc_types::{
 };
 
 const VOXEL_DIRECT_AO_STRENGTH: f32 = 0.8;
+const VOXEL_RADIAL_FADE_INNER: f32 = 200.0;
+const VOXEL_RADIAL_FADE_OUTER: f32 = 256.0;
 
 struct VoxelRenderParams {
     viewer_position_and_fade: vec4<f32>,
@@ -135,8 +137,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         out.color = vec4<f32>(shade.occlusion, shade.occlusion, shade.occlusion, 1.0);
         return out;
     }
+    let radial_fade = 1.0 - smoothstep(
+        VOXEL_RADIAL_FADE_INNER,
+        VOXEL_RADIAL_FADE_OUTER,
+        length(world.xz - params.viewer_position_and_fade.xz),
+    );
     pbr_input.N = shade.normal;
-    pbr_input.material.base_color = vec4<f32>(shade.albedo, params.viewer_position_and_fade.w);
+    pbr_input.material.base_color = vec4<f32>(
+        shade.albedo,
+        params.viewer_position_and_fade.w * radial_fade,
+    );
     pbr_input.material.perceptual_roughness = shade.roughness;
     pbr_input.diffuse_occlusion = vec3<f32>(shade.occlusion);
     out.color = apply_pbr_lighting(pbr_input);

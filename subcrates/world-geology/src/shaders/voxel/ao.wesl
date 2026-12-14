@@ -1,11 +1,11 @@
 import bevy_shader_kit::shaders::math::field2d::field2d_sample_rgba;
 import world_geology::shaders::voxel::density::{
-    FlatSpotZone, density_detail_fade, density_flattened, density_light, density_relief,
+    FlatSpotZone, density_flattened, density_light, density_relief,
 };
 import world_geology::shaders::voxel::mc_tables::mc_ray_dir;
 import world_geology::shaders::voxel::mc_types::{
     CORNERS_PADDED, DensityFields, DensityParams, MAX_FLAT_SPOTS, MARGIN_VOXELS,
-    VoxelBlockUniform, density_erosion_bias, voxel_world_pos_f,
+    VoxelBlockUniform, voxel_world_pos_f,
 };
 
 const AO_RAYS: u32 = 32u;
@@ -17,12 +17,25 @@ const AO_LONG_STEP_METRES: f32 = 32.0;
 const AO_SHORT_STEP_VOXELS: f32 = 0.375;
 
 fn density_at_voxel(volume: texture_3d<f32>, voxel: vec3<f32>) -> f32 {
-    let texel = vec3<i32>(round(voxel)) + vec3<i32>(MARGIN_VOXELS);
-    let limit = i32(CORNERS_PADDED);
-    if (any(texel < vec3<i32>(0)) || any(texel >= vec3<i32>(limit))) {
-        return 0.0;
-    }
-    return textureLoad(volume, texel, 0).r;
+    let edge = f32(CORNERS_PADDED - 2);
+    let texel = clamp(
+        voxel + vec3<f32>(f32(MARGIN_VOXELS)),
+        vec3<f32>(0.0),
+        vec3<f32>(edge),
+    );
+    let low = vec3<i32>(floor(texel));
+    let t = texel - vec3<f32>(low);
+    let x00 = textureLoad(volume, low, 0).r;
+    let x10 = textureLoad(volume, low + vec3<i32>(1, 0, 0), 0).r;
+    let x01 = textureLoad(volume, low + vec3<i32>(0, 1, 0), 0).r;
+    let x11 = textureLoad(volume, low + vec3<i32>(1, 1, 0), 0).r;
+    let z0 = mix(mix(x00, x10, t.x), mix(x01, x11, t.x), t.y);
+    let y00 = textureLoad(volume, low + vec3<i32>(0, 0, 1), 0).r;
+    let y10 = textureLoad(volume, low + vec3<i32>(1, 0, 1), 0).r;
+    let y01 = textureLoad(volume, low + vec3<i32>(0, 1, 1), 0).r;
+    let y11 = textureLoad(volume, low + vec3<i32>(1, 1, 1), 0).r;
+    let z1 = mix(mix(y00, y10, t.x), mix(y01, y11, t.x), t.y);
+    return mix(z0, z1, t.z);
 }
 
 fn density_beyond_block(
@@ -35,11 +48,10 @@ fn density_beyond_block(
     v2: texture_3d<f32>,
     v3: texture_3d<f32>,
     flat_spots: array<FlatSpotZone, MAX_FLAT_SPOTS>,
-    block: VoxelBlockUniform,
     ws: vec3<f32>,
 ) -> f32 {
     let relief = density_relief(field2d_sample_rgba(control_map, fields.control, ws.xz));
-    var density = density_light(
+    let density = density_light(
         control_map,
         height_map,
         fields.control,
@@ -50,9 +62,7 @@ fn density_beyond_block(
         v3,
         ws,
         params.elevation_min,
-        density_detail_fade(length(ws.xz - params.viewer_xz)),
     );
-    density = density - density_erosion_bias(block.lod, block.origin_and_voxel_size.w);
     return density_flattened(flat_spots, params.flat_spot_count, ws, relief, density);
 }
 
@@ -93,7 +103,6 @@ fn ray_visibility(
             v2,
             v3,
             flat_spots,
-            block,
             voxel_world_pos_f(block, origin + dir * reach),
         );
         visibility = visibility * saturate(-d * AO_LONG_FUZZ);
@@ -117,10 +126,17 @@ fn ambient_occlusion(
     flat_spots: array<FlatSpotZone, MAX_FLAT_SPOTS>,
     block: VoxelBlockUniform,
     origin: vec3<f32>,
+    normal: vec3<f32>,
 ) -> f32 {
-    var visibility = 0.0;
+    var lit = 0.0;
+    var facing_total = 0.0;
     for (var ray: u32 = 0u; ray < AO_RAYS; ray = ray + 1u) {
-        visibility += ray_visibility(
+        let facing = dot(mc_ray_dir(ray), normal);
+        if (facing <= 0.0) {
+            continue;
+        }
+        facing_total += facing;
+        lit += facing * ray_visibility(
             volume,
             control_map,
             height_map,
@@ -136,5 +152,8 @@ fn ambient_occlusion(
             ray,
         );
     }
-    return clamp(1.0 - visibility / f32(AO_RAYS), 0.0, 1.0);
+    if (facing_total <= 0.0) {
+        return 0.0;
+    }
+    return clamp(1.0 - lit / facing_total, 0.0, 1.0);
 }

@@ -14,14 +14,16 @@ var elevation_coarse: texture_2d<f32>;
 @group(0) @binding(3)
 var<uniform> params: ClipmapNormalParams;
 
-fn sample_z(tex: texture_2d<f32>, index: vec2<f32>) -> f32 {
-    let n = i32(textureDimensions(tex).x);
-    let base = floor(index);
-    let frac = index - base;
-    let x0 = clipmap_mod(i32(base.x), n);
-    let y0 = clipmap_mod(i32(base.y), n);
-    let x1 = clipmap_mod(i32(base.x) + 1, n);
-    let y1 = clipmap_mod(i32(base.y) + 1, n);
+fn sample_z(tex: texture_2d<f32>, index: vec2<f32>, origin: vec2<f32>) -> f32 {
+    let n = f32(textureDimensions(tex).x);
+    let clamped = clamp(index, origin, origin + vec2<f32>(n - 2.0));
+    let base = floor(clamped);
+    let frac = clamped - base;
+    let size = i32(n);
+    let x0 = clipmap_mod(i32(base.x), size);
+    let y0 = clipmap_mod(i32(base.y), size);
+    let x1 = clipmap_mod(i32(base.x) + 1, size);
+    let y1 = clipmap_mod(i32(base.y) + 1, size);
     let a = textureLoad(tex, vec2<i32>(x0, y0), 0).r;
     let b = textureLoad(tex, vec2<i32>(x1, y0), 0).r;
     let c = textureLoad(tex, vec2<i32>(x0, y1), 0).r;
@@ -39,18 +41,18 @@ fn compute_clipmap_normals(@builtin(global_invocation_id) gid: vec3<u32>) {
     let fine_index = vec2<f32>(f32(u), f32(v)) * 0.5;
     let step_x = vec2<f32>(0.5, 0.0);
     let step_z = vec2<f32>(0.0, 0.5);
-    let hx = sample_z(elevation_fine, fine_index + step_x)
-        - sample_z(elevation_fine, fine_index - step_x);
-    let hz = sample_z(elevation_fine, fine_index + step_z)
-        - sample_z(elevation_fine, fine_index - step_z);
+    let hx = sample_z(elevation_fine, fine_index + step_x, params.fine_origin)
+        - sample_z(elevation_fine, fine_index - step_x, params.fine_origin);
+    let hz = sample_z(elevation_fine, fine_index + step_z, params.fine_origin)
+        - sample_z(elevation_fine, fine_index - step_z, params.fine_origin);
     let fine_normal = normalize(vec3<f32>(-hx, params.spacing, -hz));
     var coarse_normal = fine_normal;
     if (params.coarse_spacing != params.spacing) {
         let coarse_index = fine_index * 0.5;
-        let cx = sample_z(elevation_coarse, coarse_index + step_x)
-            - sample_z(elevation_coarse, coarse_index - step_x);
-        let cz = sample_z(elevation_coarse, coarse_index + step_z)
-            - sample_z(elevation_coarse, coarse_index - step_z);
+        let cx = sample_z(elevation_coarse, coarse_index + step_x, params.coarse_origin)
+            - sample_z(elevation_coarse, coarse_index - step_x, params.coarse_origin);
+        let cz = sample_z(elevation_coarse, coarse_index + step_z, params.coarse_origin)
+            - sample_z(elevation_coarse, coarse_index - step_z, params.coarse_origin);
         coarse_normal = normalize(vec3<f32>(-cx, params.coarse_spacing, -cz));
     }
     let packed = vec4<f32>(

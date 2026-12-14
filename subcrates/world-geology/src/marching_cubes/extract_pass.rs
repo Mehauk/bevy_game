@@ -671,7 +671,11 @@ mod tests {
         assert!(AO.contains("let dir = mc_ray_dir(ray);"));
         assert!(
             !AO.contains("mc_ray_dir(ray) + normal"),
-            "the rays are a constant full-sphere set, not a normal-biased hemisphere"
+            "the ray directions stay a constant set; only their weight follows the normal"
+        );
+        assert!(
+            AO.contains("dot(mc_ray_dir(ray), normal)"),
+            "rays below the horizon must not be counted as occlusion"
         );
     }
 
@@ -679,7 +683,7 @@ mod tests {
     fn a_ray_stays_visible_only_while_every_sample_stays_in_the_air() {
         assert!(AO.contains("visibility = visibility * saturate(-d * AO_SHORT_FUZZ);"));
         assert!(AO.contains("visibility = visibility * saturate(-d * AO_LONG_FUZZ);"));
-        assert!(AO.contains("return clamp(1.0 - visibility / f32(AO_RAYS), 0.0, 1.0);"));
+        assert!(AO.contains("return clamp(1.0 - lit / facing_total, 0.0, 1.0);"));
     }
 
     #[test]
@@ -687,7 +691,10 @@ mod tests {
         assert!(AO.contains("fn density_beyond_block("));
         assert!(AO.contains("density_light("));
         assert!(AO.contains("density_flattened("));
-        assert!(AO.contains("density_erosion_bias(block.lod"));
+        assert!(
+            !AO.contains("erosion"),
+            "the far field must sample the same isosurface as the block it leaves"
+        );
         assert!(AO.contains("f32(MARGIN_VOXELS) + AO_LONG_STEP_METRES * f32(step)"));
         assert!(
             AO.contains("voxel_world_pos_f(block, origin + dir * reach)"),

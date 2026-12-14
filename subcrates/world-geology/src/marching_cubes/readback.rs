@@ -5,10 +5,10 @@ use bevy::render::{
     renderer::{RenderDevice, RenderQueue},
 };
 
-use crate::marching_cubes::pool::{BlockKey, MAX_BLOCKS_BUILT_PER_FRAME};
+use crate::marching_cubes::pool::BlockKey;
 
 pub const INDEX_COUNT_BYTES: u64 = 4;
-pub const READBACK_CAPACITY: usize = MAX_BLOCKS_BUILT_PER_FRAME * 2;
+pub const READBACK_CAPACITY: usize = 24;
 
 pub(crate) fn f32_at(bytes: &[u8], offset: usize) -> f32 {
     f32::from_le_bytes(
@@ -25,6 +25,7 @@ pub(crate) fn u32_at(bytes: &[u8], offset: usize) -> u32 {
 struct Pending {
     key: BlockKey,
     slot: usize,
+    generation: u64,
     value: Arc<Mutex<Option<u32>>>,
     _keepalive: Option<Buffer>,
 }
@@ -71,6 +72,7 @@ impl IndexCountReadbacks {
         slot_args: &Buffer,
         key: BlockKey,
         slot: usize,
+        generation: u64,
     ) -> bool {
         if self.is_full() {
             return false;
@@ -107,13 +109,14 @@ impl IndexCountReadbacks {
         self.pending.push(Pending {
             key,
             slot,
+            generation,
             value,
             _keepalive: Some(buffer),
         });
         true
     }
 
-    pub fn take_completed(&mut self) -> Vec<(BlockKey, usize, u32)> {
+    pub fn take_completed(&mut self) -> Vec<(BlockKey, usize, u32, u64)> {
         let mut completed = Vec::new();
         self.pending.retain(|pending| {
             let taken = pending
@@ -123,7 +126,7 @@ impl IndexCountReadbacks {
                 .and_then(|mut value| value.take());
             match taken {
                 Some(index_count) => {
-                    completed.push((pending.key, pending.slot, index_count));
+                    completed.push((pending.key, pending.slot, index_count, pending.generation));
                     false
                 }
                 None => true,
@@ -133,11 +136,12 @@ impl IndexCountReadbacks {
     }
 
     #[cfg(test)]
-    fn inject(&mut self, key: BlockKey, slot: usize) -> Arc<Mutex<Option<u32>>> {
+    fn inject(&mut self, key: BlockKey, slot: usize, generation: u64) -> Arc<Mutex<Option<u32>>> {
         let value = Arc::new(Mutex::new(None));
         self.pending.push(Pending {
             key,
             slot,
+            generation,
             value: Arc::clone(&value),
             _keepalive: None,
         });
@@ -273,6 +277,7 @@ impl<T: ReplyReadback> ReplyReadbacks<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::marching_cubes::pool::MAX_BLOCKS_BUILT_PER_FRAME;
     use crate::marching_cubes::types::IndirectArgs;
     use crate::wesl_probe::{MC_TYPES, struct_fields};
     use bevy::render::render_resource::ShaderType;
@@ -300,7 +305,8 @@ mod tests {
     #[test]
     fn the_queue_holds_two_frames_of_builds() {
         let readbacks = IndexCountReadbacks::new();
-        assert_eq!(readbacks.capacity(), MAX_BLOCKS_BUILT_PER_FRAME * 2);
+        assert_eq!(READBACK_CAPACITY, MAX_BLOCKS_BUILT_PER_FRAME * 2);
+        assert_eq!(readbacks.capacity(), READBACK_CAPACITY);
         assert!(!readbacks.is_full());
         assert_eq!(readbacks.pending_len(), 0);
     }
@@ -308,12 +314,12 @@ mod tests {
     #[test]
     fn a_completed_readback_reports_its_block_and_leaves_the_queue() {
         let mut readbacks = IndexCountReadbacks::with_capacity(4);
-        let first = readbacks.inject(key(1), 7);
-        let _second = readbacks.inject(key(2), 9);
+        let first = readbacks.inject(key(1), 7, 3);
+        let _second = readbacks.inject(key(2), 9, 3);
         assert_eq!(readbacks.pending_len(), 2);
         assert!(readbacks.take_completed().is_empty());
         complete(&first, 0);
-        assert_eq!(readbacks.take_completed(), vec![(key(1), 7, 0)]);
+        assert_eq!(readbacks.take_completed(), vec![(key(1), 7, 0, 3)]);
         assert_eq!(readbacks.pending_len(), 1);
         assert!(readbacks.take_completed().is_empty());
     }
@@ -321,8 +327,8 @@ mod tests {
     #[test]
     fn the_queue_refuses_to_grow_past_its_capacity() {
         let mut readbacks = IndexCountReadbacks::with_capacity(2);
-        complete(&readbacks.inject(key(1), 0), 12);
-        complete(&readbacks.inject(key(2), 0), 3);
+        complete(&readbacks.inject(key(1), 0, 0), 12);
+        complete(&readbacks.inject(key(2), 0, 0), 3);
         assert!(readbacks.is_full());
         assert_eq!(readbacks.take_completed().len(), 2);
         assert!(!readbacks.is_full());

@@ -22,8 +22,6 @@ pub const SHELF_GAIN: f32 = 1.5;
 pub const TERRACE_STEP: f32 = 14.0;
 pub const TERRACE_GAIN: f32 = 0.25;
 pub const DETAIL_AMPLITUDE: f32 = 16.0;
-pub const DETAIL_TAPER_INNER: f32 = 112.0;
-pub const DETAIL_TAPER_OUTER: f32 = 256.0;
 
 pub fn flat_spot_blend(inner_radius: f32, outer_radius: f32, distance: f32) -> f32 {
     smoothstep(outer_radius, inner_radius, distance) * FLAT_SPOT_BLEND
@@ -31,10 +29,6 @@ pub fn flat_spot_blend(inner_radius: f32, outer_radius: f32, distance: f32) -> f
 
 pub fn relief_scale(control_relief: f32) -> f32 {
     control_relief.max(RELIEF_FLOOR)
-}
-
-pub fn detail_fade(distance: f32) -> f32 {
-    1.0 - smoothstep(DETAIL_TAPER_INNER, DETAIL_TAPER_OUTER, distance)
 }
 
 pub fn density_plane(base_height: f32, y: f32, relief: f32) -> f32 {
@@ -82,7 +76,7 @@ mod tests {
 
     #[test]
     fn the_full_density_evaluates_every_nine_octaves() {
-        for name in ["density_full", "density_probe"] {
+        for name in ["density_full"] {
             let body = function_body(DENSITY, name);
             assert!(body.contains("fbm_9_octaves("), "{name} must evaluate nine octaves");
             assert!(!body.contains("fbm_6_octaves("), "{name} must not drop three octaves");
@@ -123,8 +117,6 @@ mod tests {
             ("DENSITY_TERRACE_STEP", TERRACE_STEP),
             ("DENSITY_TERRACE_GAIN", TERRACE_GAIN),
             ("DENSITY_DETAIL_AMPLITUDE", DETAIL_AMPLITUDE),
-            ("DENSITY_DETAIL_TAPER_INNER", DETAIL_TAPER_INNER),
-            ("DENSITY_DETAIL_TAPER_OUTER", DETAIL_TAPER_OUTER),
         ];
         for (name, value) in pairs {
             let declared = constant(DENSITY, name);
@@ -139,26 +131,27 @@ mod tests {
     }
 
     #[test]
-    fn the_detail_fades_out_toward_the_clipmap_boundary() {
-        assert!(same(detail_fade(0.0), 1.0));
-        assert!(same(detail_fade(DETAIL_TAPER_INNER), 1.0));
-        assert!(same(detail_fade(DETAIL_TAPER_OUTER), 0.0));
-        assert!(same(detail_fade(1000.0), 0.0));
-        let middle = detail_fade((DETAIL_TAPER_INNER + DETAIL_TAPER_OUTER) * 0.5);
-        assert!(middle > 0.0 && middle < 1.0, "the taper must ramp, not step");
-        let mut previous = f32::MAX;
-        for step in 0..=24 {
-            let fade = detail_fade(step as f32 * 15.0);
-            assert!(fade <= previous, "the fade must fall away from the viewer");
-            previous = fade;
-        }
-        for name in ["density_full", "density_light", "density_probe"] {
+    fn the_detail_is_camera_independent() {
+        for name in ["density_full", "density_light"] {
             let body = function_body(DENSITY, name);
             assert!(
-                body.contains("* detail_fade / relief"),
-                "{name} must scale its detail by the taper"
+                body.contains("* DENSITY_DETAIL_AMPLITUDE / relief"),
+                "{name} must scale its detail by the relief"
+            );
+            assert!(
+                !body.contains("detail_fade"),
+                "{name} must not taper its detail by the viewer"
             );
         }
+    }
+
+    #[test]
+    fn the_long_range_density_still_carves_caves() {
+        let light = function_body(DENSITY, "density_light");
+        assert!(
+            light.contains("density_cave_carve("),
+            "the collision density must match the carved surface"
+        );
     }
 
     #[test]
@@ -250,7 +243,7 @@ mod tests {
 
     #[test]
     fn every_density_variant_builds_shelves_and_terraces() {
-        for name in ["density_full", "density_light", "density_probe"] {
+        for name in ["density_full", "density_light"] {
             let body = function_body(DENSITY, name);
             assert!(body.contains("density_shelf_fill(ws.y, control.a)"), "{name} grows no shelves");
             assert!(

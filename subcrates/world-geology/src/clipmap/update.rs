@@ -47,6 +47,8 @@ const JOB_LIFETIME: u64 = 8;
 pub struct ClipmapJob {
     pub level: u32,
     pub rect: IVec4,
+    pub origin: IVec2,
+    pub coarse_origin: IVec2,
     pub direct: bool,
     pub spacing: f32,
     pub residual_gain: f32,
@@ -457,6 +459,8 @@ fn run_job(
         coarse_spacing,
         normal_size: normal_size as f32,
         pad: 0.0,
+        fine_origin: job.origin.as_vec2(),
+        coarse_origin: job.coarse_origin.as_vec2(),
     };
     let normal_buffer = uniform_buffer(
         device,

@@ -20,7 +20,7 @@ use crate::marching_cubes::constants::{
 pub const TERRAIN_VERTEX_BYTES: u64 = 32;
 pub const INDEX_BYTES: u64 = 4;
 pub const INDIRECT_ARGS_BYTES: u64 = 20;
-pub const MAX_BLOCKS_BUILT_PER_FRAME: usize = 6;
+pub const MAX_BLOCKS_BUILT_PER_FRAME: usize = 12;
 pub const SLOT_VERTEX_BUFFER_BYTES: u64 = MAX_VERTICES_PER_BLOCK as u64 * TERRAIN_VERTEX_BYTES;
 pub const SLOT_INDEX_BUFFER_BYTES: u64 = MAX_INDICES_PER_BLOCK as u64 * INDEX_BYTES;
 pub const SLOT_ARGS_USAGE: BufferUsages = BufferUsages::STORAGE
@@ -359,7 +359,8 @@ impl VoxelPool {
             None => match self.eviction_candidate() {
                 Some(slot) => {
                     self.evictions += 1;
-                    self.free_slot(slot)
+                    self.recycle_slot(slot);
+                    slot
                 }
                 None => return Acquire::Deferred,
             },
@@ -399,7 +400,8 @@ impl VoxelPool {
     pub fn evict(&mut self, key: BlockKey) -> Option<usize> {
         let slot = self.occupied.remove(&key)?;
         self.evictions += 1;
-        Some(self.free_slot(slot))
+        self.free_slot(slot);
+        Some(slot)
     }
 
     pub fn forget_invisible(&mut self, visible: impl Fn(BlockKey) -> bool) {
@@ -430,7 +432,7 @@ impl VoxelPool {
         best.map(|(_, index)| index)
     }
 
-    fn free_slot(&mut self, slot: usize) -> usize {
+    fn recycle_slot(&mut self, slot: usize) {
         if let Some(key) = self.slots[slot].key {
             self.occupied.remove(&key);
         }
@@ -439,8 +441,11 @@ impl VoxelPool {
             last_used: 0,
             index_count: 0,
         };
+    }
+
+    fn free_slot(&mut self, slot: usize) {
+        self.recycle_slot(slot);
         self.free.push(slot);
-        slot
     }
 }
 
@@ -471,10 +476,10 @@ mod tests {
 
     #[test]
     fn slot_buffers_fit_the_declared_budget() {
-        assert_eq!(SLOT_VERTEX_BUFFER_BYTES, 524_288);
-        assert_eq!(SLOT_INDEX_BUFFER_BYTES, 196_608);
+        assert_eq!(SLOT_VERTEX_BUFFER_BYTES, 786_432);
+        assert_eq!(SLOT_INDEX_BUFFER_BYTES, 294_912);
         assert_eq!(INDIRECT_ARGS_BYTES, 20);
-        assert_eq!(POOL_MEMORY_BYTES, 216_274_800);
+        assert_eq!(POOL_MEMORY_BYTES, 553_658_368);
     }
 
     #[test]
@@ -599,6 +604,26 @@ mod tests {
         assert!(matches!(c, Acquire::New(_)));
         assert_eq!(pool.slot_of(key(3, 0)), Some(slot));
         assert_eq!(pool.occupied_slots(), 3);
+        assert_eq!(pool.free_slots(), 0);
+    }
+
+    #[test]
+    fn an_evicted_slot_is_never_handed_out_twice() {
+        let mut pool = VoxelPool::with_slots(3);
+        pool.begin_frame(0);
+        pool.acquire(key(0, 0));
+        pool.acquire(key(1, 0));
+        pool.acquire(key(2, 0));
+        for frame in 1..6i32 {
+            pool.begin_frame(frame as u64);
+            assert!(matches!(pool.acquire(key(10 + frame, 0)), Acquire::New(_)));
+            assert_eq!(
+                pool.occupied_slots() + pool.free_slots(),
+                3,
+                "frame {frame} handed one slot to two blocks"
+            );
+        }
+        assert_eq!(pool.evictions(), 5);
     }
 
     #[test]

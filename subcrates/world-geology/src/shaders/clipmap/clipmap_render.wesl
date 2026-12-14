@@ -12,10 +12,6 @@ import bevy_shader_kit::shaders::math::field2d::{WorldField, field2d_load_rgba};
 import world_geology::shaders::shading::climate_lut::ClimateLut;
 import world_geology::shaders::shading::terrain_shade::{terrain_detail_fade, terrain_surface_shade};
 import world_geology::shaders::surface::palette::SurfacePalette;
-import world_geology::shaders::voxel::density::{
-    FlatSpotZone, density_detail_fade, density_probe,
-};
-import world_geology::shaders::voxel::mc_types::MAX_FLAT_SPOTS;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
 var<uniform> level: ClipmapLevelParams;
@@ -65,21 +61,6 @@ var<uniform> coverage_field: WorldField;
 @group(constants::MATERIAL_BIND_GROUP) @binding(115)
 var<uniform> cutout: ClipmapCutout;
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(116)
-var voxel_control: texture_2d<f32>;
-
-@group(constants::MATERIAL_BIND_GROUP) @binding(117)
-var voxel_height: texture_2d<f32>;
-
-@group(constants::MATERIAL_BIND_GROUP) @binding(118)
-var<uniform> control_field: WorldField;
-
-@group(constants::MATERIAL_BIND_GROUP) @binding(119)
-var<uniform> height_field: WorldField;
-
-@group(constants::MATERIAL_BIND_GROUP) @binding(120)
-var<uniform> flat_spots: array<FlatSpotZone, MAX_FLAT_SPOTS>;
-
 @group(constants::MATERIAL_BIND_GROUP) @binding(121)
 var surface_colour_x: texture_2d<f32>;
 
@@ -105,30 +86,11 @@ fn clipmap_volumetric_cutout(world: vec3<f32>) -> bool {
     if (cutout.reach <= 0.0) {
         return false;
     }
-    let viewer_distance = length(world.xz - level.viewer_pos);
-    if (viewer_distance > cutout.reach) {
+    if (length(world.xz - level.viewer_pos) > cutout.reach) {
         return false;
     }
     let span = field2d_load_rgba(voxel_coverage, coverage_field, world.xz).rg;
-    if (!(world.y >= span.x && world.y <= span.y)) {
-        return false;
-    }
-    let probe = density_probe(
-        voxel_control,
-        voxel_height,
-        control_field,
-        height_field,
-        noise_volume_a,
-        noise_volume_b,
-        noise_volume_c,
-        noise_volume_d,
-        flat_spots,
-        cutout.flat_spot_count,
-        world,
-        cutout.floor_y,
-        density_detail_fade(viewer_distance),
-    );
-    return probe.x >= 0.0 || probe.y > 0.0;
+    return world.y >= span.x && world.y <= span.y;
 }
 
 fn clipmap_level_tint(index: f32) -> vec3<f32> {
@@ -185,7 +147,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let alpha = clipmap_morph_alpha(level, world.xz);
     let period = level.spacing * level.texture_size;
     let half_texel = 0.5 / level.normal_size;
-    let uv = fract(world.xz / period) + vec2<f32>(half_texel, half_texel);
+    let uv = world.xz / period + vec2<f32>(half_texel, half_texel);
     let packed = textureSample(normal_map, normal_sampler, uv);
     let fx = packed.r * 2.0 - 1.0;
     let fz = packed.g * 2.0 - 1.0;

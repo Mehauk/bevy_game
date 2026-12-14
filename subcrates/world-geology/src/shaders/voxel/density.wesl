@@ -23,8 +23,6 @@ const DENSITY_SHELF_GAIN: f32 = 1.5;
 const DENSITY_TERRACE_STEP: f32 = 14.0;
 const DENSITY_TERRACE_GAIN: f32 = 0.25;
 const DENSITY_DETAIL_AMPLITUDE: f32 = 16.0;
-const DENSITY_DETAIL_TAPER_INNER: f32 = 112.0;
-const DENSITY_DETAIL_TAPER_OUTER: f32 = 256.0;
 
 struct FlatSpotZone {
     center: vec2<f32>,
@@ -36,10 +34,6 @@ struct FlatSpotZone {
 
 fn density_relief(control: vec4<f32>) -> f32 {
     return max(control.r, DENSITY_RELIEF_FLOOR);
-}
-
-fn density_detail_fade(distance: f32) -> f32 {
-    return 1.0 - smoothstep(DENSITY_DETAIL_TAPER_INNER, DENSITY_DETAIL_TAPER_OUTER, distance);
 }
 
 fn density_plane(ws: vec3<f32>, base_height: f32, relief: f32) -> f32 {
@@ -149,14 +143,13 @@ fn density_full(
     v3: texture_3d<f32>,
     ws: vec3<f32>,
     hard_floor_y: f32,
-    detail_fade: f32,
 ) -> f32 {
     let control = field2d_sample_rgba(control_map, control_field, ws.xz);
     let base_height = field2d_sample_r(height_map, height_field, ws.xz);
     let relief = density_relief(control);
     let plane = density_plane(ws, base_height, relief);
     let warped = ws + density_warp(v0, v1, v2, v3, ws, control.b);
-    let detail = fbm_9_octaves(v0, v1, v2, v3, warped) * control.g * control.a * DENSITY_DETAIL_AMPLITUDE * detail_fade / relief;
+    let detail = fbm_9_octaves(v0, v1, v2, v3, warped) * control.g * control.a * DENSITY_DETAIL_AMPLITUDE / relief;
     var density = plane + detail;
     density += density_shelf_fill(ws.y, control.a);
     density += density_terrace_cut(ws.y, control.a);
@@ -176,47 +169,17 @@ fn density_light(
     v3: texture_3d<f32>,
     ws: vec3<f32>,
     hard_floor_y: f32,
-    detail_fade: f32,
 ) -> f32 {
     let control = field2d_sample_rgba(control_map, control_field, ws.xz);
     let base_height = field2d_sample_r(height_map, height_field, ws.xz);
     let relief = density_relief(control);
     let plane = density_plane(ws, base_height, relief);
     let warped = ws + density_warp(v0, v1, v2, v3, ws, control.b);
-    let detail = fbm_6_octaves(v0, v1, v2, v3, warped) * control.g * control.a * DENSITY_DETAIL_AMPLITUDE * detail_fade / relief;
+    let detail = fbm_6_octaves(v0, v1, v2, v3, warped) * control.g * control.a * DENSITY_DETAIL_AMPLITUDE / relief;
     var density = plane + detail;
     density += density_shelf_fill(ws.y, control.a);
     density += density_terrace_cut(ws.y, control.a);
     density += density_floor_fill(ws.y, hard_floor_y);
+    density -= density_cave_carve(v0, v1, v2, v3, warped, control.a, base_height - ws.y);
     return density;
-}
-
-fn density_probe(
-    control_map: texture_2d<f32>,
-    height_map: texture_2d<f32>,
-    control_field: WorldField,
-    height_field: WorldField,
-    v0: texture_3d<f32>,
-    v1: texture_3d<f32>,
-    v2: texture_3d<f32>,
-    v3: texture_3d<f32>,
-    flat_spots: array<FlatSpotZone, MAX_FLAT_SPOTS>,
-    flat_spot_count: u32,
-    ws: vec3<f32>,
-    hard_floor_y: f32,
-    detail_fade: f32,
-) -> vec2<f32> {
-    let control = field2d_sample_rgba(control_map, control_field, ws.xz);
-    let base_height = field2d_sample_r(height_map, height_field, ws.xz);
-    let relief = density_relief(control);
-    let plane = density_plane(ws, base_height, relief);
-    let warped = ws + density_warp(v0, v1, v2, v3, ws, control.b);
-    let detail = fbm_9_octaves(v0, v1, v2, v3, warped) * control.g * control.a * DENSITY_DETAIL_AMPLITUDE * detail_fade / relief;
-    var density = plane + detail;
-    density += density_shelf_fill(ws.y, control.a);
-    density += density_terrace_cut(ws.y, control.a);
-    density += density_floor_fill(ws.y, hard_floor_y);
-    let carve = density_cave_carve(v0, v1, v2, v3, warped, control.a, base_height - ws.y);
-    let solid = density_flattened(flat_spots, flat_spot_count, ws, relief, density - carve);
-    return vec2<f32>(solid, carve);
 }

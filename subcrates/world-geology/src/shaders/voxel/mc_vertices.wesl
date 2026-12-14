@@ -104,6 +104,7 @@ fn mc_vertices(@builtin(global_invocation_id) gid: vec3<u32>) {
         flat_spots,
         block,
         voxel,
+        normal,
     );
     vertices[vid] = TerrainVertex(
         vec4<f32>(voxel_world_pos_f(block, voxel), ao),

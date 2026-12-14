@@ -43,12 +43,22 @@ pub fn ambient_occlusion(
     far: &dyn Fn(Vec3) -> f32,
     origin: Vec3,
     voxel_metres: f32,
+    normal: Vec3,
 ) -> f32 {
-    let mut visibility = 0.0;
+    let mut lit = 0.0;
+    let mut facing_total = 0.0;
     for ray in 0..AO_RAYS {
-        visibility += ray_visibility(near, far, origin, voxel_metres, ray);
+        let facing = RAY_DIRS_32[ray as usize].dot(normal);
+        if facing <= 0.0 {
+            continue;
+        }
+        facing_total += facing;
+        lit += facing * ray_visibility(near, far, origin, voxel_metres, ray);
     }
-    (1.0 - visibility / AO_RAYS as f32).clamp(0.0, 1.0)
+    if facing_total <= 0.0 {
+        return 0.0;
+    }
+    (1.0 - lit / facing_total).clamp(0.0, 1.0)
 }
 
 pub fn ao_light(occlusion: f32) -> f32 {
@@ -58,9 +68,117 @@ pub fn ao_light(occlusion: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wesl_probe::{AO, function_body};
 
     const AIR: f32 = -100.0;
     const ROCK: f32 = 1.0;
+
+    fn mix(a: f32, b: f32, t: f32) -> f32 {
+        a + (b - a) * t
+    }
+
+    fn slab_volume(size: usize, first_solid: usize) -> Vec<f32> {
+        let mut grid = vec![0.0; size * size * size];
+        for z in 0..size {
+            for y in 0..size {
+                for x in 0..size {
+                    grid[x + size * (y + size * z)] = if x >= first_solid { 1.0 } else { 0.0 };
+                }
+            }
+        }
+        grid
+    }
+
+    fn checkerboard_volume(size: usize) -> Vec<f32> {
+        let mut grid = vec![0.0; size * size * size];
+        for z in 0..size {
+            for y in 0..size {
+                for x in 0..size {
+                    grid[x + size * (y + size * z)] = ((x + y + z) % 2) as f32;
+                }
+            }
+        }
+        grid
+    }
+
+    fn trilinear_density(grid: &[f32], size: usize, at: Vec3) -> f32 {
+        let edge = size as f32 - 2.0;
+        let texel = at.clamp(Vec3::ZERO, Vec3::splat(edge));
+        let low = texel.floor();
+        let t = texel - low;
+        let tap = |dx: f32, dy: f32, dz: f32| {
+            let x = (low.x + dx) as usize;
+            let y = (low.y + dy) as usize;
+            let z = (low.z + dz) as usize;
+            grid[x + size * (y + size * z)]
+        };
+        let x00 = tap(0.0, 0.0, 0.0);
+        let x10 = tap(1.0, 0.0, 0.0);
+        let x01 = tap(0.0, 1.0, 0.0);
+        let x11 = tap(1.0, 1.0, 0.0);
+        let x00z = tap(0.0, 0.0, 1.0);
+        let x10z = tap(1.0, 0.0, 1.0);
+        let x01z = tap(0.0, 1.0, 1.0);
+        let x11z = tap(1.0, 1.0, 1.0);
+        let near = mix(mix(x00, x10, t.x), mix(x01, x11, t.x), t.y);
+        let far = mix(mix(x00z, x10z, t.x), mix(x01z, x11z, t.x), t.y);
+        mix(near, far, t.z)
+    }
+
+    #[test]
+    fn the_density_tap_blends_eight_corners() {
+        let body = function_body(AO, "density_at_voxel");
+        assert!(
+            !body.contains("round("),
+            "a rounded tap snaps shading normals onto the voxel grid"
+        );
+        assert!(body.contains("floor("), "the tap must pick its own cell");
+        assert_eq!(
+            body.matches("textureLoad(").count(),
+            8,
+            "trilinear sampling needs all eight corners"
+        );
+    }
+
+    #[test]
+    fn the_short_ao_rays_sample_through_the_tap() {
+        assert!(
+            function_body(AO, "ray_visibility").contains("density_at_voxel("),
+            "raw loads in the AO rays reintroduce the integer-grid creases"
+        );
+    }
+
+    #[test]
+    fn the_tap_is_continuous_across_a_texel_boundary() {
+        let grid = slab_volume(8, 4);
+        let mut previous = trilinear_density(&grid, 8, Vec3::new(0.0, 2.0, 2.0));
+        let mut x = 0.0;
+        while x <= 6.0 {
+            let value = trilinear_density(&grid, 8, Vec3::new(x, 2.0, 2.0));
+            assert!(
+                (value - previous).abs() <= 0.011,
+                "the tap jumped at x {x}: {previous} to {value}"
+            );
+            previous = value;
+            x += 0.01;
+        }
+        assert_eq!(trilinear_density(&grid, 8, Vec3::new(3.5, 2.0, 2.0)), 0.5);
+        assert!(trilinear_density(&grid, 8, Vec3::new(3.49, 2.0, 2.0)) < 0.5);
+        assert!(trilinear_density(&grid, 8, Vec3::new(3.51, 2.0, 2.0)) > 0.5);
+    }
+
+    #[test]
+    fn the_tap_averages_the_eight_corners_at_a_cell_centre() {
+        let grid = checkerboard_volume(8);
+        for corner in 1..4 {
+            let at = Vec3::splat(corner as f32 + 0.5);
+            let value = trilinear_density(&grid, 8, at);
+            assert!(
+                (value - 0.5).abs() < 1e-6,
+                "the eight corners around {at:?} average to half: {value}"
+            );
+        }
+    }
 
     fn open_air(_: Vec3) -> f32 {
         AIR
@@ -118,29 +236,42 @@ mod tests {
 
     #[test]
     fn ground_under_open_sky_is_wide_open() {
-        let occlusion = ambient_occlusion(&open_air, &open_air, Vec3::ZERO, 1.0);
+        let occlusion = ambient_occlusion(&open_air, &open_air, Vec3::ZERO, 1.0, Vec3::Y);
         assert_eq!(occlusion, 0.0);
         assert_eq!(ao_light(occlusion), 1.0);
     }
 
     #[test]
+    fn the_ground_a_vertex_sits_on_does_not_darken_it() {
+        let occlusion = ambient_occlusion(
+            &open_flat_ground(0.0),
+            &open_flat_ground(0.0),
+            Vec3::ZERO,
+            1.0,
+            Vec3::Y,
+        );
+        assert_eq!(occlusion, 0.0, "rays below the horizon are not occlusion");
+        assert_eq!(ao_light(occlusion), 1.0);
+    }
+
+    #[test]
     fn a_buried_point_is_fully_occluded() {
-        let occlusion = ambient_occlusion(&solid_everywhere, &solid_everywhere, Vec3::ZERO, 1.0);
+        let occlusion = ambient_occlusion(&solid_everywhere, &solid_everywhere, Vec3::ZERO, 1.0, Vec3::Y);
         assert_eq!(occlusion, 1.0);
         assert_eq!(ao_light(occlusion), 0.0);
     }
 
     #[test]
     fn a_ceiling_over_the_point_darkens_it() {
-        let covered = ambient_occlusion(&solid_above(2.0), &open_air, Vec3::ZERO, 1.0);
+        let covered = ambient_occlusion(&solid_above(2.0), &open_air, Vec3::ZERO, 1.0, Vec3::Y);
         assert!(covered > 0.0, "covered read {covered}");
         assert!(covered < 1.0, "covered read {covered}");
     }
 
     #[test]
     fn a_higher_ceiling_darkens_less() {
-        let low = ambient_occlusion(&solid_above(2.0), &open_air, Vec3::ZERO, 1.0);
-        let high = ambient_occlusion(&solid_above(5.0), &open_air, Vec3::ZERO, 1.0);
+        let low = ambient_occlusion(&solid_above(2.0), &open_air, Vec3::ZERO, 1.0, Vec3::Y);
+        let high = ambient_occlusion(&solid_above(5.0), &open_air, Vec3::ZERO, 1.0, Vec3::Y);
         assert!(high > 0.0, "high ceiling read {high}");
         assert!(high < low, "high {high} low {low}");
     }
@@ -152,15 +283,16 @@ mod tests {
             &open_flat_ground(0.0),
             Vec3::ZERO,
             1.0,
+            Vec3::Y,
         );
         let interior = ambient_occlusion(
             &bounded_flat_ground(16.0),
             &open_flat_ground(16.0),
             Vec3::new(16.0, 16.0, 16.0),
             1.0,
+            Vec3::Y,
         );
-        assert!(seam > 0.0, "the ground occluded nothing: {seam}");
-        assert!(seam < 1.0, "the open sky occluded everything: {seam}");
+        assert_eq!(seam, 0.0, "open ground under open sky must read fully lit");
         assert!(
             (seam - interior).abs() < 1e-6,
             "the block margin darkened the seam: seam {seam} interior {interior}"
@@ -169,16 +301,16 @@ mod tests {
 
     #[test]
     fn the_far_field_darkens_beyond_the_short_samples() {
-        let near_only = ambient_occlusion(&open_air, &open_air, Vec3::ZERO, 1.0);
-        let far_only = ambient_occlusion(&open_air, &solid_above(4.0), Vec3::ZERO, 1.0);
+        let near_only = ambient_occlusion(&open_air, &open_air, Vec3::ZERO, 1.0, Vec3::Y);
+        let far_only = ambient_occlusion(&open_air, &solid_above(4.0), Vec3::ZERO, 1.0, Vec3::Y);
         assert_eq!(near_only, 0.0);
         assert!(far_only > 0.0, "the long rays contributed nothing");
     }
 
     #[test]
     fn the_long_reach_is_measured_in_world_metres() {
-        let fine = ambient_occlusion(&open_air, &solid_above(40.0), Vec3::ZERO, 1.0);
-        let coarse = ambient_occlusion(&open_air, &solid_above(40.0), Vec3::ZERO, 4.0);
+        let fine = ambient_occlusion(&open_air, &solid_above(40.0), Vec3::ZERO, 1.0, Vec3::Y);
+        let coarse = ambient_occlusion(&open_air, &solid_above(40.0), Vec3::ZERO, 4.0, Vec3::Y);
         assert!(
             coarse < fine,
             "the long rays reach a fixed distance in metres, not in voxels: coarse {coarse} fine {fine}"
@@ -187,7 +319,7 @@ mod tests {
 
     #[test]
     fn a_faint_sample_dimms_a_ray_without_blocking_it() {
-        let occlusion = ambient_occlusion(&faint_cap, &faint_cap, Vec3::ZERO, 1.0);
+        let occlusion = ambient_occlusion(&faint_cap, &faint_cap, Vec3::ZERO, 1.0, Vec3::Y);
         assert!(
             (occlusion - 0.4).abs() < 1e-4,
             "one sample at density 0.05 leaves 60% visible: {occlusion}"
@@ -197,7 +329,7 @@ mod tests {
     #[test]
     fn occlusion_never_leaves_the_unit_range() {
         for height in [-4.0f32, 0.0, 1.0, 3.0, 9.0, 30.0, 100.0] {
-            let occlusion = ambient_occlusion(&solid_above(height), &open_air, Vec3::ZERO, 1.0);
+            let occlusion = ambient_occlusion(&solid_above(height), &open_air, Vec3::ZERO, 1.0, Vec3::Y);
             assert!(
                 (0.0..=1.0).contains(&occlusion),
                 "ceiling {height} read {occlusion}"

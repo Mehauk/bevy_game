@@ -29,8 +29,6 @@ struct ClipmapUpdateParams {
 
 struct ClipmapCutout {
     reach: f32,
-    floor_y: f32,
-    flat_spot_count: u32,
 }
 
 struct ClipmapNormalParams {
@@ -39,6 +37,8 @@ struct ClipmapNormalParams {
     coarse_spacing: f32,
     normal_size: f32,
     pad: f32,
+    fine_origin: vec2<f32>,
+    coarse_origin: vec2<f32>,
 }
 
 fn clipmap_mod(value: i32, size: i32) -> i32 {

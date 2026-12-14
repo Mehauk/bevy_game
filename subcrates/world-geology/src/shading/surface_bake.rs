@@ -200,8 +200,8 @@ pub fn baked_bump_texel(heights: &[f32], column: u32, row: u32) -> [u8; 2] {
     let wrap = |index: i64| index.rem_euclid(side as i64) as usize;
     let column = column as usize;
     let row = row as usize;
-    let across = at(wrap(column as i64 + 1), row) - at(wrap(column as i64 - 1), row);
-    let along = at(column, wrap(row as i64 + 1)) - at(column, wrap(row as i64 - 1));
+    let across = at(wrap(column as i64 - 1), row) - at(wrap(column as i64 + 1), row);
+    let along = at(column, wrap(row as i64 - 1)) - at(column, wrap(row as i64 + 1));
     [
         encode_bump(across * BAKED_BUMP_GAIN),
         encode_bump(along * BAKED_BUMP_GAIN),

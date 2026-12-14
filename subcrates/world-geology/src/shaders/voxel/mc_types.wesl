@@ -12,7 +12,7 @@ const CELL_WORD_LOW_MASK: u32 = 255u;
 const LOD_EROSION_FACTOR: f32 = 0.35;
 const BASE_VOXEL_METRES: f32 = 0.5;
 const MAX_FLAT_SPOTS: u32 = 16u;
-const MAX_VERTICES_PER_BLOCK: u32 = 16384u;
+const MAX_VERTICES_PER_BLOCK: u32 = 24576u;
 const NO_VERTEX_ID: u32 = 4294967295u;
 const COUNTER_NONEMPTY: u32 = 0u;
 const COUNTER_VERTS: u32 = 1u;
@@ -88,7 +88,7 @@ struct DensityParams {
     cave_threshold: f32,
     seed: u32,
     flat_spot_count: u32,
-    viewer_xz: vec2<f32>,
+    pad: vec2<f32>,
 }
 
 struct IndirectArgs {
@@ -123,13 +123,6 @@ fn density_world_pos(block: VoxelBlockUniform, texel: vec3<u32>) -> vec3<f32> {
 
 fn lod_erosion_bias(voxel_size: f32) -> f32 {
     return voxel_size * LOD_EROSION_FACTOR;
-}
-
-fn density_erosion_bias(lod: u32, voxel_size: f32) -> f32 {
-    if (lod == 0u) {
-        return 0.0;
-    }
-    return lod_erosion_bias(voxel_size);
 }
 
 fn lod_voxel_metres(lod: u32) -> f32 {

@@ -44,7 +44,7 @@ use crate::marching_cubes::readback::IndexCountReadbacks;
 use crate::marching_cubes::render::VoxelMaterial;
 use crate::marching_cubes::types::{DensityParams, VoxelBlockUniform};
 
-pub type IndexCountReport = (BlockKey, usize, u32);
+pub type IndexCountReport = (BlockKey, usize, u32, u64);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VoxelBuildHealth {
@@ -76,7 +76,7 @@ pub struct VoxelScratchImages {
 #[derive(Resource, Default)]
 pub struct VoxelBuildQueue {
     pub requested: Vec<(BlockKey, usize)>,
-    pub rebuilds: Vec<BlockKey>,
+    pub generation: u64,
     counts: Arc<Mutex<Vec<IndexCountReport>>>,
     health: Arc<Mutex<VoxelBuildHealth>>,
 }
@@ -96,6 +96,11 @@ impl VoxelBuildQueue {
             .health
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inject_count(&self, report: IndexCountReport) {
+        self.counts.lock().unwrap().push(report);
     }
 }
 
@@ -139,7 +144,7 @@ struct VoxelBuildState {
     uniforms: Option<BuildUniforms>,
     wanted: Vec<(BlockKey, usize)>,
     dispatched: HashSet<BlockKey>,
-    rebuilds: Vec<BlockKey>,
+    generation: u64,
     requests: Vec<(BlockKey, usize)>,
     readbacks: IndexCountReadbacks,
     counts: Option<Arc<Mutex<Vec<IndexCountReport>>>>,
@@ -168,8 +173,15 @@ fn extract_voxel_builds(
     state.scratch_images = Some(scratch_images.clone());
     state.counts = Some(Arc::clone(&queue.counts));
     state.health = Some(Arc::clone(&queue.health));
+    sync_generation(state, queue.generation);
     state.wanted = queue.requested.clone();
-    state.rebuilds = queue.rebuilds.clone();
+}
+
+fn sync_generation(state: &mut VoxelBuildState, generation: u64) {
+    if state.generation != generation {
+        state.generation = generation;
+        state.dispatched.clear();
+    }
 }
 
 pub(crate) fn gpu_view<'a>(
@@ -277,7 +289,7 @@ fn build_pending(
         uniforms,
         wanted,
         dispatched,
-        rebuilds,
+        generation,
         requests,
         readbacks,
         ..
@@ -286,9 +298,6 @@ fn build_pending(
         in_flight: readbacks.pending_len(),
         ..VoxelBuildHealth::default()
     };
-    for key in rebuilds.drain(..) {
-        dispatched.remove(&key);
-    }
     *requests = undispatched(wanted, dispatched);
     let (Some(extract), Some(scratch), Some(source), Some(scratch_images)) = (
         gpus.extract.as_ref(),
@@ -363,7 +372,7 @@ fn build_pending(
         }
         built += 1;
         dispatched.insert(*key);
-        readbacks.begin(device, queue, &slot_buffers.args, *key, *slot);
+        readbacks.begin(device, queue, &slot_buffers.args, *key, *slot, *generation);
         false
     });
     health.dispatched = built;
@@ -475,13 +484,26 @@ mod tests {
     #[test]
     fn index_counts_cross_back_through_the_queue_once() {
         let mut queue = VoxelBuildQueue::default();
-        queue
-            .counts
-            .lock()
-            .unwrap()
-            .push((key(1, 0), 4, 12));
-        assert_eq!(queue.take_counts(), vec![(key(1, 0), 4, 12)]);
+        queue.inject_count((key(1, 0), 4, 12, 0));
+        assert_eq!(queue.take_counts(), vec![(key(1, 0), 4, 12, 0)]);
         assert!(queue.take_counts().is_empty());
+    }
+
+    #[test]
+    fn a_new_generation_clears_the_dispatched_set() {
+        let mut state = VoxelBuildState::default();
+        state.dispatched.insert(key(1, 0));
+        sync_generation(&mut state, 0);
+        assert!(
+            state.dispatched.contains(&key(1, 0)),
+            "the same generation keeps its dispatches"
+        );
+        sync_generation(&mut state, 1);
+        assert!(
+            state.dispatched.is_empty(),
+            "a regeneration must re-dispatch every visible block"
+        );
+        assert_eq!(state.generation, 1);
     }
 
     #[test]

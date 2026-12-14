@@ -20,7 +20,7 @@ use bevy_shader_kit::compute::{
 };
 use bevy_shader_kit::noise3d::NOISE_VOLUME_COUNT;
 use crate::marching_cubes::build_queue::{VoxelDensitySource, gpu_view};
-use crate::marching_cubes::constants::{density_erosion_bias, lod_voxel_metres};
+use crate::marching_cubes::constants::lod_voxel_metres;
 use crate::marching_cubes::density_pass::{DensityFields, FlatSpotArray};
 use crate::marching_cubes::extract_pass::VoxelShaders;
 use crate::marching_cubes::readback::{ReplyReadback, ReplyReadbacks, f32_at, u32_at};
@@ -43,9 +43,8 @@ pub const COLLISION_READBACK_CAPACITY: usize = 3;
 pub struct DensityProbe {
     pub fields: DensityFields,
     pub params: DensityParams,
-    pub erosion: f32,
     pub step: f32,
-    pub pad: Vec2,
+    pub pad: Vec4,
 }
 
 impl DensityProbe {
@@ -54,9 +53,8 @@ impl DensityProbe {
         Self {
             fields,
             params,
-            erosion: density_erosion_bias(lod as u32, step),
             step,
-            pad: Vec2::ZERO,
+            pad: Vec4::ZERO,
         }
     }
 }
@@ -485,7 +483,7 @@ fn dispatch_probes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::marching_cubes::constants::{LOD_EROSION_FACTOR, LOD_VOXEL_METRES};
+    use crate::marching_cubes::constants::LOD_VOXEL_METRES;
     use crate::wesl_probe::{COLLISION, COLLISION_PASS, bindings, struct_fields};
     use std::mem::{offset_of, size_of};
 
@@ -590,11 +588,11 @@ mod tests {
 
     #[test]
     fn the_probe_uniform_is_the_density_bundle() {
-        assert_eq!(DensityProbe::min_size().get(), 96);
-        assert_eq!(size_of::<DensityProbe>() as u64, 96);
+        assert_eq!(DensityProbe::min_size().get(), 112);
+        assert_eq!(size_of::<DensityProbe>() as u64, 112);
         assert_eq!(
             struct_fields(COLLISION, "DensityProbe"),
-            ["fields", "params", "erosion", "step", "pad"]
+            ["fields", "params", "step", "pad"]
         );
     }
 
@@ -604,10 +602,8 @@ mod tests {
         let params = DensityParams::default();
         let fine = DensityProbe::new(fields, params, 0);
         assert_eq!(fine.step, LOD_VOXEL_METRES[0]);
-        assert_eq!(fine.erosion, 0.0, "the finest mesh is not eroded");
         let coarse = DensityProbe::new(fields, params, 1);
         assert_eq!(coarse.step, LOD_VOXEL_METRES[1]);
-        assert_eq!(coarse.erosion, LOD_VOXEL_METRES[1] * LOD_EROSION_FACTOR);
     }
 
     #[test]

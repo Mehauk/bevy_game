@@ -5,9 +5,9 @@ pub const CELLS_PER_BLOCK: u32 = CELLS_PER_AXIS * CELLS_PER_AXIS * CELLS_PER_AXI
 pub const CORNERS_PADDED: u32 = CELLS_PER_AXIS + 2 * MARGIN_VOXELS;
 pub const DENSITY_TEXELS: u32 = CORNERS_PADDED * CORNERS_PADDED * CORNERS_PADDED;
 pub const VERTEX_ID_VOLUME: [u32; 3] = [3 * CELLS_PER_AXIS, CELLS_PER_AXIS, CELLS_PER_AXIS];
-pub const MAX_POOL_BLOCKS: u32 = 300;
-pub const MAX_VERTICES_PER_BLOCK: u32 = 16_384;
-pub const MAX_INDICES_PER_BLOCK: u32 = 49_152;
+pub const MAX_POOL_BLOCKS: u32 = 512;
+pub const MAX_VERTICES_PER_BLOCK: u32 = 24_576;
+pub const MAX_INDICES_PER_BLOCK: u32 = 73_728;
 pub const MAX_TRIANGLES_PER_CELL: usize = 5;
 pub const MAX_FLAT_SPOTS: usize = 16;
 pub const LOD_BLOCK_METRES: [f32; 3] = [16.0, 32.0, 64.0];
@@ -88,13 +88,6 @@ pub fn density_world_pos(origin: [f32; 3], voxel_size: f32, texel: [u32; 3]) -> 
 
 pub fn lod_erosion_bias(voxel_size: f32) -> f32 {
     voxel_size * LOD_EROSION_FACTOR
-}
-
-pub fn density_erosion_bias(lod: u32, voxel_size: f32) -> f32 {
-    if lod == 0 {
-        return 0.0;
-    }
-    lod_erosion_bias(voxel_size)
 }
 
 pub fn edge_owner(cell: [i32; 3], edge: usize) -> ([i32; 3], u32) {
@@ -300,15 +293,6 @@ mod tests {
     }
 
     #[test]
-    fn coarser_lods_erode_the_surface_and_lod_zero_does_not() {
-        let biases: Vec<f32> = (0..LOD_VOXEL_METRES.len())
-            .map(|lod| density_erosion_bias(lod as u32, lod_voxel_metres(lod)))
-            .collect();
-        assert_eq!(biases, vec![0.0, 0.35, 0.7]);
-        assert!(biases[1..].windows(2).all(|pair| pair[0] < pair[1]));
-    }
-
-    #[test]
     fn the_lod_tiers_keep_a_constant_block_to_voxel_ratio() {
         assert_eq!(LOD_BLOCK_METRES.len(), LOD_VOXEL_METRES.len());
         for lod in 0..LOD_BLOCK_METRES.len() {
@@ -317,6 +301,6 @@ mod tests {
                 VOXELS_PER_AXIS as f32
             );
         }
-        assert_eq!(MAX_POOL_BLOCKS, 300);
+        assert_eq!(MAX_POOL_BLOCKS, 512);
     }
 }

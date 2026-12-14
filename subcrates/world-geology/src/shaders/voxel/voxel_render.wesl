@@ -124,9 +124,6 @@ fn fragment(
         VOXEL_RADIAL_FADE_OUTER,
         length(world.xz - params.viewer_position_and_fade.xz),
     );
-    if (!dither_keep(in.position.xy, params.viewer_position_and_fade.w * radial_fade)) {
-        discard;
-    }
     let normal = normalize(in.world_normal);
     var occlusion = 1.0;
 @if(VERTEX_COLORS)
@@ -153,6 +150,9 @@ fn fragment(
         terrain_detail_fade(length(world.xz - params.viewer_position_and_fade.xz)),
         occlusion,
     );
+    if (!dither_keep(in.position.xy, params.viewer_position_and_fade.w * radial_fade)) {
+        discard;
+    }
     if (params.occlusion_view.x > 0.5) {
         out.color = vec4<f32>(shade.occlusion, shade.occlusion, shade.occlusion, 1.0);
         return out;

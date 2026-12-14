@@ -7,7 +7,7 @@ import world_geology::shaders::shading::rock_detail::{marble_strata, rock_bump, 
 import world_geology::shaders::surface::cliff::cliff_limestone::cliff_limestone;
 import world_geology::shaders::surface::detail::surface_normal;
 import world_geology::shaders::surface::grass_turf::grass_turf;
-import world_geology::shaders::surface::palette::{SurfacePalette, apply_palette, blend_surfaces};
+import world_geology::shaders::surface::palette::{SurfacePalette, SurfaceSample, apply_palette, blend_surfaces};
 
 const TERRAIN_BUMP_TEXEL_SCALE: f32 = 0.04;
 const TERRAIN_ROCK_NOISE_SCALE: f32 = 0.004;
@@ -81,6 +81,25 @@ fn baked_surface_bump(
     );
 }
 
+fn rock_look(
+    noise_volume_a: texture_3d<f32>,
+    noise_volume_b: texture_3d<f32>,
+    noise_volume_c: texture_3d<f32>,
+    noise_volume_d: texture_3d<f32>,
+    world: vec3<f32>,
+    normal: vec3<f32>,
+    detail_fade: f32,
+    rock_palette: SurfacePalette,
+) -> SurfaceSample {
+    var stone = cliff_limestone(world, normal);
+    stone.tone = mix(
+        stone.tone,
+        marble_strata(noise_volume_a, noise_volume_b, noise_volume_c, noise_volume_d, world * TERRAIN_STRATA_SCALE),
+        TERRAIN_STRATA_MIX * detail_fade,
+    );
+    return apply_palette(stone, rock_palette);
+}
+
 fn terrain_surface_shade(
     noise_volume_a: texture_3d<f32>,
     noise_volume_b: texture_3d<f32>,
@@ -125,19 +144,20 @@ fn terrain_surface_shade(
         bumped,
         TERRAIN_NORMAL_STRENGTH * detail_fade,
     );
-    let turf = grass_turf(world.xz * TERRAIN_TURF_SCALE);
-    var stone = cliff_limestone(world, normal);
-    stone.tone = mix(
-        stone.tone,
-        marble_strata(noise_volume_a, noise_volume_b, noise_volume_c, noise_volume_d, world * TERRAIN_STRATA_SCALE),
-        TERRAIN_STRATA_MIX * detail_fade,
-    );
-    let look = blend_surfaces(
-        apply_palette(turf, land_palette),
-        apply_palette(stone, rock_palette),
-        rock_amount,
-    );
-    let climate_color = climate_albedo(climate_lut, climate_sampler, climate, world, normal);
+    var turf_look: SurfaceSample;
+    var stone_look: SurfaceSample;
+    if (rock_amount >= 0.99) {
+        stone_look = rock_look(noise_volume_a, noise_volume_b, noise_volume_c, noise_volume_d, world, normal, detail_fade, rock_palette);
+        turf_look = stone_look;
+    } else if (rock_amount <= 0.01) {
+        turf_look = apply_palette(grass_turf(world.xz * TERRAIN_TURF_SCALE), land_palette);
+        stone_look = turf_look;
+    } else {
+        turf_look = apply_palette(grass_turf(world.xz * TERRAIN_TURF_SCALE), land_palette);
+        stone_look = rock_look(noise_volume_a, noise_volume_b, noise_volume_c, noise_volume_d, world, normal, detail_fade, rock_palette);
+    }
+    let look = blend_surfaces(turf_look, stone_look, rock_amount);
+    let climate_color = climate_albedo(climate_lut, climate_sampler, climate, world, normal, detail_fade);
     let baked_colour = baked_surface_colour(
         surface_colour_x,
         surface_colour_y,

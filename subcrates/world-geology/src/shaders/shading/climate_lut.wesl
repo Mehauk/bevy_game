@@ -26,8 +26,8 @@ fn climate_blend_u(patch_noise: f32, rapid_noise: f32, normal_y: f32, slope_bias
     );
 }
 
-fn climate_u(climate: ClimateLut, ws: vec3<f32>, world_normal: vec3<f32>) -> f32 {
-    let patch_noise = fbm_2d(ws.xz * climate.noise_frequency, CLIMATE_NOISE_OCTAVES);
+fn climate_u(climate: ClimateLut, ws: vec3<f32>, world_normal: vec3<f32>, patch_fade: f32) -> f32 {
+    let patch_noise = fbm_2d(ws.xz * climate.noise_frequency, CLIMATE_NOISE_OCTAVES) * patch_fade;
     let rapid_noise = value_noise_2d(vec2<f32>(ws.y * CLIMATE_RAPID_Y_FREQUENCY, CLIMATE_RAPID_Y_SEED));
     return climate_blend_u(patch_noise, rapid_noise, world_normal.y, climate.slope_bias);
 }
@@ -38,8 +38,9 @@ fn climate_albedo(
     climate: ClimateLut,
     ws: vec3<f32>,
     world_normal: vec3<f32>,
+    patch_fade: f32,
 ) -> vec3<f32> {
-    let u = climate_u(climate, ws, world_normal);
+    let u = climate_u(climate, ws, world_normal, patch_fade);
     let v = climate_altitude(climate, ws.y);
     return textureSampleLevel(lut, lut_sampler, vec2<f32>(u, v), 0.0).rgb;
 }

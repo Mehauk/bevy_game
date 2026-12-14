@@ -4,10 +4,11 @@ use bevy::{
         render_resource::{
             BindGroup, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
             BindGroupLayoutEntry, BindingType, Buffer, BufferBindingType, BufferDescriptor,
-            BufferSize, BufferUsages, CachedComputePipelineId, CommandEncoderDescriptor,
-            ComputePassDescriptor, ComputePipeline, ComputePipelineDescriptor, PipelineCache,
-            ShaderStages, ShaderType, StorageTextureAccess, TextureFormat, TextureSampleType,
-            TextureViewDimension, encase::UniformBuffer,
+            BufferSize, BufferUsages, CachedComputePipelineId, CommandEncoder,
+            CommandEncoderDescriptor, ComputePass, ComputePassDescriptor, ComputePipeline,
+            ComputePipelineDescriptor, PipelineCache, ShaderStages, ShaderType,
+            StorageTextureAccess, TextureFormat, TextureSampleType, TextureViewDimension,
+            encase::UniformBuffer,
         },
         renderer::{RenderDevice, RenderQueue},
     },
@@ -205,4 +206,38 @@ pub fn dispatch_indirect(
 
 pub fn groups_for(extent: u32, workgroup: u32) -> u32 {
     extent.div_ceil(workgroup).max(1)
+}
+
+pub fn begin_encoder(device: &RenderDevice, label: &'static str) -> CommandEncoder {
+    device.create_command_encoder(&CommandEncoderDescriptor { label: Some(label) })
+}
+
+pub fn begin_pass<'a>(encoder: &'a mut CommandEncoder, label: &'static str) -> ComputePass<'a> {
+    encoder.begin_compute_pass(&ComputePassDescriptor {
+        label: Some(label),
+        timestamp_writes: None,
+    })
+}
+
+pub fn dispatch_into(
+    pass: &mut ComputePass,
+    pipeline: &ComputePipeline,
+    bind_group: &BindGroup,
+    groups: [u32; 3],
+) {
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, bind_group, &[]);
+    pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
+}
+
+pub fn dispatch_indirect_into(
+    pass: &mut ComputePass,
+    pipeline: &ComputePipeline,
+    bind_group: &BindGroup,
+    indirect: &Buffer,
+    offset: u64,
+) {
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, bind_group, &[]);
+    pass.dispatch_workgroups_indirect(indirect, offset);
 }

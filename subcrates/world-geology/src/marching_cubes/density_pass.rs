@@ -4,8 +4,8 @@ use bevy::{
     render::{
         render_resource::{
             BindGroupEntry, BindGroupLayoutDescriptor, BindingResource, Buffer,
-            CachedComputePipelineId, Extent3d, PipelineCache, ShaderType, TextureDimension,
-            TextureFormat, TextureUsages, TextureView,
+            CachedComputePipelineId, ComputePass, Extent3d, PipelineCache, ShaderType,
+            TextureDimension, TextureFormat, TextureUsages, TextureView,
         },
         renderer::{RenderDevice, RenderQueue},
     },
@@ -13,7 +13,7 @@ use bevy::{
 };
 
 use bevy_shader_kit::compute::{
-    bind_group, dispatch, encode_uniform, groups_for, queue_compute, sampled_2d, sampled_3d,
+    bind_group, dispatch_into, encode_uniform, groups_for, queue_compute, sampled_2d, sampled_3d,
     storage_3d, uniform, uniform_buffer,
 };
 use crate::marching_cubes::constants::{CORNERS_PADDED, MAX_FLAT_SPOTS};
@@ -207,7 +207,7 @@ impl DensityPass {
         &self,
         pipeline_cache: &PipelineCache,
         device: &RenderDevice,
-        queue: &RenderQueue,
+        pass: &mut ComputePass,
         inputs: &DensityInputs,
     ) -> bool {
         let Some(pipeline) = pipeline_cache.get_compute_pipeline(self.pipeline) else {
@@ -252,14 +252,7 @@ impl DensityPass {
             });
         }
         let group = bind_group(device, "build_densities", &layout, &entries);
-        dispatch(
-            device,
-            queue,
-            "build_densities",
-            pipeline,
-            &group,
-            density_groups(),
-        );
+        dispatch_into(pass, pipeline, &group, density_groups());
         true
     }
 }

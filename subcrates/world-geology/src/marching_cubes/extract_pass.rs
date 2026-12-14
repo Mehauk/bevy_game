@@ -3,7 +3,8 @@ use bevy::{
     render::{
         render_resource::{
             BindGroupEntry, BindGroupLayoutDescriptor, BindingResource, Buffer,
-            CachedComputePipelineId, PipelineCache, ShaderType, TextureFormat, TextureView,
+            CachedComputePipelineId, ComputePass, PipelineCache, ShaderType, TextureFormat,
+            TextureView,
         },
         renderer::{RenderDevice, RenderQueue},
     },
@@ -11,8 +12,9 @@ use bevy::{
 };
 
 use bevy_shader_kit::compute::{
-    bind_group, dispatch, dispatch_indirect, groups_for, queue_compute, sampled_2d, sampled_3d,
-    storage, storage_3d, storage_3d_read, storage_read, uniform,
+    begin_encoder, begin_pass, bind_group, dispatch_indirect_into, dispatch_into, groups_for,
+    queue_compute, sampled_2d, sampled_3d, storage, storage_3d, storage_3d_read, storage_read,
+    uniform,
 };
 use crate::marching_cubes::constants::CELLS_PER_AXIS;
 use crate::marching_cubes::density_pass::{
@@ -160,7 +162,7 @@ impl CellsPass {
         &self,
         pipeline_cache: &PipelineCache,
         device: &RenderDevice,
-        queue: &RenderQueue,
+        pass: &mut ComputePass,
         inputs: &CellsInputs,
     ) -> bool {
         let Some(pipeline) = pipeline_cache.get_compute_pipeline(self.pipeline) else {
@@ -198,14 +200,7 @@ impl CellsPass {
                 },
             ],
         );
-        dispatch(
-            device,
-            queue,
-            "mc_cells",
-            pipeline,
-            &group,
-            cells_groups(),
-        );
+        dispatch_into(pass, pipeline, &group, cells_groups());
         true
     }
 }
@@ -231,7 +226,7 @@ impl PrepPass {
         &self,
         pipeline_cache: &PipelineCache,
         device: &RenderDevice,
-        queue: &RenderQueue,
+        pass: &mut ComputePass,
         inputs: &PrepInputs,
     ) -> bool {
         let Some(pipeline) = pipeline_cache.get_compute_pipeline(self.pipeline) else {
@@ -253,7 +248,7 @@ impl PrepPass {
                 },
             ],
         );
-        dispatch(device, queue, "mc_prep_indirect", pipeline, &group, [1, 1, 1]);
+        dispatch_into(pass, pipeline, &group, [1, 1, 1]);
         true
     }
 }
@@ -279,7 +274,7 @@ impl VerticesPass {
         &self,
         pipeline_cache: &PipelineCache,
         device: &RenderDevice,
-        queue: &RenderQueue,
+        pass: &mut ComputePass,
         inputs: &VerticesInputs,
     ) -> bool {
         let Some(pipeline) = pipeline_cache.get_compute_pipeline(self.pipeline) else {
@@ -337,15 +332,7 @@ impl VerticesPass {
             });
         }
         let group = bind_group(device, "mc_vertices", &layout, &entries);
-        dispatch_indirect(
-            device,
-            queue,
-            "mc_vertices",
-            pipeline,
-            &group,
-            &inputs.scratch.counters,
-            DISPATCH_VERTS_BYTES,
-        );
+        dispatch_indirect_into(pass, pipeline, &group, &inputs.scratch.counters, DISPATCH_VERTS_BYTES);
         true
     }
 }
@@ -406,48 +393,53 @@ impl VoxelExtract {
             return false;
         }
         let density_vol = build.density.density_out;
-        self.density.run(pipeline_cache, device, queue, &build.density);
-        self.cells.run(
-            pipeline_cache,
-            device,
-            queue,
-            &CellsInputs {
-                density_vol,
-                vertex_ids: build.vertex_ids,
-                scratch: build.scratch,
-                uniforms: build.density.uniforms,
-            },
-        );
-        self.prep.run(
-            pipeline_cache,
-            device,
-            queue,
-            &PrepInputs {
-                scratch: build.scratch,
-                slot_args: &build.slot.args,
-            },
-        );
-        self.vertices.run(
-            pipeline_cache,
-            device,
-            queue,
-            &VerticesInputs {
-                density: &build.density,
-                scratch: build.scratch,
-                vertex_buffer: &build.slot.vertex_buffer,
-            },
-        );
-        self.indices.run(
-            pipeline_cache,
-            device,
-            queue,
-            &IndicesInputs {
-                scratch: build.scratch,
-                vertex_ids: build.vertex_ids,
-                index_buffer: &build.slot.index_buffer,
-                slot_args: &build.slot.args,
-            },
-        );
+        let mut encoder = begin_encoder(device, "voxel_build");
+        {
+            let mut pass = begin_pass(&mut encoder, "voxel_build");
+            self.density.run(pipeline_cache, device, &mut pass, &build.density);
+            self.cells.run(
+                pipeline_cache,
+                device,
+                &mut pass,
+                &CellsInputs {
+                    density_vol,
+                    vertex_ids: build.vertex_ids,
+                    scratch: build.scratch,
+                    uniforms: build.density.uniforms,
+                },
+            );
+            self.prep.run(
+                pipeline_cache,
+                device,
+                &mut pass,
+                &PrepInputs {
+                    scratch: build.scratch,
+                    slot_args: &build.slot.args,
+                },
+            );
+            self.vertices.run(
+                pipeline_cache,
+                device,
+                &mut pass,
+                &VerticesInputs {
+                    density: &build.density,
+                    scratch: build.scratch,
+                    vertex_buffer: &build.slot.vertex_buffer,
+                },
+            );
+            self.indices.run(
+                pipeline_cache,
+                device,
+                &mut pass,
+                &IndicesInputs {
+                    scratch: build.scratch,
+                    vertex_ids: build.vertex_ids,
+                    index_buffer: &build.slot.index_buffer,
+                    slot_args: &build.slot.args,
+                },
+            );
+        }
+        queue.submit([encoder.finish()]);
         true
     }
 }
@@ -473,7 +465,7 @@ impl IndicesPass {
         &self,
         pipeline_cache: &PipelineCache,
         device: &RenderDevice,
-        queue: &RenderQueue,
+        pass: &mut ComputePass,
         inputs: &IndicesInputs,
     ) -> bool {
         let Some(pipeline) = pipeline_cache.get_compute_pipeline(self.pipeline) else {
@@ -507,15 +499,7 @@ impl IndicesPass {
                 },
             ],
         );
-        dispatch_indirect(
-            device,
-            queue,
-            "mc_indices",
-            pipeline,
-            &group,
-            &inputs.scratch.counters,
-            DISPATCH_CELLS_BYTES,
-        );
+        dispatch_indirect_into(pass, pipeline, &group, &inputs.scratch.counters, DISPATCH_CELLS_BYTES);
         true
     }
 }

@@ -27,7 +27,7 @@ pub const TRANSITION_DIVISOR: u32 = 10;
 pub const VOXELS_PER_AXIS: u32 = 32;
 pub const MARGIN_VOXELS: u32 = 6;
 pub const CORNERS_PADDED: u32 = VOXELS_PER_AXIS + 2 * MARGIN_VOXELS + 1;
-pub const CELLS_PER_BLOCK: u32 = VOXELS_PER_AXIS + 1;
+pub const CELLS_PER_AXIS: u32 = VOXELS_PER_AXIS + 1;
 pub const MAX_POOL_BLOCKS: u32 = 300;
 pub const VOXEL_LOD_SCALES: [f32; 3] = [16.0, 32.0, 64.0];
 pub const MAX_FLAT_SPOTS: usize = 16;
@@ -136,7 +136,7 @@ mod tests {
     #[test]
     fn the_padded_corner_count_matches_the_margin_rule() {
         assert_eq!(CORNERS_PADDED, 45);
-        assert_eq!(CELLS_PER_BLOCK, 33);
+        assert_eq!(CELLS_PER_AXIS, 33);
     }
 
     #[test]

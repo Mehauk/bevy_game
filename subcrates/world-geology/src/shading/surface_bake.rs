@@ -11,7 +11,7 @@ use bevy_shader_kit::lerp;
 use crate::shading::triplanar::TRIPLANAR_BUMP_CENTER;
 use crate::world::control_map::mix64;
 
-pub const BAKED_TILE_TEXELS: u32 = 256;
+pub const BAKED_TILE_TEXELS: u32 = 512;
 pub const BAKED_TILE_METRES: f32 = 25.0;
 pub const BAKED_COLOUR_RANGE: f32 = 2.0;
 pub const BAKED_GRAIN_PERIOD: i32 = 8;
@@ -23,6 +23,11 @@ pub const BAKED_PATCH_GAIN: f32 = 0.16;
 pub const BAKED_STRATA_BANDS: f32 = 6.0;
 pub const BAKED_STRATA_WARP: f32 = 0.5;
 pub const BAKED_STRATA_GAIN: f32 = 0.3;
+pub const BAKED_FRACTURE_PERIOD: i32 = 4;
+pub const BAKED_FRACTURE_OCTAVES: u32 = 3;
+pub const BAKED_FRACTURE_SHARPNESS: f32 = 0.9;
+pub const BAKED_FRACTURE_COLOUR_GAIN: f32 = 0.18;
+pub const BAKED_FRACTURE_HEIGHT_GAIN: f32 = 0.4;
 pub const BAKED_BUMP_GAIN: f32 = 8.0;
 pub const BAKED_BUMP_GRAIN_WEIGHT: f32 = 0.6;
 pub const BAKED_BUMP_PATCH_WEIGHT: f32 = 0.4;
@@ -41,6 +46,7 @@ const AXIS_SALT: u64 = 0x2545_F491_4F6C_DD1D;
 const CHANNEL_SALT: u64 = 0x632B_E550_F70F_3511;
 const PATCH_SALT: u64 = 0x1B87_3593_31C2_45A7;
 const STRATA_SALT: u64 = 0x4A1B_3C2D_9E7F_5083;
+const FRACTURE_SALT: u64 = 0x77C8_1A5B_3E9D_6402;
 
 pub fn axis_seed(seed: u64, axis: u32) -> u64 {
     mix64(seed ^ (axis as u64).wrapping_mul(AXIS_SALT))
@@ -93,6 +99,18 @@ pub fn baked_strata(seed: u64, u: f32, v: f32) -> f32 {
     (TAU * (v * BAKED_STRATA_BANDS + warp)).sin()
 }
 
+fn fracture_ridge(seed: u64, u: f32, v: f32, period: i32, octaves: u32) -> f32 {
+    let line = 1.0 - tiled_fbm(seed, u, v, period, octaves).abs();
+    let gate = ((line - BAKED_FRACTURE_SHARPNESS) / (1.0 - BAKED_FRACTURE_SHARPNESS)).max(0.0);
+    gate * gate
+}
+
+pub fn baked_fractures(seed: u64, u: f32, v: f32) -> f32 {
+    let fine = fracture_ridge(seed, u, v, BAKED_FRACTURE_PERIOD, BAKED_FRACTURE_OCTAVES);
+    let coarse = fracture_ridge(seed ^ FRACTURE_SALT, u, v, BAKED_PATCH_PERIOD, BAKED_PATCH_OCTAVES);
+    fine.max(coarse)
+}
+
 pub fn baked_colour(seed: u64, u: f32, v: f32, channel: u32, banded: bool) -> f32 {
     let salt = seed ^ (channel as u64).wrapping_mul(CHANNEL_SALT);
     let grain = tiled_fbm(salt, u, v, BAKED_GRAIN_PERIOD, BAKED_GRAIN_OCTAVES) * BAKED_GRAIN_GAIN;
@@ -107,7 +125,7 @@ pub fn baked_colour(seed: u64, u: f32, v: f32, channel: u32, banded: bool) -> f3
     if banded {
         value += baked_strata(salt ^ STRATA_SALT, u, v) * BAKED_STRATA_GAIN;
     }
-    value
+    value - baked_fractures(seed, u, v) * BAKED_FRACTURE_COLOUR_GAIN
 }
 
 pub fn baked_height(seed: u64, u: f32, v: f32, banded: bool) -> f32 {
@@ -124,7 +142,7 @@ pub fn baked_height(seed: u64, u: f32, v: f32, banded: bool) -> f32 {
     if banded {
         height += baked_strata(seed ^ STRATA_SALT, u, v) * BAKED_STRATA_GAIN;
     }
-    height
+    height - baked_fractures(seed, u, v) * BAKED_FRACTURE_HEIGHT_GAIN
 }
 
 fn texel_centre(texel: u32) -> f32 {
@@ -190,20 +208,62 @@ pub fn baked_bump_texel(heights: &[f32], column: u32, row: u32) -> [u8; 2] {
     ]
 }
 
-fn baked_image(bytes: Vec<u8>, format: TextureFormat) -> Image {
+pub fn mip_bytes(side: u32, channels: usize) -> usize {
+    (0..=side.ilog2())
+        .map(|level| (side >> level) as usize)
+        .map(|size| size * size * channels)
+        .sum()
+}
+
+fn box_filtered(previous: &[u8], size: usize, channels: usize) -> Vec<u8> {
+    let half = size / 2;
+    let mut next = vec![0u8; half * half * channels];
+    let at = |row: usize, column: usize, channel: usize| {
+        previous[(row * size + column) * channels + channel] as u16
+    };
+    for row in 0..half {
+        for column in 0..half {
+            for channel in 0..channels {
+                let sum = at(row * 2, column * 2, channel)
+                    + at(row * 2, column * 2 + 1, channel)
+                    + at(row * 2 + 1, column * 2, channel)
+                    + at(row * 2 + 1, column * 2 + 1, channel);
+                next[(row * half + column) * channels + channel] = ((sum + 2) / 4) as u8;
+            }
+        }
+    }
+    next
+}
+
+fn mip_chain(bytes: &[u8], side: u32, channels: usize) -> Vec<u8> {
+    let mut chain = Vec::with_capacity(mip_bytes(side, channels));
+    chain.extend_from_slice(bytes);
+    let mut previous = bytes.to_vec();
+    let mut size = side as usize;
+    while size > 1 {
+        let next = box_filtered(&previous, size, channels);
+        chain.extend_from_slice(&next);
+        previous = next;
+        size /= 2;
+    }
+    chain
+}
+
+fn baked_image(bytes: Vec<u8>, format: TextureFormat, channels: usize) -> Image {
     let side = BAKED_TILE_TEXELS;
-    let mut image = Image::new(
+    let mut image = Image::new_uninit(
         Extent3d {
             width: side,
             height: side,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        bytes,
         format,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     );
+    image.texture_descriptor.mip_level_count = 1 + side.ilog2();
     image.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING;
+    image.data = Some(mip_chain(&bytes, side, channels));
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
         address_mode_v: ImageAddressMode::Repeat,
@@ -223,7 +283,7 @@ pub fn baked_colour_image(seed: u64, banded: bool) -> Image {
             bytes.extend_from_slice(&baked_colour_texel(seed, column as u32, row as u32, banded));
         }
     }
-    baked_image(bytes, TextureFormat::Rgba8Unorm)
+    baked_image(bytes, TextureFormat::Rgba8Unorm, 4)
 }
 
 pub fn baked_bump_image(seed: u64, banded: bool) -> Image {
@@ -235,7 +295,7 @@ pub fn baked_bump_image(seed: u64, banded: bool) -> Image {
             bytes.extend_from_slice(&baked_bump_texel(&heights, column as u32, row as u32));
         }
     }
-    baked_image(bytes, TextureFormat::Rg8Unorm)
+    baked_image(bytes, TextureFormat::Rg8Unorm, 2)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -429,10 +489,10 @@ mod tests {
     fn the_tiles_are_filterable_and_repeat() {
         let image = baked_colour_image(SEED, true);
         assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8Unorm);
-        assert_eq!(byte_len(&image), (BAKED_TILE_TEXELS * BAKED_TILE_TEXELS * 4) as usize);
+        assert_eq!(byte_len(&image), mip_bytes(BAKED_TILE_TEXELS, 4));
         let bump = baked_bump_image(SEED, true);
         assert_eq!(bump.texture_descriptor.format, TextureFormat::Rg8Unorm);
-        assert_eq!(byte_len(&bump), (BAKED_TILE_TEXELS * BAKED_TILE_TEXELS * 2) as usize);
+        assert_eq!(byte_len(&bump), mip_bytes(BAKED_TILE_TEXELS, 2));
         for image in [image, bump] {
             let ImageSampler::Descriptor(descriptor) = &image.sampler else {
                 panic!("the baked tiles must carry their own sampler");
@@ -442,6 +502,49 @@ mod tests {
             assert_eq!(descriptor.mag_filter, ImageFilterMode::Linear);
             assert_eq!(descriptor.min_filter, ImageFilterMode::Linear);
         }
+    }
+
+    #[test]
+    fn the_tiles_carry_a_full_box_filtered_mip_chain() {
+        let image = baked_colour_image(SEED, true);
+        assert_eq!(
+            image.texture_descriptor.mip_level_count,
+            1 + BAKED_TILE_TEXELS.ilog2()
+        );
+        let data = image.data.as_deref().expect("the chain is materialized");
+        assert_eq!(data.len(), mip_bytes(BAKED_TILE_TEXELS, 4));
+        let side = BAKED_TILE_TEXELS as usize;
+        let mip_one = side * side * 4;
+        let average = |channel: usize| {
+            let sum = data[channel] as u16
+                + data[4 + channel] as u16
+                + data[side * 4 + channel] as u16
+                + data[side * 4 + 4 + channel] as u16;
+            ((sum + 2) / 4) as u8
+        };
+        for channel in 0..4 {
+            assert_eq!(data[mip_one + channel], average(channel));
+        }
+    }
+
+    #[test]
+    fn the_fractures_carve_thin_dark_lines() {
+        let mut cracked = 0;
+        let mut total = 0.0f64;
+        let samples = 64;
+        for row in 0..samples {
+            for column in 0..samples {
+                let crack = baked_fractures(SEED, column as f32 / samples as f32, row as f32 / samples as f32);
+                assert!((0.0..=1.0).contains(&crack));
+                if crack > 0.5 {
+                    cracked += 1;
+                }
+                total += crack as f64;
+            }
+        }
+        let mean = total / (samples * samples) as f64;
+        assert!(mean < 0.2, "cracks must stay thin lines, not a wash: mean {mean}");
+        assert!(cracked > 0, "a tile with no fractures has no cracks");
     }
 
     #[test]

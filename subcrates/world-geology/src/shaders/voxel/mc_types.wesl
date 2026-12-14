@@ -88,7 +88,7 @@ struct DensityParams {
     cave_threshold: f32,
     seed: u32,
     flat_spot_count: u32,
-    pad: vec2<f32>,
+    viewer_xz: vec2<f32>,
 }
 
 struct IndirectArgs {

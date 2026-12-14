@@ -11,11 +11,13 @@ use bevy::{
 };
 
 use bevy_shader_kit::compute::{
-    bind_group, dispatch, dispatch_indirect, encode_uniform, groups_for, queue_compute, sampled_2d,
-    sampled_3d, storage, storage_3d, storage_3d_read, storage_read, uniform, uniform_buffer,
+    bind_group, dispatch, dispatch_indirect, groups_for, queue_compute, sampled_2d, sampled_3d,
+    storage, storage_3d, storage_3d_read, storage_read, uniform,
 };
 use crate::marching_cubes::constants::CELLS_PER_AXIS;
-use crate::marching_cubes::density_pass::{DensityFields, DensityInputs, DensityPass, FlatSpotArray};
+use crate::marching_cubes::density_pass::{
+    BuildUniforms, DensityFields, DensityInputs, DensityPass, FlatSpotArray,
+};
 use crate::marching_cubes::pool::{
     DISPATCH_CELLS_BYTES, DISPATCH_VERTS_BYTES, NONEMPTY_CELLS_BYTES, SLOT_INDEX_BUFFER_BYTES,
     SLOT_VERTEX_BUFFER_BYTES, SlotBuffers, VERT_REQUEST_BYTES, VoxelScratch, COUNTER_BYTES,
@@ -100,7 +102,7 @@ pub struct CellsInputs<'a> {
     pub density_vol: &'a TextureView,
     pub vertex_ids: &'a TextureView,
     pub scratch: &'a VoxelScratch,
-    pub block: VoxelBlockUniform,
+    pub uniforms: &'a BuildUniforms,
 }
 
 pub struct PrepInputs<'a> {
@@ -165,12 +167,6 @@ impl CellsPass {
             return false;
         };
         let layout = pipeline_cache.get_bind_group_layout(&cells_layout());
-        let block = uniform_buffer(
-            device,
-            queue,
-            "mc_cells_block",
-            &encode_uniform(&inputs.block),
-        );
         let group = bind_group(
             device,
             "mc_cells",
@@ -198,7 +194,7 @@ impl CellsPass {
                 },
                 BindGroupEntry {
                     binding: 5,
-                    resource: block.as_entire_binding(),
+                    resource: inputs.uniforms.block(),
                 },
             ],
         );
@@ -291,30 +287,7 @@ impl VerticesPass {
         };
         let layout = pipeline_cache.get_bind_group_layout(&vertices_layout());
         let density = inputs.density;
-        let block = uniform_buffer(
-            device,
-            queue,
-            "mc_vertices_block",
-            &encode_uniform(&density.block),
-        );
-        let fields = uniform_buffer(
-            device,
-            queue,
-            "mc_vertices_fields",
-            &encode_uniform(&density.fields),
-        );
-        let params = uniform_buffer(
-            device,
-            queue,
-            "mc_vertices_params",
-            &encode_uniform(&density.params),
-        );
-        let spots = uniform_buffer(
-            device,
-            queue,
-            "mc_vertices_spots",
-            &encode_uniform(&density.flat_spots),
-        );
+        let uniforms = density.uniforms;
         let mut entries = vec![
             BindGroupEntry {
                 binding: 0,
@@ -330,7 +303,7 @@ impl VerticesPass {
             },
             BindGroupEntry {
                 binding: 3,
-                resource: block.as_entire_binding(),
+                resource: uniforms.block(),
             },
             BindGroupEntry {
                 binding: 4,
@@ -346,15 +319,15 @@ impl VerticesPass {
             },
             BindGroupEntry {
                 binding: 11,
-                resource: fields.as_entire_binding(),
+                resource: uniforms.fields(),
             },
             BindGroupEntry {
                 binding: 12,
-                resource: params.as_entire_binding(),
+                resource: uniforms.params(),
             },
             BindGroupEntry {
                 binding: 13,
-                resource: spots.as_entire_binding(),
+                resource: uniforms.flat_spots(),
             },
         ];
         for (slot, volume) in density.noise_volumes.iter().enumerate() {
@@ -432,7 +405,6 @@ impl VoxelExtract {
         if !self.is_ready(pipeline_cache) {
             return false;
         }
-        let block = build.density.block;
         let density_vol = build.density.density_out;
         self.density.run(pipeline_cache, device, queue, &build.density);
         self.cells.run(
@@ -443,7 +415,7 @@ impl VoxelExtract {
                 density_vol,
                 vertex_ids: build.vertex_ids,
                 scratch: build.scratch,
-                block,
+                uniforms: build.density.uniforms,
             },
         );
         self.prep.run(
@@ -551,7 +523,8 @@ impl IndicesPass {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::marching_cubes::constants::CELLS_PER_AXIS;
+    use crate::marching_cubes::ao::AO_SHORT_STEP_VOXELS;
+    use crate::marching_cubes::constants::{CELLS_PER_AXIS, MAX_TRIANGLES_PER_CELL};
     use crate::marching_cubes::pool::THREADS_PER_WORKGROUP;
     use crate::wesl_probe::{
         AO, MC_CELLS, MC_INDICES, MC_PREP_INDIRECT, MC_VERTICES, bindings,
@@ -667,10 +640,21 @@ mod tests {
     }
 
     #[test]
-    fn a_capped_edge_marks_its_vertex_unusable_instead_of_reusing_the_last_block() {
+    fn a_capped_edge_gives_back_its_reservation_instead_of_drawing_vertex_zero() {
         assert!(MC_CELLS.contains("vec4<u32>(NO_VERTEX_ID"));
-        assert!(MC_INDICES.contains("== NO_VERTEX_ID"));
-        assert!(MC_INDICES.contains("indices[at] = 0u;"));
+        assert!(MC_INDICES.contains("!= NO_VERTEX_ID"));
+        assert!(
+            !MC_INDICES.contains("indices[at] = 0u;"),
+            "a degenerate triangle still spends the indices it reserved"
+        );
+        assert!(MC_INDICES.contains("wanted = wanted + 3u;"));
+    }
+
+    #[test]
+    fn the_index_pass_stages_every_corner_the_tables_can_ask_for() {
+        assert!(MC_INDICES.contains(&format!(
+            "const MAX_POLYS_PER_CELL: u32 = {MAX_TRIANGLES_PER_CELL}u;"
+        )));
     }
 
     #[test]
@@ -680,6 +664,10 @@ mod tests {
         assert!(AO.contains("const AO_LONG_SAMPLES: u32 = 4u;"));
         assert!(AO.contains("const AO_SHORT_FUZZ: f32 = 8.0;"));
         assert!(AO.contains("const AO_LONG_FUZZ: f32 = 0.5;"));
+        assert!(AO.contains(&format!(
+            "const AO_SHORT_STEP_VOXELS: f32 = {AO_SHORT_STEP_VOXELS};"
+        )));
+        assert!(AO.contains("origin + dir * (f32(step) * AO_SHORT_STEP_VOXELS)"));
         assert!(AO.contains("let dir = mc_ray_dir(ray);"));
         assert!(
             !AO.contains("mc_ray_dir(ray) + normal"),
@@ -700,7 +688,7 @@ mod tests {
         assert!(AO.contains("density_light("));
         assert!(AO.contains("density_flattened("));
         assert!(AO.contains("density_erosion_bias(block.lod"));
-        assert!(AO.contains("AO_LONG_STEP_METRES * f32(step)"));
+        assert!(AO.contains("f32(MARGIN_VOXELS) + AO_LONG_STEP_METRES * f32(step)"));
         assert!(
             AO.contains("voxel_world_pos_f(block, origin + dir * reach)"),
             "the metre budget is spent in voxels, so the far sample must be scaled back to world metres"

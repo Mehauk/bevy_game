@@ -312,6 +312,10 @@ impl VoxelPool {
         self.occupied.get(&key).copied()
     }
 
+    pub fn holds(&self, key: BlockKey) -> bool {
+        self.occupied.contains_key(&key) || self.empty.contains(&key)
+    }
+
     pub fn index_count(&self, slot: usize) -> u32 {
         self.slots[slot].index_count
     }

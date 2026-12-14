@@ -17,8 +17,8 @@ pub use surface_bake::{
     BAKED_GRAIN_OCTAVES, BAKED_GRAIN_PERIOD, BAKED_PATCH_OCTAVES, BAKED_PATCH_PERIOD,
     BAKED_SAMPLER_BINDING, BAKED_STRATA_BANDS, BAKED_TILE_METRES, BAKED_TILE_TEXELS,
     BakedSurfaces, bake_surface_tiles, baked_bump_image, baked_colour_image, baked_colour_texel,
-    baked_height, baked_heights, baked_strata, baked_bump_texel, decode_bump, decode_colour,
-    tiled_fbm, tiled_value_noise,
+    baked_fractures, baked_height, baked_heights, baked_strata, baked_bump_texel, decode_bump,
+    decode_colour, mip_bytes, tiled_fbm, tiled_value_noise,
 };
 pub use triplanar::{
     TRIPLANAR_BUMP_CENTER, TRIPLANAR_TIGHT_FLOOR, TRIPLANAR_TIGHT_SHARPNESS, TriplanarBump,

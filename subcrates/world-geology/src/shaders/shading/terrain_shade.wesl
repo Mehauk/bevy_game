@@ -15,15 +15,15 @@ const TERRAIN_STRATA_SCALE: f32 = 0.02;
 const TERRAIN_NORMAL_STRENGTH: f32 = 0.22;
 const TERRAIN_ROCK_SLOPE_LOW: f32 = 0.18;
 const TERRAIN_ROCK_SLOPE_HIGH: f32 = 0.55;
-const TERRAIN_SOIL_MIX: f32 = 0.5;
-const TERRAIN_ROCK_MIX: f32 = 0.85;
+const TERRAIN_SOIL_MIX: f32 = 0.6;
+const TERRAIN_ROCK_MIX: f32 = 0.95;
 const TERRAIN_TURF_SCALE: f32 = 2.0;
 const TERRAIN_STRATA_MIX: f32 = 0.35;
 const TERRAIN_AO_STRENGTH: f32 = 0.6;
 const TERRAIN_DETAIL_NEAR: f32 = 120.0;
 const TERRAIN_DETAIL_FAR: f32 = 900.0;
 const TERRAIN_BAKED_COLOUR_RANGE: f32 = 2.0;
-const TERRAIN_BAKED_COLOUR_MIX: f32 = 0.6;
+const TERRAIN_BAKED_COLOUR_MIX: f32 = 0.75;
 const TERRAIN_BAKED_BUMP_MIX: f32 = 0.5;
 
 fn terrain_detail_fade(distance: f32) -> f32 {
@@ -42,7 +42,7 @@ fn baked_colour_along(
     surface_sampler: sampler,
     uv: vec2<f32>,
 ) -> vec3<f32> {
-    return textureSampleLevel(map, surface_sampler, uv, 0.0).rgb * TERRAIN_BAKED_COLOUR_RANGE;
+    return textureSample(map, surface_sampler, uv).rgb * TERRAIN_BAKED_COLOUR_RANGE;
 }
 
 fn baked_bump_along(
@@ -50,7 +50,7 @@ fn baked_bump_along(
     surface_sampler: sampler,
     uv: vec2<f32>,
 ) -> vec2<f32> {
-    return textureSampleLevel(map, surface_sampler, uv, 0.0).rg - vec2<f32>(TRIPLANAR_BUMP_CENTER);
+    return textureSample(map, surface_sampler, uv).rg - vec2<f32>(TRIPLANAR_BUMP_CENTER);
 }
 
 fn baked_surface_colour(

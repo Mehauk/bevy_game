@@ -1,16 +1,17 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use bevy::camera::primitives::{Aabb, Frustum};
 use bevy::camera::visibility::{NoAutoAabb, NoFrustumCulling};
 use bevy::prelude::*;
 use bevy::render::batching::NoAutomaticBatching;
+use bevy::render::render_resource::Face;
 use crate::ClimateLut;
 use crate::marching_cubes::{
-    Acquire, BlockKey, CAVE_THRESHOLD, DensityFields, DensityParams, FlatSpotArray, FlatSpotZone,
-    MAX_FLAT_SPOTS, MAX_POOL_BLOCKS, VoxelBuildQueue, VoxelDensitySource, VoxelMaterial,
-    VoxelMaterialExt, VoxelPool, VoxelRenderParams, VoxelSlotDraw, lod_block_metres,
-    lod_voxel_metres, voxel_dummy_mesh,
+    Acquire, BlockKey, CAVE_THRESHOLD, DETAIL_AMPLITUDE, DensityFields, DensityParams,
+    FlatSpotArray, FlatSpotZone, MAX_FLAT_SPOTS, MAX_POOL_BLOCKS, VoxelBuildQueue,
+    VoxelDensitySource, VoxelMaterial, VoxelMaterialExt, VoxelPool, VoxelRenderParams,
+    VoxelSlotDraw, detail_fade, lod_block_metres, lod_voxel_metres, voxel_dummy_mesh,
 };
 use bevy_shader_kit::{WorldField, WorldGridSpec, f16_value};
 use crate::TerrainPalettes;
@@ -24,10 +25,11 @@ use crate::{
 pub const CROSSFADE_SECONDS: f32 = 0.35;
 pub const LOD_BANDS: [f32; 3] = [48.0, 112.0, 256.0];
 pub const MAX_DESIRED_BLOCKS: usize = 256;
-pub const SURFACE_DETAIL_REACH: f32 = 2.0;
+pub const SURFACE_DETAIL_REACH: f32 = DETAIL_AMPLITUDE;
 pub const CAVE_CARVE_REACH: f32 = 8.0;
 pub const SURFACE_MARGIN_METRES: f32 = SURFACE_DETAIL_REACH + CAVE_CARVE_REACH;
 pub const POOL_PRUNE_INTERVAL: u64 = 32;
+pub const DETAIL_REBUILD_DELTA: f32 = 0.25;
 
 pub fn block_metres(lod: u32) -> f32 {
     lod_block_metres(lod as usize)
@@ -86,6 +88,13 @@ pub fn pool_keep_reach() -> f32 {
 
 pub fn distance_to(key: BlockKey, viewer: Vec3) -> f32 {
     key_center(key).distance(viewer)
+}
+
+pub fn detail_fade_for(key: BlockKey, viewer: Vec3) -> f32 {
+    let centre = key_center(key);
+    detail_fade(
+        Vec2::new(centre.x, centre.z).distance(Vec2::new(viewer.x, viewer.z)),
+    )
 }
 
 pub fn covers(replaced: BlockKey, replacement: BlockKey) -> bool {
@@ -312,7 +321,9 @@ pub struct VoxelStreamer {
     pub desired: Vec<BlockKey>,
     pub to_build: Vec<BlockKey>,
     pub crossfades: Vec<Crossfade>,
+    pub rebuilds: Vec<BlockKey>,
     pub reported: u64,
+    detail_born: HashMap<BlockKey, f32>,
     frame: u64,
 }
 
@@ -321,10 +332,22 @@ impl VoxelStreamer {
         self.frame += 1;
         self.pool.begin_frame(self.frame);
         for candidate in candidates {
+            let fade = detail_fade_for(candidate.key, viewer);
+            let drift = self
+                .detail_born
+                .get(&candidate.key)
+                .is_some_and(|born| (fade - born).abs() > DETAIL_REBUILD_DELTA);
+            if drift && self.pool.slot_of(candidate.key).is_none() {
+                self.pool.release(candidate.key);
+            }
             let fresh = matches!(self.pool.acquire(candidate.key), Acquire::New(_));
             let pending = self.to_build.contains(&candidate.key);
-            if fresh && !pending {
+            if (fresh || drift) && !pending {
                 self.to_build.push(candidate.key);
+                self.detail_born.insert(candidate.key, fade);
+                if drift {
+                    self.rebuilds.push(candidate.key);
+                }
             }
         }
         let arrived: Vec<BlockKey> = candidates.iter().map(|candidate| candidate.key).collect();
@@ -375,6 +398,8 @@ impl VoxelStreamer {
             let keep = pool_keep_reach();
             self.pool
                 .forget_invisible(|key| distance_to(key, viewer) <= keep);
+            let pool = &self.pool;
+            self.detail_born.retain(|key, _| pool.holds(*key));
         }
     }
 
@@ -387,16 +412,17 @@ impl VoxelStreamer {
         self.crossfades.retain(|fade| !fade.finished());
     }
 
-    pub fn note_index_count(&mut self, key: BlockKey, index_count: u32) {
+    pub fn note_index_count(&mut self, key: BlockKey, slot: usize, index_count: u32) {
         self.reported += 1;
         self.to_build.retain(|pending| *pending != key);
+        if self.pool.slot_of(key) != Some(slot) {
+            return;
+        }
         if index_count == 0 {
             self.pool.mark_empty(key);
             return;
         }
-        if let Some(slot) = self.pool.slot_of(key) {
-            self.pool.record_index_count(slot, index_count);
-        }
+        self.pool.record_index_count(slot, index_count);
     }
 
     pub fn fade_for(&self, key: BlockKey) -> Option<f32> {
@@ -408,6 +434,8 @@ impl VoxelStreamer {
         self.desired.clear();
         self.to_build.clear();
         self.crossfades.clear();
+        self.rebuilds.clear();
+        self.detail_born.clear();
     }
 }
 
@@ -471,7 +499,17 @@ pub fn density_params(config: &SkyrimWorldConfig) -> DensityParams {
         cave_threshold: CAVE_THRESHOLD,
         seed: config.seeds.control as u32,
         flat_spot_count: config.flat_spots.len().min(MAX_FLAT_SPOTS) as u32,
-        pad: Vec2::ZERO,
+        viewer_xz: Vec2::ZERO,
+    }
+}
+
+pub fn sync_density_viewer(
+    viewer: Res<GeologyViewer>,
+    mut source: ResMut<VoxelDensitySource>,
+) {
+    let at = viewer.ground_xz();
+    if source.params.viewer_xz != at {
+        source.params.viewer_xz = at;
     }
 }
 
@@ -494,7 +532,10 @@ pub fn density_source(world: &MacroWorld, config: &SkyrimWorldConfig) -> VoxelDe
     }
 }
 
-pub fn queue_voxel_builds(streamer: Res<VoxelStreamer>, mut queue: ResMut<VoxelBuildQueue>) {
+pub fn queue_voxel_builds(
+    mut streamer: ResMut<VoxelStreamer>,
+    mut queue: ResMut<VoxelBuildQueue>,
+) {
     queue.publish(
         streamer
             .to_build
@@ -502,14 +543,15 @@ pub fn queue_voxel_builds(streamer: Res<VoxelStreamer>, mut queue: ResMut<VoxelB
             .filter_map(|key| streamer.pool.slot_of(*key).map(|slot| (*key, slot)))
             .collect(),
     );
+    queue.rebuilds = std::mem::take(&mut streamer.rebuilds);
 }
 
 pub fn apply_voxel_index_counts(
     mut queue: ResMut<VoxelBuildQueue>,
     mut streamer: ResMut<VoxelStreamer>,
 ) {
-    for (key, _, index_count) in queue.take_counts() {
-        streamer.note_index_count(key, index_count);
+    for (key, slot, index_count) in queue.take_counts() {
+        streamer.note_index_count(key, slot, index_count);
     }
 }
 
@@ -585,7 +627,7 @@ impl VoxelDrawRig {
         }
         let handle = materials.add(VoxelMaterial {
             base: StandardMaterial {
-                cull_mode: None,
+                cull_mode: Some(Face::Back),
                 ..default()
             },
             extension: self.shared.clone(),
@@ -973,7 +1015,8 @@ mod tests {
         assert_eq!(streamer.pool.occupied_slots(), blocks.len());
         streamer.plan(Vec3::ZERO, &blocks);
         assert_eq!(streamer.to_build.len(), blocks.len());
-        streamer.note_index_count(blocks[0].key, 12);
+        let slot = streamer.pool.slot_of(blocks[0].key).expect("a held slot");
+        streamer.note_index_count(blocks[0].key, slot, 12);
         assert_eq!(streamer.to_build.len(), blocks.len() - 1);
         streamer.plan(Vec3::ZERO, &blocks[..2]);
         assert_eq!(streamer.desired.len(), 2);
@@ -981,6 +1024,70 @@ mod tests {
             streamer.pool.occupied_slots(),
             blocks.len(),
             "a block that left the wanted set keeps its slot for the next pan back"
+        );
+    }
+
+    #[test]
+    fn the_detail_fade_holds_near_and_clears_at_the_boundary() {
+        let key = key_at(Vec3::new(200.0, 0.0, 0.0), 2);
+        assert!(detail_fade_for(key, key_center(key)) > 0.99);
+        assert!(detail_fade_for(key, key_center(key) + Vec3::new(300.0, 0.0, 0.0)) < 0.01);
+    }
+
+    #[test]
+    fn a_block_rebuilds_when_the_detail_fade_drifts() {
+        let key = key_at(Vec3::new(200.0, 0.0, 0.0), 2);
+        let far = Vec3::ZERO;
+        let near = Vec3::new(160.0, 0.0, 0.0);
+        let mut streamer = VoxelStreamer::default();
+        streamer.plan(far, &[Candidate {
+            key,
+            distance: distance_to(key, far),
+        }]);
+        let slot = streamer.pool.slot_of(key).expect("a held slot");
+        streamer.note_index_count(key, slot, 12);
+        assert!(streamer.to_build.is_empty());
+        streamer.plan(near, &[Candidate {
+            key,
+            distance: distance_to(key, near),
+        }]);
+        assert!(
+            streamer.to_build.contains(&key),
+            "a block whose detail faded in must rebuild"
+        );
+        assert!(streamer.rebuilds.contains(&key));
+    }
+
+    #[test]
+    fn a_stable_viewer_does_not_rebuild_its_blocks() {
+        let key = key_at(Vec3::new(200.0, 0.0, 0.0), 2);
+        let mut streamer = VoxelStreamer::default();
+        streamer.plan(Vec3::ZERO, &[Candidate {
+            key,
+            distance: distance_to(key, Vec3::ZERO),
+        }]);
+        let slot = streamer.pool.slot_of(key).expect("a held slot");
+        streamer.note_index_count(key, slot, 12);
+        streamer.plan(Vec3::ZERO, &[Candidate {
+            key,
+            distance: distance_to(key, Vec3::ZERO),
+        }]);
+        assert!(streamer.to_build.is_empty());
+        assert!(streamer.rebuilds.is_empty());
+    }
+
+    #[test]
+    fn the_density_params_track_the_viewer() {
+        let mut app = App::new();
+        app.insert_resource(GeologyViewer {
+            position: Vec3::new(250.0, 320.0, -2350.0),
+        })
+        .init_resource::<VoxelDensitySource>();
+        let sync = app.world_mut().register_system(sync_density_viewer);
+        app.world_mut().run_system(sync).unwrap();
+        assert_eq!(
+            app.world().resource::<VoxelDensitySource>().params.viewer_xz,
+            Vec2::new(250.0, -2350.0)
         );
     }
 
@@ -1041,7 +1148,8 @@ mod tests {
         let blocks = candidates_around(Vec3::ZERO, &sampler_with(1.0), &flat_ground, &always_visible, 3);
         let mut streamer = VoxelStreamer::default();
         streamer.plan(Vec3::ZERO, &blocks);
-        streamer.note_index_count(blocks[0].key, 0);
+        let slot = streamer.pool.slot_of(blocks[0].key).expect("a held slot");
+        streamer.note_index_count(blocks[0].key, slot, 0);
         let mut app = App::new();
         app.insert_resource(streamer)
             .init_resource::<VoxelBuildQueue>()
@@ -1108,13 +1216,31 @@ mod tests {
         let mut streamer = VoxelStreamer::default();
         streamer.plan(Vec3::ZERO, &blocks);
         let key = blocks[0].key;
-        assert!(streamer.pool.slot_of(key).is_some());
-        streamer.note_index_count(key, 0);
+        let slot = streamer.pool.slot_of(key).expect("a held slot");
+        streamer.note_index_count(key, slot, 0);
         assert!(streamer.pool.slot_of(key).is_none());
         assert!(streamer.pool.is_known_empty(key));
-        streamer.note_index_count(blocks[1].key, 12);
-        let slot = streamer.pool.slot_of(blocks[1].key).expect("a held slot");
+        let other = streamer.pool.slot_of(blocks[1].key).expect("a held slot");
+        streamer.note_index_count(blocks[1].key, other, 12);
+        assert_eq!(streamer.pool.index_count(other), 12);
+    }
+
+    #[test]
+    fn a_report_for_a_stale_slot_records_nothing() {
+        let blocks = candidates_around(Vec3::ZERO, &sampler_with(1.0), &flat_ground, &always_visible, 2);
+        let mut streamer = VoxelStreamer::default();
+        streamer.plan(Vec3::ZERO, &blocks);
+        let key = blocks[0].key;
+        let slot = streamer.pool.slot_of(key).expect("a held slot");
+        streamer.note_index_count(key, slot + 1, 12);
+        assert_eq!(streamer.pool.index_count(slot), 0, "a stale slot must not record");
+        streamer.note_index_count(key, slot, 12);
         assert_eq!(streamer.pool.index_count(slot), 12);
+        streamer.note_index_count(key, slot + 1, 0);
+        assert!(
+            streamer.pool.slot_of(key).is_some(),
+            "a stale empty report must not free the slot"
+        );
     }
 
     #[test]
@@ -1135,7 +1261,8 @@ mod tests {
         assert_eq!(streamer.crossfades.len(), 1);
         assert_eq!(streamer.crossfades[0].outgoing, key_at(at, 0));
         assert_eq!(streamer.crossfades[0].incoming, vec![key_at(at, 2)]);
-        streamer.note_index_count(key_at(at, 2), 12);
+        let slot = streamer.pool.slot_of(key_at(at, 2)).expect("a held slot");
+        streamer.note_index_count(key_at(at, 2), slot, 12);
         assert_eq!(streamer.fade_for(key_at(at, 0)), Some(1.0));
         assert_eq!(
             streamer.fade_for(key_at(at, 2)),
@@ -1168,7 +1295,8 @@ mod tests {
         assert_eq!(streamer.crossfades[0].outgoing, key_at(at, 2));
         assert_eq!(streamer.fade_for(key_at(at, 2)), Some(1.0));
         assert_eq!(streamer.fade_for(key_at(at, 0)), Some(0.0));
-        streamer.note_index_count(key_at(at, 0), 12);
+        let slot = streamer.pool.slot_of(key_at(at, 0)).expect("a held slot");
+        streamer.note_index_count(key_at(at, 0), slot, 12);
         streamer.advance(CROSSFADE_SECONDS * 0.5);
         assert!((streamer.fade_for(key_at(at, 0)).unwrap() - 0.5).abs() < 0.01);
         assert_eq!(streamer.fade_for(key_at(at, 2)), Some(1.0));
@@ -1199,7 +1327,8 @@ mod tests {
             Some(1.0),
             "the fade waits while the replacement has no triangles"
         );
-        streamer.note_index_count(key_at(at, 2), 12);
+        let slot = streamer.pool.slot_of(key_at(at, 2)).expect("a held slot");
+        streamer.note_index_count(key_at(at, 2), slot, 12);
         streamer.advance(CROSSFADE_SECONDS);
         streamer.plan(at, &coarse);
         assert!(streamer.crossfades.is_empty());
@@ -1217,7 +1346,8 @@ mod tests {
         );
         let mut streamer = VoxelStreamer::default();
         streamer.plan(Vec3::ZERO, &blocks);
-        streamer.note_index_count(blocks[0].key, 12);
+        let slot = streamer.pool.slot_of(blocks[0].key).expect("a held slot");
+        streamer.note_index_count(blocks[0].key, slot, 12);
         let rig = VoxelDrawRig {
             mesh: Handle::default(),
             shared: VoxelMaterialExt::default(),

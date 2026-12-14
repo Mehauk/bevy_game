@@ -13,6 +13,8 @@ import world_geology::shaders::voxel::mc_types::{
     ao_light, crossfade_bias_metres, lod_voxel_metres,
 };
 
+const VOXEL_DIRECT_AO_STRENGTH: f32 = 0.8;
+
 struct VoxelRenderParams {
     viewer_position_and_fade: vec4<f32>,
     block_center_and_lod: vec4<f32>,
@@ -126,7 +128,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         rock_palette,
         world,
         normal,
-        terrain_detail_fade(length(world.xz - params.block_center_and_lod.xz)),
+        terrain_detail_fade(length(world.xz - params.viewer_position_and_fade.xz)),
         occlusion,
     );
     if (params.occlusion_view.x > 0.5) {
@@ -138,6 +140,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     pbr_input.material.perceptual_roughness = shade.roughness;
     pbr_input.diffuse_occlusion = vec3<f32>(shade.occlusion);
     out.color = apply_pbr_lighting(pbr_input);
+    out.color = vec4<f32>(
+        out.color.rgb * mix(1.0, shade.occlusion, VOXEL_DIRECT_AO_STRENGTH),
+        out.color.a,
+    );
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
 }

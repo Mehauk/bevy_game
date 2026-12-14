@@ -29,7 +29,7 @@ pub struct DensityParams {
     pub cave_threshold: f32,
     pub seed: u32,
     pub flat_spot_count: u32,
-    pub pad: Vec2,
+    pub viewer_xz: Vec2,
 }
 
 #[repr(C)]
@@ -155,7 +155,7 @@ mod tests {
                 "cave_threshold",
                 "seed",
                 "flat_spot_count",
-                "pad"
+                "viewer_xz"
             ]
         );
         assert_eq!(

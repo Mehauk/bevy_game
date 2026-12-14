@@ -125,7 +125,8 @@ impl ReplyReadback for ForeignAoReply {
 pub type ForeignAoReadbacks = ReplyReadbacks<ForeignAoReply>;
 
 pub fn object_near_step(radius: f32, voxel_metres: f32) -> f32 {
-    (radius * OBJECT_NEAR_SPAN / OBJECT_NEAR_SAMPLES as f32).max(voxel_metres)
+    let cap = OBJECT_FAR_STEP_METRES / OBJECT_NEAR_SAMPLES as f32;
+    voxel_metres.max((radius * OBJECT_NEAR_SPAN / OBJECT_NEAR_SAMPLES as f32).min(cap))
 }
 
 pub fn object_ray_visibility(
@@ -515,6 +516,9 @@ fn dispatch_objects(
         return health;
     };
     health.views_ready = true;
+    if readbacks.is_full() {
+        return health;
+    }
     let inputs = ForeignAoInputs {
         control_map,
         height_map,
@@ -690,6 +694,15 @@ mod tests {
     fn the_probe_step_never_drops_below_one_voxel() {
         assert_eq!(object_near_step(0.4, LOD_VOXEL_METRES[0]), LOD_VOXEL_METRES[0]);
         assert_eq!(object_near_step(4.0, LOD_VOXEL_METRES[0]), 1.0);
+    }
+
+    #[test]
+    fn the_near_field_stops_where_the_far_field_begins() {
+        assert_eq!(
+            object_near_step(64.0, LOD_VOXEL_METRES[0]) * OBJECT_NEAR_SAMPLES as f32,
+            OBJECT_FAR_STEP_METRES
+        );
+        assert!(FOREIGN_AO.contains("OBJECT_FAR_STEP_METRES / f32(OBJECT_NEAR_SAMPLES)"));
     }
 
     #[test]

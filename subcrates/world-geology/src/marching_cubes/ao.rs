@@ -1,5 +1,6 @@
 use bevy::math::Vec3;
 
+use crate::marching_cubes::constants::MARGIN_VOXELS;
 use crate::marching_cubes::tables::RAY_DIRS_32;
 
 pub const AO_RAYS: u32 = 32;
@@ -8,6 +9,7 @@ pub const AO_LONG_SAMPLES: u32 = 4;
 pub const AO_SHORT_FUZZ: f32 = 8.0;
 pub const AO_LONG_FUZZ: f32 = 0.5;
 pub const AO_LONG_STEP_METRES: f32 = 32.0;
+pub const AO_SHORT_STEP_VOXELS: f32 = MARGIN_VOXELS as f32 / AO_SHORT_SAMPLES as f32;
 
 pub fn ray_visibility(
     near: &dyn Fn(Vec3) -> f32,
@@ -19,13 +21,15 @@ pub fn ray_visibility(
     let dir = RAY_DIRS_32[ray as usize];
     let mut visibility = 1.0;
     for step in 1..=AO_SHORT_SAMPLES {
-        visibility *= (-near(origin + dir * step as f32) * AO_SHORT_FUZZ).clamp(0.0, 1.0);
+        let sample = origin + dir * (step as f32 * AO_SHORT_STEP_VOXELS);
+        visibility *= (-near(sample) * AO_SHORT_FUZZ).clamp(0.0, 1.0);
         if visibility <= 0.0 {
             return 0.0;
         }
     }
     for step in 1..=AO_LONG_SAMPLES {
-        let reach = AO_LONG_STEP_METRES * step as f32 / voxel_metres;
+        let reach =
+            MARGIN_VOXELS as f32 + AO_LONG_STEP_METRES * step as f32 / voxel_metres;
         visibility *= (-far(origin + dir * reach) * AO_LONG_FUZZ).clamp(0.0, 1.0);
         if visibility <= 0.0 {
             return 0.0;
@@ -77,10 +81,38 @@ mod tests {
     }
 
     fn faint_cap(at: Vec3) -> f32 {
-        if at.length() <= 1.001 {
+        if at.length() <= 0.501 {
             -0.075
         } else {
             AIR
+        }
+    }
+
+    fn bounded_flat_ground(ground: f32) -> impl Fn(Vec3) -> f32 {
+        move |at: Vec3| {
+            let outside = at.x < -(MARGIN_VOXELS as f32)
+                || at.y < -(MARGIN_VOXELS as f32)
+                || at.z < -(MARGIN_VOXELS as f32)
+                || at.x >= 32.0 + MARGIN_VOXELS as f32
+                || at.y >= 32.0 + MARGIN_VOXELS as f32
+                || at.z >= 32.0 + MARGIN_VOXELS as f32;
+            if outside {
+                0.0
+            } else if at.y <= ground {
+                ROCK
+            } else {
+                AIR
+            }
+        }
+    }
+
+    fn open_flat_ground(ground: f32) -> impl Fn(Vec3) -> f32 {
+        move |at: Vec3| {
+            if at.y <= ground {
+                ROCK
+            } else {
+                AIR
+            }
         }
     }
 
@@ -108,9 +140,31 @@ mod tests {
     #[test]
     fn a_higher_ceiling_darkens_less() {
         let low = ambient_occlusion(&solid_above(2.0), &open_air, Vec3::ZERO, 1.0);
-        let high = ambient_occlusion(&solid_above(10.0), &open_air, Vec3::ZERO, 1.0);
+        let high = ambient_occlusion(&solid_above(5.0), &open_air, Vec3::ZERO, 1.0);
         assert!(high > 0.0, "high ceiling read {high}");
         assert!(high < low, "high {high} low {low}");
+    }
+
+    #[test]
+    fn a_seam_vertex_matches_an_interior_vertex_over_flat_ground() {
+        let seam = ambient_occlusion(
+            &bounded_flat_ground(0.0),
+            &open_flat_ground(0.0),
+            Vec3::ZERO,
+            1.0,
+        );
+        let interior = ambient_occlusion(
+            &bounded_flat_ground(16.0),
+            &open_flat_ground(16.0),
+            Vec3::new(16.0, 16.0, 16.0),
+            1.0,
+        );
+        assert!(seam > 0.0, "the ground occluded nothing: {seam}");
+        assert!(seam < 1.0, "the open sky occluded everything: {seam}");
+        assert!(
+            (seam - interior).abs() < 1e-6,
+            "the block margin darkened the seam: seam {seam} interior {interior}"
+        );
     }
 
     #[test]

@@ -125,7 +125,6 @@ fn collision_probe(@builtin(global_invocation_id) gid: vec3<u32>) {
         flat_spots,
         probe,
         position,
-        coarse,
     );
     replies[index] = CollisionReply(
         vec4<f32>(position, hit),

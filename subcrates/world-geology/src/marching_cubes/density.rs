@@ -21,6 +21,9 @@ pub const SHELF_THICKNESS: f32 = 2.0;
 pub const SHELF_GAIN: f32 = 1.5;
 pub const TERRACE_STEP: f32 = 14.0;
 pub const TERRACE_GAIN: f32 = 0.25;
+pub const DETAIL_AMPLITUDE: f32 = 16.0;
+pub const DETAIL_TAPER_INNER: f32 = 112.0;
+pub const DETAIL_TAPER_OUTER: f32 = 256.0;
 
 pub fn flat_spot_blend(inner_radius: f32, outer_radius: f32, distance: f32) -> f32 {
     smoothstep(outer_radius, inner_radius, distance) * FLAT_SPOT_BLEND
@@ -28,6 +31,10 @@ pub fn flat_spot_blend(inner_radius: f32, outer_radius: f32, distance: f32) -> f
 
 pub fn relief_scale(control_relief: f32) -> f32 {
     control_relief.max(RELIEF_FLOOR)
+}
+
+pub fn detail_fade(distance: f32) -> f32 {
+    1.0 - smoothstep(DETAIL_TAPER_INNER, DETAIL_TAPER_OUTER, distance)
 }
 
 pub fn density_plane(base_height: f32, y: f32, relief: f32) -> f32 {
@@ -43,11 +50,13 @@ pub fn shelf_rise(y: f32, step: f32) -> f32 {
 }
 
 pub fn shelf_fill(y: f32, volumetric: f32) -> f32 {
-    smoothstep(SHELF_THICKNESS, 0.0, shelf_rise(y, SHELF_STEP)) * SHELF_GAIN * volumetric
+    let ledge = shelf_rise(y, SHELF_STEP);
+    let half = SHELF_THICKNESS * 0.5;
+    smoothstep(0.0, half, ledge) * smoothstep(SHELF_THICKNESS, half, ledge) * SHELF_GAIN * volumetric
 }
 
 pub fn terrace_cut(y: f32, volumetric: f32) -> f32 {
-    shelf_rise(y, TERRACE_STEP) * TERRACE_GAIN * volumetric
+    (shelf_rise(y, TERRACE_STEP) - TERRACE_STEP * 0.5) * TERRACE_GAIN * volumetric
 }
 
 pub fn ridged_vein(broad: f32, narrow: f32) -> f32 {
@@ -113,6 +122,9 @@ mod tests {
             ("DENSITY_SHELF_GAIN", SHELF_GAIN),
             ("DENSITY_TERRACE_STEP", TERRACE_STEP),
             ("DENSITY_TERRACE_GAIN", TERRACE_GAIN),
+            ("DENSITY_DETAIL_AMPLITUDE", DETAIL_AMPLITUDE),
+            ("DENSITY_DETAIL_TAPER_INNER", DETAIL_TAPER_INNER),
+            ("DENSITY_DETAIL_TAPER_OUTER", DETAIL_TAPER_OUTER),
         ];
         for (name, value) in pairs {
             let declared = constant(DENSITY, name);
@@ -124,6 +136,29 @@ mod tests {
     fn the_ridge_weights_are_a_convex_combination() {
         assert!(same(RIDGE_MIX.iter().sum::<f32>(), 1.0));
         assert!(RIDGE_MIX.iter().all(|weight| *weight > 0.0));
+    }
+
+    #[test]
+    fn the_detail_fades_out_toward_the_clipmap_boundary() {
+        assert!(same(detail_fade(0.0), 1.0));
+        assert!(same(detail_fade(DETAIL_TAPER_INNER), 1.0));
+        assert!(same(detail_fade(DETAIL_TAPER_OUTER), 0.0));
+        assert!(same(detail_fade(1000.0), 0.0));
+        let middle = detail_fade((DETAIL_TAPER_INNER + DETAIL_TAPER_OUTER) * 0.5);
+        assert!(middle > 0.0 && middle < 1.0, "the taper must ramp, not step");
+        let mut previous = f32::MAX;
+        for step in 0..=24 {
+            let fade = detail_fade(step as f32 * 15.0);
+            assert!(fade <= previous, "the fade must fall away from the viewer");
+            previous = fade;
+        }
+        for name in ["density_full", "density_light", "density_probe"] {
+            let body = function_body(DENSITY, name);
+            assert!(
+                body.contains("* detail_fade / relief"),
+                "{name} must scale its detail by the taper"
+            );
+        }
     }
 
     #[test]
@@ -167,30 +202,48 @@ mod tests {
     #[test]
     fn shelves_thicken_the_terrain_across_a_thin_band() {
         assert!(SHELF_STEP > TERRACE_STEP);
-        assert!(same(shelf_fill(0.0, 1.0), SHELF_GAIN));
+        assert_eq!(shelf_fill(0.0, 1.0), 0.0, "the pulse must not spike at the step boundary");
+        assert!(same(shelf_fill(SHELF_THICKNESS * 0.5, 1.0), SHELF_GAIN));
         assert_eq!(shelf_fill(SHELF_THICKNESS, 1.0), 0.0);
         assert_eq!(shelf_fill(SHELF_STEP, 1.0), shelf_fill(0.0, 1.0), "shelves repeat every step");
         assert_eq!(shelf_fill(-SHELF_STEP, 1.0), shelf_fill(0.0, 1.0));
-        let middle = shelf_fill(SHELF_THICKNESS * 0.5, 1.0);
+        let middle = shelf_fill(SHELF_THICKNESS * 0.25, 1.0);
         assert!(middle > 0.0 && middle < SHELF_GAIN, "the band must fade, not step");
         assert_eq!(shelf_fill(7.0, 0.0), 0.0, "non-volumetric ground grows no shelves");
+        for tread in -2..=2 {
+            let boundary = tread as f32 * SHELF_STEP;
+            let below = shelf_fill(boundary - 0.001, 1.0);
+            let above = shelf_fill(boundary + 0.001, 1.0);
+            assert!(
+                (below - above).abs() < 1e-3,
+                "the shelf stepped at {boundary}: {below} -> {above}"
+            );
+        }
     }
 
     #[test]
-    fn terraces_are_cut_deeper_toward_the_next_tread() {
-        assert_eq!(terrace_cut(0.0, 1.0), 0.0);
-        assert_eq!(terrace_cut(TERRACE_STEP, 1.0), 0.0, "treads repeat every step");
-        assert!(terrace_cut(TERRACE_STEP - 0.5, 1.0) > terrace_cut(2.0, 1.0));
-        assert!(same(
-            terrace_cut(TERRACE_STEP - 0.5, 1.0),
-            (TERRACE_STEP - 0.5) * TERRACE_GAIN
-        ));
+    fn terrace_cuts_never_jump_up_as_y_rises() {
+        assert!(same(terrace_cut(0.0, 1.0), -TERRACE_STEP * 0.5 * TERRACE_GAIN));
+        assert!(
+            same(terrace_cut(TERRACE_STEP, 1.0), terrace_cut(0.0, 1.0)),
+            "treads repeat every step"
+        );
         assert_eq!(terrace_cut(9.0, 0.0), 0.0);
+        for tread in -3..=3 {
+            let boundary = tread as f32 * TERRACE_STEP;
+            let below = terrace_cut(boundary - 0.001, 1.0);
+            let above = terrace_cut(boundary + 0.001, 1.0);
+            assert!(
+                above < below,
+                "the cut jumped up at {boundary}: {below} -> {above}"
+            );
+        }
         for y in [-40.0, -1.0, 0.0, 1.0, 13.9, 27.5] {
             let cut = terrace_cut(y, 1.0);
             assert!(
-                (0.0..TERRACE_STEP * TERRACE_GAIN).contains(&cut),
-                "y {y} cut {cut}, outside one tread's worth"
+                (-TERRACE_STEP * 0.5 * TERRACE_GAIN..=TERRACE_STEP * 0.5 * TERRACE_GAIN)
+                    .contains(&cut),
+                "y {y} cut {cut}, outside half a tread's worth"
             );
         }
     }

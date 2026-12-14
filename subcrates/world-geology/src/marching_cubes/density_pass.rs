@@ -3,9 +3,9 @@ use bevy::{
     prelude::*,
     render::{
         render_resource::{
-            BindGroupEntry, BindGroupLayoutDescriptor, BindingResource, CachedComputePipelineId,
-            Extent3d, PipelineCache, ShaderType, TextureDimension, TextureFormat, TextureUsages,
-            TextureView,
+            BindGroupEntry, BindGroupLayoutDescriptor, BindingResource, Buffer,
+            CachedComputePipelineId, Extent3d, PipelineCache, ShaderType, TextureDimension,
+            TextureFormat, TextureUsages, TextureView,
         },
         renderer::{RenderDevice, RenderQueue},
     },
@@ -38,6 +38,100 @@ pub struct DensityFields {
 #[derive(Clone, Copy, Debug, Default, ShaderType, Reflect)]
 pub struct FlatSpotArray {
     pub zones: [FlatSpotZone; MAX_FLAT_SPOTS],
+}
+
+pub struct CachedUniform {
+    buffer: Buffer,
+    bytes: Vec<u8>,
+}
+
+impl CachedUniform {
+    fn staged<T>(
+        device: &RenderDevice,
+        queue: &RenderQueue,
+        label: &'static str,
+        value: &T,
+    ) -> Self
+    where
+        T: ShaderType + bevy::render::render_resource::encase::internal::WriteInto,
+    {
+        let bytes = encode_uniform(value);
+        Self {
+            buffer: uniform_buffer(device, queue, label, &bytes),
+            bytes,
+        }
+    }
+
+    fn rewrite<T>(&mut self, queue: &RenderQueue, value: &T)
+    where
+        T: ShaderType + bevy::render::render_resource::encase::internal::WriteInto,
+    {
+        let bytes = encode_uniform(value);
+        if bytes == self.bytes {
+            return;
+        }
+        queue.write_buffer(&self.buffer, 0, &bytes);
+        self.bytes = bytes;
+    }
+
+    fn resource(&self) -> BindingResource<'_> {
+        self.buffer.as_entire_binding().into()
+    }
+}
+
+pub struct DensityUniformValues<'a> {
+    pub fields: &'a DensityFields,
+    pub params: &'a DensityParams,
+    pub flat_spots: &'a FlatSpotArray,
+}
+
+pub struct BuildUniforms {
+    fields: CachedUniform,
+    params: CachedUniform,
+    spots: CachedUniform,
+    block: CachedUniform,
+}
+
+impl BuildUniforms {
+    pub fn new(device: &RenderDevice, queue: &RenderQueue, values: &DensityUniformValues) -> Self {
+        Self {
+            fields: CachedUniform::staged(device, queue, "density_fields", values.fields),
+            params: CachedUniform::staged(device, queue, "density_params", values.params),
+            spots: CachedUniform::staged(device, queue, "density_spots", values.flat_spots),
+            block: CachedUniform::staged(
+                device,
+                queue,
+                "build_block",
+                &VoxelBlockUniform::default(),
+            ),
+        }
+    }
+
+    pub fn sync(&mut self, queue: &RenderQueue, values: &DensityUniformValues) {
+        self.fields.rewrite(queue, values.fields);
+        self.params.rewrite(queue, values.params);
+        self.spots.rewrite(queue, values.flat_spots);
+    }
+
+    pub fn set_block(&mut self, queue: &RenderQueue, block: &VoxelBlockUniform) {
+        self.block.rewrite(queue, block);
+    }
+
+    pub fn block(&self) -> BindingResource<'_> {
+        self.block.resource()
+    }
+
+    pub fn fields(&self) -> BindingResource<'_> {
+        self.fields.resource()
+    }
+
+    pub fn params(&self) -> BindingResource<'_> {
+        self.params.resource()
+    }
+
+    pub fn flat_spots(&self) -> BindingResource<'_> {
+        self.spots.resource()
+    }
 }
 
 pub fn density_groups() -> [u32; 3] {
@@ -85,10 +179,7 @@ pub struct DensityInputs<'a> {
     pub height_map: &'a TextureView,
     pub noise_volumes: [&'a TextureView; NOISE_VOLUME_COUNT],
     pub density_out: &'a TextureView,
-    pub block: VoxelBlockUniform,
-    pub fields: DensityFields,
-    pub params: DensityParams,
-    pub flat_spots: FlatSpotArray,
+    pub uniforms: &'a BuildUniforms,
 }
 
 pub struct DensityPass {
@@ -123,30 +214,7 @@ impl DensityPass {
             return false;
         };
         let layout = pipeline_cache.get_bind_group_layout(&density_layout());
-        let block = uniform_buffer(
-            device,
-            queue,
-            "density_block",
-            &encode_uniform(&inputs.block),
-        );
-        let fields = uniform_buffer(
-            device,
-            queue,
-            "density_fields",
-            &encode_uniform(&inputs.fields),
-        );
-        let params = uniform_buffer(
-            device,
-            queue,
-            "density_params",
-            &encode_uniform(&inputs.params),
-        );
-        let spots = uniform_buffer(
-            device,
-            queue,
-            "density_spots",
-            &encode_uniform(&inputs.flat_spots),
-        );
+        let uniforms = inputs.uniforms;
         let mut entries = vec![
             BindGroupEntry {
                 binding: 0,
@@ -162,19 +230,19 @@ impl DensityPass {
             },
             BindGroupEntry {
                 binding: 7,
-                resource: block.as_entire_binding(),
+                resource: uniforms.block(),
             },
             BindGroupEntry {
                 binding: 8,
-                resource: fields.as_entire_binding(),
+                resource: uniforms.fields(),
             },
             BindGroupEntry {
                 binding: 9,
-                resource: params.as_entire_binding(),
+                resource: uniforms.params(),
             },
             BindGroupEntry {
                 binding: 10,
-                resource: spots.as_entire_binding(),
+                resource: uniforms.flat_spots(),
             },
         ];
         for (slot, volume) in inputs.noise_volumes.iter().enumerate() {

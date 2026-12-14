@@ -4,7 +4,7 @@ import world_geology::shaders::voxel::mc_types::{
     density_erosion_bias, density_world_pos,
 };
 import world_geology::shaders::voxel::density::{
-    FlatSpotZone, density_flattened, density_full, density_relief,
+    FlatSpotZone, density_detail_fade, density_flattened, density_full, density_relief,
 };
 
 @group(0) @binding(0)
@@ -49,6 +49,7 @@ fn build_densities(@builtin(global_invocation_id) gid: vec3<u32>) {
     let texel = vec3<u32>(gid.x, gid.y, gid.z);
     let ws = density_world_pos(block, texel);
     let relief = density_relief(field2d_sample_rgba(control_map, fields.control, ws.xz));
+    let detail_fade = density_detail_fade(length(ws.xz - params.viewer_xz));
     var density = density_full(
         control_map,
         height_map,
@@ -60,6 +61,7 @@ fn build_densities(@builtin(global_invocation_id) gid: vec3<u32>) {
         volume3,
         ws,
         params.elevation_min,
+        detail_fade,
     );
     density = density - density_erosion_bias(block.lod, block.origin_and_voxel_size.w);
     density = density_flattened(flat_spots, params.flat_spot_count, ws, relief, density);

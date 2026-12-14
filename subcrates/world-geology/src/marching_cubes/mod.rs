@@ -14,8 +14,8 @@ pub mod tables;
 pub mod types;
 
 pub use ao::{
-    AO_LONG_FUZZ, AO_LONG_SAMPLES, AO_LONG_STEP_METRES, AO_RAYS, AO_SHORT_FUZZ, AO_SHORT_SAMPLES,
-    ambient_occlusion, ao_light, ray_visibility,
+    AO_LONG_FUZZ, AO_LONG_SAMPLES, AO_LONG_STEP_METRES, AO_RAYS, AO_SHORT_FUZZ,
+    AO_SHORT_SAMPLES, AO_SHORT_STEP_VOXELS, ambient_occlusion, ao_light, ray_visibility,
 };
 pub use build_queue::{
     MarchingCubesPlugin, VoxelBuildHealth, VoxelBuildQueue, VoxelDensitySource,
@@ -41,8 +41,9 @@ pub use draw::{
     extract_voxel_slots, main_pass_entries, retarget_voxel_draw_functions,
 };
 pub use density_pass::{
-    BUILD_DENSITIES_SHADER_PATH, DENSITY_FORMAT, DENSITY_WORKGROUP, DensityFields, DensityInputs,
-    DensityPass, FlatSpotArray, density_groups, density_scratch_image,
+    BUILD_DENSITIES_SHADER_PATH, DENSITY_FORMAT, DENSITY_WORKGROUP, BuildUniforms, DensityFields,
+    DensityInputs, DensityPass, DensityUniformValues, FlatSpotArray, density_groups,
+    density_scratch_image,
 };
 pub use foreign_ao::{
     FOREIGN_AO_PROBE_LOD, FOREIGN_AO_REPLY_BYTES, FOREIGN_AO_REQUEST_BYTES,
@@ -75,11 +76,12 @@ pub use render::{
 pub use tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST, RAY_DIRS_32};
 pub use types::{DensityParams, FlatSpotZone, IndirectArgs, TerrainVertex, VoxelBlockUniform};
 pub use density::{
-    CAVE_FREQUENCY, CAVE_GAIN, CAVE_THRESHOLD, CAVE_WIDTH, FLAT_SPOT_BLEND, FLOOR_GAIN, FLOOR_RAMP,
-    RELIEF_FLOOR, RIDGE_MIX, SHELF_GAIN, SHELF_STEP, SHELF_THICKNESS, TERRACE_GAIN, TERRACE_STEP,
+    CAVE_FREQUENCY, CAVE_GAIN, CAVE_THRESHOLD, CAVE_WIDTH, DETAIL_AMPLITUDE, DETAIL_TAPER_INNER,
+    DETAIL_TAPER_OUTER, FLAT_SPOT_BLEND, FLOOR_GAIN, FLOOR_RAMP, RELIEF_FLOOR, RIDGE_MIX,
+    SHELF_GAIN, SHELF_STEP, SHELF_THICKNESS, TERRACE_GAIN, TERRACE_STEP,
     WARP_LOW_FREQUENCY, WARP_LOW_OFFSET, WARP_MED_FREQUENCY, WARP_MED_OFFSET, cave_carve,
-    density_plane, flat_spot_blend, floor_fill, relief_scale, ridged_vein, shelf_fill, shelf_rise,
-    terrace_cut, warp_offset,
+    density_plane, detail_fade, flat_spot_blend, floor_fill, relief_scale, ridged_vein, shelf_fill,
+    shelf_rise, terrace_cut, warp_offset,
 };
 pub use bevy_shader_kit::noise3d::{
     NOISE_CHANNELS, NOISE_FREQUENCIES, NOISE_LIGHT_OCTAVES, NOISE_OCTAVES, NOISE_VOLUME_COUNT,

@@ -1,6 +1,7 @@
 import bevy_shader_kit::shaders::math::field2d::field2d_sample_rgba;
 import world_geology::shaders::voxel::density::{
-    FlatSpotZone, density_flattened, density_full, density_light, density_relief,
+    FlatSpotZone, density_detail_fade, density_flattened, density_full, density_light,
+    density_relief,
 };
 import world_geology::shaders::voxel::mc_types::{DensityFields, DensityParams, MAX_FLAT_SPOTS};
 
@@ -31,6 +32,7 @@ fn probe_density(
     coarse: bool,
 ) -> f32 {
     let relief = density_relief(field2d_sample_rgba(control_map, probe.fields.control, ws.xz));
+    let detail_fade = density_detail_fade(length(ws.xz - probe.params.viewer_xz));
     var density = 0.0;
     if (coarse) {
         density = density_light(
@@ -44,6 +46,7 @@ fn probe_density(
             volume3,
             ws,
             probe.params.elevation_min,
+            detail_fade,
         );
     } else {
         density = density_full(
@@ -57,6 +60,7 @@ fn probe_density(
             volume3,
             ws,
             probe.params.elevation_min,
+            detail_fade,
         );
     }
     density = density - probe.erosion;
@@ -73,16 +77,15 @@ fn density_surface_normal(
     flat_spots: array<FlatSpotZone, MAX_FLAT_SPOTS>,
     probe: DensityProbe,
     ws: vec3<f32>,
-    coarse: bool,
 ) -> vec3<f32> {
     let step = probe.step;
     let gradient = vec3<f32>(
-        probe_density(control_map, height_map, volume0, volume1, volume2, volume3, flat_spots, probe, ws + vec3<f32>(step, 0.0, 0.0), coarse) -
-            probe_density(control_map, height_map, volume0, volume1, volume2, volume3, flat_spots, probe, ws - vec3<f32>(step, 0.0, 0.0), coarse),
-        probe_density(control_map, height_map, volume0, volume1, volume2, volume3, flat_spots, probe, ws + vec3<f32>(0.0, step, 0.0), coarse) -
-            probe_density(control_map, height_map, volume0, volume1, volume2, volume3, flat_spots, probe, ws - vec3<f32>(0.0, step, 0.0), coarse),
-        probe_density(control_map, height_map, volume0, volume1, volume2, volume3, flat_spots, probe, ws + vec3<f32>(0.0, 0.0, step), coarse) -
-            probe_density(control_map, height_map, volume0, volume1, volume2, volume3, flat_spots, probe, ws - vec3<f32>(0.0, 0.0, step), coarse),
+        probe_density(control_map, height_map, volume0, volume1, volume2, volume3, flat_spots, probe, ws + vec3<f32>(step, 0.0, 0.0), false) -
+            probe_density(control_map, height_map, volume0, volume1, volume2, volume3, flat_spots, probe, ws - vec3<f32>(step, 0.0, 0.0), false),
+        probe_density(control_map, height_map, volume0, volume1, volume2, volume3, flat_spots, probe, ws + vec3<f32>(0.0, step, 0.0), false) -
+            probe_density(control_map, height_map, volume0, volume1, volume2, volume3, flat_spots, probe, ws - vec3<f32>(0.0, step, 0.0), false),
+        probe_density(control_map, height_map, volume0, volume1, volume2, volume3, flat_spots, probe, ws + vec3<f32>(0.0, 0.0, step), false) -
+            probe_density(control_map, height_map, volume0, volume1, volume2, volume3, flat_spots, probe, ws - vec3<f32>(0.0, 0.0, step), false),
     );
     if (length(gradient) <= PROBE_GRADIENT_EPSILON) {
         return vec3<f32>(0.0, 1.0, 0.0);
@@ -103,7 +106,6 @@ fn density_surface_between(
     direction: vec3<f32>,
     low: f32,
     high: f32,
-    coarse: bool,
 ) -> f32 {
     var empty = low;
     var solid = high;
@@ -119,7 +121,7 @@ fn density_surface_between(
             flat_spots,
             probe,
             origin + direction * middle,
-            coarse,
+            false,
         );
         if (sample >= 0.0) {
             solid = middle;
@@ -177,7 +179,6 @@ fn density_raymarch(
                 unit,
                 travelled - step,
                 travelled,
-                coarse,
             );
         }
         travelled = travelled + step;
@@ -225,7 +226,6 @@ fn density_push_out(
             flat_spots,
             probe,
             cursor,
-            coarse,
         );
         cursor = cursor + normal * (depth * probe.step + probe.step);
         depth = probe_density(
@@ -251,7 +251,6 @@ fn density_push_out(
                 flat_spots,
                 probe,
                 cursor,
-                coarse,
             ) * radius;
         }
     }

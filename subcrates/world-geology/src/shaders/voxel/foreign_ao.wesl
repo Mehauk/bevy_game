@@ -55,7 +55,8 @@ var<storage, read> requests: array<ForeignAoRequest>;
 var<storage, read_write> replies: array<ForeignAoReply>;
 
 fn object_near_step(probe: DensityProbe, radius: f32) -> f32 {
-    return max(probe.step, radius * OBJECT_NEAR_SPAN / f32(OBJECT_NEAR_SAMPLES));
+    let cap = OBJECT_FAR_STEP_METRES / f32(OBJECT_NEAR_SAMPLES);
+    return max(probe.step, min(cap, radius * OBJECT_NEAR_SPAN / f32(OBJECT_NEAR_SAMPLES)));
 }
 
 fn object_ray_visibility(

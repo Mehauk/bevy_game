@@ -12,12 +12,13 @@ use bevy::{
         renderer::{RenderDevice, RenderQueue},
         texture::GpuImage,
     },
+    transform::TransformSystems,
 };
 
 use crate::marching_cubes::constants::{CELLS_PER_AXIS, DENSITY_TEXELS, lod_voxel_metres};
 use crate::marching_cubes::density_pass::{
-    BUILD_DENSITIES_SHADER_PATH, DensityFields, DensityInputs, FlatSpotArray,
-    density_scratch_image,
+    BUILD_DENSITIES_SHADER_PATH, BuildUniforms, DensityFields, DensityInputs,
+    DensityUniformValues, FlatSpotArray, density_scratch_image,
 };
 use crate::marching_cubes::collision_pass::{
     COLLISION_SHADER_PATH, CollisionProbeQueue, CollisionProbeState, extract_collision_probes,
@@ -32,7 +33,8 @@ use crate::marching_cubes::extract_pass::{
     MC_VERTICES_SHADER_PATH, VoxelExtract, VoxelShaders,
 };
 use crate::marching_cubes::foreign_ao::{
-    FOREIGN_AO_SHADER_PATH, ForeignAoQueue, ForeignAoState, extract_foreign_ao, run_foreign_ao,
+    FOREIGN_AO_SHADER_PATH, ForeignAoQueue, ForeignAoState, collect_foreign_object_ao,
+    extract_foreign_ao, publish_foreign_object_probes, run_foreign_ao,
 };
 use bevy_shader_kit::noise3d::NOISE_VOLUME_COUNT;
 use crate::marching_cubes::pool::{
@@ -74,6 +76,7 @@ pub struct VoxelScratchImages {
 #[derive(Resource, Default)]
 pub struct VoxelBuildQueue {
     pub requested: Vec<(BlockKey, usize)>,
+    pub rebuilds: Vec<BlockKey>,
     counts: Arc<Mutex<Vec<IndexCountReport>>>,
     health: Arc<Mutex<VoxelBuildHealth>>,
 }
@@ -133,8 +136,10 @@ struct VoxelBuildState {
     wired: Option<VoxelShaders>,
     source: Option<VoxelDensitySource>,
     scratch_images: Option<VoxelScratchImages>,
+    uniforms: Option<BuildUniforms>,
     wanted: Vec<(BlockKey, usize)>,
     dispatched: HashSet<BlockKey>,
+    rebuilds: Vec<BlockKey>,
     requests: Vec<(BlockKey, usize)>,
     readbacks: IndexCountReadbacks,
     counts: Option<Arc<Mutex<Vec<IndexCountReport>>>>,
@@ -164,6 +169,7 @@ fn extract_voxel_builds(
     state.counts = Some(Arc::clone(&queue.counts));
     state.health = Some(Arc::clone(&queue.health));
     state.wanted = queue.requested.clone();
+    state.rebuilds = queue.rebuilds.clone();
 }
 
 pub(crate) fn gpu_view<'a>(
@@ -186,6 +192,7 @@ fn run_voxel_builds(
     let shaders: &VoxelShaders = shaders.into_inner();
     if state.wired.as_ref() != Some(shaders) {
         state.gpus.extract = None;
+        state.dispatched.clear();
         state.wired = Some(shaders.clone());
     }
     let counts = slot_gpus.take_counts();
@@ -267,8 +274,10 @@ fn build_pending(
         gpus,
         source,
         scratch_images,
+        uniforms,
         wanted,
         dispatched,
+        rebuilds,
         requests,
         readbacks,
         ..
@@ -277,6 +286,9 @@ fn build_pending(
         in_flight: readbacks.pending_len(),
         ..VoxelBuildHealth::default()
     };
+    for key in rebuilds.drain(..) {
+        dispatched.remove(&key);
+    }
     *requests = undispatched(wanted, dispatched);
     let (Some(extract), Some(scratch), Some(source), Some(scratch_images)) = (
         gpus.extract.as_ref(),
@@ -312,6 +324,18 @@ fn build_pending(
         return health;
     };
     health.views_ready = true;
+    let values = DensityUniformValues {
+        fields: &source.fields,
+        params: &source.params,
+        flat_spots: &source.flat_spots,
+    };
+    if uniforms.is_none() {
+        *uniforms = Some(BuildUniforms::new(device, queue, &values));
+    }
+    let Some(uniforms) = uniforms.as_mut() else {
+        return health;
+    };
+    uniforms.sync(queue, &values);
     let mut built = 0;
     requests.retain(|(key, slot)| {
         if built >= MAX_BLOCKS_BUILT_PER_FRAME || readbacks.is_full() {
@@ -320,6 +344,7 @@ fn build_pending(
         let Some(slot_buffers) = slots.get(*slot) else {
             return false;
         };
+        uniforms.set_block(queue, &block_uniform(*key, *slot));
         scratch.reset(queue);
         let build = BlockBuild {
             scratch,
@@ -330,10 +355,7 @@ fn build_pending(
                 height_map,
                 noise_volumes,
                 density_out,
-                block: block_uniform(*key, *slot),
-                fields: source.fields,
-                params: source.params,
-                flat_spots: source.flat_spots,
+                uniforms: &*uniforms,
             },
         };
         if !extract.build(pipeline_cache, device, queue, &build) {
@@ -378,7 +400,14 @@ impl Plugin for MarchingCubesPlugin {
             .init_resource::<CollisionProbeQueue>()
             .init_resource::<ForeignAoQueue>()
             .insert_resource(scratch_images)
-            .insert_resource(shaders);
+            .insert_resource(shaders)
+            .add_systems(
+                PostUpdate,
+                (
+                    publish_foreign_object_probes.after(TransformSystems::Propagate),
+                    collect_foreign_object_ao,
+                ),
+            );
     }
 
     fn finish(&self, app: &mut App) {

@@ -257,13 +257,13 @@ mod tests {
     fn stacked_blocks_widen_one_cell_whichever_order_they_arrive() {
         let lower = BlockKey::new([0, 0, 0], 0);
         let upper = BlockKey::new([0, 32, 0], 0);
-        let slope = |x: f32, _: f32| if x < 8.0 { 8.0 } else { 24.0 };
+        let slope = |x: f32, _: f32| if x < 8.0 { 4.0 } else { 12.0 };
         for order in [[lower, upper], [upper, lower]] {
             let mut spans = empty_spans();
             stamp_spans(&mut spans, order.into_iter(), &slope);
             let index = cell_of(0.0, 0.0);
             assert_eq!(spans[index], 0.0);
-            assert_eq!(spans[index + 1], 24.0 + SURFACE_DETAIL_REACH);
+            assert_eq!(spans[index + 1], 12.0 + SURFACE_DETAIL_REACH);
         }
     }
 

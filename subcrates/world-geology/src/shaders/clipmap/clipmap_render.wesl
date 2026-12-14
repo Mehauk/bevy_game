@@ -12,7 +12,9 @@ import bevy_shader_kit::shaders::math::field2d::{WorldField, field2d_load_rgba};
 import world_geology::shaders::shading::climate_lut::ClimateLut;
 import world_geology::shaders::shading::terrain_shade::{terrain_detail_fade, terrain_surface_shade};
 import world_geology::shaders::surface::palette::SurfacePalette;
-import world_geology::shaders::voxel::density::{FlatSpotZone, density_probe};
+import world_geology::shaders::voxel::density::{
+    FlatSpotZone, density_detail_fade, density_probe,
+};
 import world_geology::shaders::voxel::mc_types::MAX_FLAT_SPOTS;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
@@ -103,7 +105,8 @@ fn clipmap_volumetric_cutout(world: vec3<f32>) -> bool {
     if (cutout.reach <= 0.0) {
         return false;
     }
-    if (length(world.xz - level.viewer_pos) > cutout.reach) {
+    let viewer_distance = length(world.xz - level.viewer_pos);
+    if (viewer_distance > cutout.reach) {
         return false;
     }
     let span = field2d_load_rgba(voxel_coverage, coverage_field, world.xz).rg;
@@ -123,6 +126,7 @@ fn clipmap_volumetric_cutout(world: vec3<f32>) -> bool {
         cutout.flat_spot_count,
         world,
         cutout.floor_y,
+        density_detail_fade(viewer_distance),
     );
     return probe.x >= 0.0 || probe.y > 0.0;
 }

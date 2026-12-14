@@ -78,7 +78,7 @@ impl CollisionRequest {
             origin_and_radius: Vec4::new(origin.x, origin.y, origin.z, 0.0),
             direction_and_reach: direction.extend(reach),
             mode: PROBE_RAYMARCH,
-            coarse: 0,
+            coarse: 1,
             tag,
             pad: 0,
         }
@@ -461,6 +461,9 @@ fn dispatch_probes(
         return health;
     };
     health.views_ready = true;
+    if readbacks.is_full() {
+        return health;
+    }
     let inputs = CollisionInputs {
         control_map,
         height_map,
@@ -543,6 +546,15 @@ mod tests {
     }
 
     #[test]
+    fn only_the_search_may_probe_the_cheap_density() {
+        assert_eq!(
+            COLLISION.matches("coarse: bool").count(),
+            3,
+            "probe_density, the march and push-out take the knob; the refinement never does"
+        );
+    }
+
+    #[test]
     fn a_request_is_exactly_what_the_shader_reads() {
         assert_eq!(CollisionRequest::min_size().get(), COLLISION_REQUEST_BYTES);
         assert_eq!(size_of::<CollisionRequest>() as u64, COLLISION_REQUEST_BYTES);
@@ -604,7 +616,10 @@ mod tests {
         assert_eq!(request.origin_and_radius, vec4(1.0, 2.0, 3.0, 0.0));
         assert_eq!(request.direction_and_reach, vec4(0.0, -1.0, 0.0, 64.0));
         assert_eq!(request.mode, PROBE_RAYMARCH);
-        assert_eq!(request.coarse, 0);
+        assert_eq!(
+            request.coarse, 1,
+            "the march is a search, so it runs on the cheap density"
+        );
         assert_eq!(request.tag, 7);
     }
 

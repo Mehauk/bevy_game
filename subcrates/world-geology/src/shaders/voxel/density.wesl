@@ -1,7 +1,7 @@
 import bevy_shader_kit::shaders::math::field2d::{WorldField, field2d_sample_r, field2d_sample_rgba};
 import world_geology::shaders::voxel::mc_types::MAX_FLAT_SPOTS;
 import bevy_shader_kit::shaders::noise::noise3d::{
-    FBM_NINE_WEIGHT_SUM, FBM_SIX_WEIGHT_SUM, LOW_OCTAVE_ROT_0, LOW_OCTAVE_ROT_1, fbm_octave,
+    FBM_NINE_WEIGHT_SUM, LOW_OCTAVE_ROT_0, LOW_OCTAVE_ROT_1, fbm_octave,
     sample_noise_3d_exact,
 };
 
@@ -28,6 +28,8 @@ const DENSITY_TERRACE_GAIN: f32 = 0.25;
 const DENSITY_DETAIL_AMPLITUDE: f32 = 16.0;
 const DENSITY_DETAIL_NYQUIST_NEAR: f32 = 2.0;
 const DENSITY_DETAIL_NYQUIST_FAR: f32 = 3.0;
+const DENSITY_DETACH_FADE_NEAR_METRES: f32 = 8.0;
+const DENSITY_DETACH_FADE_FAR_METRES: f32 = 40.0;
 
 struct FlatSpotZone {
     center: vec2<f32>,
@@ -66,6 +68,14 @@ fn density_terrace_cut(ws_y: f32, volumetric: f32) -> f32 {
     return (shelf_rise(ws_y, DENSITY_TERRACE_STEP) - DENSITY_TERRACE_STEP * 0.5) *
         DENSITY_TERRACE_GAIN *
         volumetric;
+}
+
+fn density_above_surface(ws_y: f32, base_height: f32) -> f32 {
+    return 1.0 - smoothstep(
+        DENSITY_DETACH_FADE_NEAR_METRES,
+        DENSITY_DETACH_FADE_FAR_METRES,
+        ws_y - base_height,
+    );
 }
 
 fn ridged_3d(broad: texture_3d<f32>, narrow: texture_3d<f32>, p: vec3<f32>) -> f32 {
@@ -175,13 +185,10 @@ fn density_detail_light(
     voxel_size: f32,
 ) -> f32 {
     var sum = 0.0;
-    sum += 0.015625 * detail_octave_gain(4.03, voxel_size) * fbm_octave(v0, p, 4.03, 0);
-    sum += 0.03125 * detail_octave_gain(1.96, voxel_size) * fbm_octave(v1, p, 1.96, 0);
-    sum += 0.0625 * detail_octave_gain(1.01, voxel_size) * fbm_octave(v2, p, 1.01, 0);
-    sum += 0.125 * detail_octave_gain(0.49, voxel_size) * fbm_octave(v3, p, 0.49, 0);
-    sum += 0.25 * detail_octave_gain(0.25, voxel_size) * fbm_octave(v0, p, 0.25, 1);
-    sum += 0.5 * detail_octave_gain(0.123, voxel_size) * fbm_octave(v1, p, 0.123, 1);
-    return sum / FBM_SIX_WEIGHT_SUM;
+    sum += 0.125 * detail_octave_gain(0.061, voxel_size) * fbm_octave(v2, p, 0.061, 1);
+    sum += 0.25 * detail_octave_gain(0.031, voxel_size) * fbm_octave(v3, LOW_OCTAVE_ROT_0 * p, 0.031, 1);
+    sum += 0.5 * detail_octave_gain(0.015, voxel_size) * fbm_octave(v0, LOW_OCTAVE_ROT_1 * p, 0.015, 2);
+    return sum / FBM_NINE_WEIGHT_SUM;
 }
 
 fn density_full(
@@ -202,10 +209,11 @@ fn density_full(
     let relief = density_relief(control);
     let plane = density_plane(ws, base_height, relief);
     let warped = ws + density_warp(v0, v1, v2, v3, ws, control.b);
-    let detail = density_detail(v0, v1, v2, v3, warped, voxel_size) * control.g * control.a * DENSITY_DETAIL_AMPLITUDE / relief;
+    let surface_keep = density_above_surface(ws.y, base_height);
+    let detail = density_detail(v0, v1, v2, v3, warped, voxel_size) * control.g * control.a * DENSITY_DETAIL_AMPLITUDE / relief * surface_keep;
     var density = plane + detail;
-    density += density_shelf_fill(ws.y, control.a);
-    density += density_terrace_cut(ws.y, control.a);
+    density += density_shelf_fill(ws.y, control.a) * surface_keep;
+    density += density_terrace_cut(ws.y, control.a) * surface_keep;
     density += density_floor_fill(ws.y, hard_floor_y);
     density -= density_cave_carve(v0, v1, v2, v3, warped, control.a, base_height - ws.y);
     return density;
@@ -229,10 +237,11 @@ fn density_light(
     let relief = density_relief(control);
     let plane = density_plane(ws, base_height, relief);
     let warped = ws + density_warp(v0, v1, v2, v3, ws, control.b);
-    let detail = density_detail_light(v0, v1, v2, v3, warped, voxel_size) * control.g * control.a * DENSITY_DETAIL_AMPLITUDE / relief;
+    let surface_keep = density_above_surface(ws.y, base_height);
+    let detail = density_detail_light(v0, v1, v2, v3, warped, voxel_size) * control.g * control.a * DENSITY_DETAIL_AMPLITUDE / relief * surface_keep;
     var density = plane + detail;
-    density += density_shelf_fill(ws.y, control.a);
-    density += density_terrace_cut(ws.y, control.a);
+    density += density_shelf_fill(ws.y, control.a) * surface_keep;
+    density += density_terrace_cut(ws.y, control.a) * surface_keep;
     density += density_floor_fill(ws.y, hard_floor_y);
     density -= density_cave_carve(v0, v1, v2, v3, warped, control.a, base_height - ws.y);
     return density;

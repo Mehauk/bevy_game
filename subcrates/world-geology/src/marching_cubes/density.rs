@@ -99,12 +99,12 @@ mod tests {
         let light = function_body(DENSITY, "density_light");
         assert!(
             light.contains("density_detail_light("),
-            "the long-range density keeps the cheap six octaves"
+            "the long-range density keeps a cheap detail"
         );
         assert_eq!(
             function_body(DENSITY, "density_detail_light").matches("fbm_octave(").count(),
-            6,
-            "the cheap detail must evaluate six octaves"
+            3,
+            "the cheap detail must keep the three dominant low-frequency octaves"
         );
         for name in ["density_detail", "density_detail_light"] {
             assert!(

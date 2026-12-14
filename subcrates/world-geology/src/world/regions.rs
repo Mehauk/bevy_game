@@ -89,6 +89,16 @@ pub const REGIONS: [MacroRegion; 5] = [
     },
 ];
 
+pub const BACKGROUND: RegionBlend = RegionBlend {
+    weight: 1.0,
+    base_height: 60.0,
+    peak_height: 150.0,
+    y_scale: 0.5,
+    roughness: 0.35,
+    warp: 0.15,
+    volumetric: 0.0,
+};
+
 pub fn influence(region: &MacroRegion, x: f32, z: f32) -> f32 {
     let dx = x - region.center.x;
     let dz = z - region.center.y;
@@ -97,6 +107,10 @@ pub fn influence(region: &MacroRegion, x: f32, z: f32) -> f32 {
     let lz = (-dx * s + dz * c) / region.axes.y;
     let d = (lx * lx + lz * lz).sqrt();
     smoothstep(1.0, 0.35, d)
+}
+
+fn fade(from: f32, to: f32, t: f32) -> f32 {
+    from + (to - from) * t
 }
 
 pub fn blend_regions(x: f32, z: f32) -> RegionBlend {
@@ -124,6 +138,13 @@ pub fn blend_regions(x: f32, z: f32) -> RegionBlend {
         out.warp /= total;
         out.volumetric /= total;
     }
+    let coverage = smoothstep(0.0, 1.0, total);
+    out.base_height = fade(BACKGROUND.base_height, out.base_height, coverage);
+    out.peak_height = fade(BACKGROUND.peak_height, out.peak_height, coverage);
+    out.y_scale = fade(BACKGROUND.y_scale, out.y_scale, coverage);
+    out.roughness = fade(BACKGROUND.roughness, out.roughness, coverage);
+    out.warp = fade(BACKGROUND.warp, out.warp, coverage);
+    out.volumetric = fade(BACKGROUND.volumetric, out.volumetric, coverage);
     out
 }
 
@@ -200,6 +221,14 @@ mod tests {
         let blend = blend_regions(4090.0, 4090.0);
         assert_eq!(blend.weight, 0.0);
         assert_eq!(region_name_at(4090.0, 4090.0), "open_sea");
+    }
+
+    #[test]
+    fn the_gap_between_regions_falls_back_to_the_background_floor() {
+        let blend = blend_regions(4000.0, 4000.0);
+        assert_eq!(blend.weight, 0.0);
+        assert_eq!(blend.base_height, BACKGROUND.base_height);
+        assert!(blend.base_height > 0.0, "gaps must be rolling land, not a flat sea-level plane");
     }
 
     #[test]

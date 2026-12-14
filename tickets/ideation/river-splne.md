@@ -1,0 +1,1 @@
+for river spline can we introduce directional flow maps, speed control (center faster, downwards faster), waterfalling when slope is large enough? and also 

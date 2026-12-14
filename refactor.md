@@ -1,269 +1,209 @@
-# Refactor: water-rework-4 audit fixes (Dec 2026)
+# Refactor: water-rework-5 audit fixes (Dec 2026)
 
 Original instruction, preserved verbatim:
 
-> complete water rework 4
+> complete water-rework-5.md
 >
-> (the ticket is `tickets/incomplete/water-rework-4.md`, an audit of the water-rework-3 work in
-> `subcrates/world_water`: 9 critical/high bugs, 9 moderate issues, and four "what can be done
-> better" workstreams — foundational bug fixes, RenderApp wiring, multi-body `open_coast`
-> classification, and missing behavioural loops)
+> (the ticket is `tickets/incomplete/water-rework-5.md`, an audit of `subcrates/world_water`:
+> 14 concrete bugs/pipeline defects in three parts — underwater & air-water transition, water
+> surface & multi-body rendering, wakes/shallow water/Virtual Texturing — plus 15
+> "highest-impact improvements" toward a Three.js-WebGPU/GTA-style showcase)
 
 ## Ground rules checked before planning
 
-- No comments in code; no `.md` edits except this file (CLAUDE.md + standing refactor workflow).
+- No comments in code; no `.md` edits except this file and the ticket move (CLAUDE.md + standing
+  refactor workflow).
 - `subcrate_isolation`: `world_water` may use `crates/*` only; the root game consumes it via
-  `src/integration/`. Shader changes in `world_water` affect **both** the root game and the
-  standalone demo (`subcrates/world_water/src/main.rs`).
-- `water_blueprint_reproduces_the_shipped_shader`: edits to `water.wesl` must not touch the 13
-  slot regions in `render/mod.rs` (`WATER_SLOTS`), or the slot defaults must be mirrored.
-- The Lua/command surface is a contract; no command renames planned.
+  `src/integration/`. Shader changes affect **both** the root game and the standalone demo
+  (`subcrates/world_water/src/main.rs`).
+- The Lua/command surface is a contract; no command renames planned or landed.
 - `tests/shader_validate.rs` (wesl+naga) must stay green; WESL errors surface only at runtime.
-- The audit was written at 2026-12-13 20:14, **after** `c843645` (the rework-3 audit fixes), so
-  its findings describe current HEAD; each was re-verified against the code during planning.
+- Mirror tests pin shader source substrings and must move in lockstep with the shaders:
+  `the_meniscus_band_matches_the_shader_transition` (pins `settings.meniscus_thickness * 0.1`),
+  `the_shaders_mirror_the_grid_algebra` (pins the SWE flux/wind/advection algebra strings),
+  `the_wake_shader_mirrors_the_trail_layout` (struct/array constants only).
+- Importing a module that declares a `@group(MATERIAL_BIND_GROUP)` uniform into the post-process
+  shader would emit a binding the post-process pipeline never provides — shared helpers must
+  live in uniform-free modules (precedents: `swell_types.wesl`, `optics_types.wesl`).
+- The audit describes current HEAD (written after the rework-4 fixes); each claim was
+  re-verified against the code before being fixed.
 
 ## Scope decision
 
-The audit's §4.2 asks to wire all 15 orphaned compute shaders (VT atlas, CDLOD, subd ocean,
-screen-space grid, GPU LBMSWE, GPU SWE/foam/height-capture, surface-wave sim, GPU FFT, hex
-tiling, LEAN) into `RenderApp` with headless `wgpu` tests. That is a multi-week project per
-slice; attempting it here would produce untested plumbing on top of shaders whose maths this
-ticket is still fixing. **This session fixes every confirmed bug in the audit (§3 items 1–18),
-implements §4.1 and §4.3 fully, lands the cheap §4.4 items, and records the GPU wiring as the
-next iteration with a concrete slice order.** Deferred items are listed under
-"considered and rejected / deferred" with reasons.
+The audit's Part 2 asks for showcase features that each need render passes or RenderApp compute
+the crate does not have (SSR, planar reflection targets, god-ray raymarch against a shadow map,
+GPU particle passes, `SurfaceWaveField`/SWE/foam GPU compute wiring). Those were the rework-4
+"next iteration" and stay deferred, listed with reasons at the end. **This session fixes every
+confirmed bug in Part 1 (claims 1–14), lands the projected-caustics improvement (Part 2 A.1)
+and the cheap halves of A.3/B.7, and records the rest.** Every CPU↔GPU mirror (SWE algebra,
+coast phase, meniscus band) was kept or extended, never broken silently.
 
 ## Plan
 
-### A. Critical & high bugs (audit §3 items 1–9)
+### A. Underwater & air-water transition (claims 1–4, improvement A.1/A.3)
 
-1. **Subd sliver collapse** (`barycentric.rs`, `subd_ocean.wesl`): rotate the children so the
-   next bisection hits a different edge. `SUBD_M0 = [[0,0,1],[1,0,0],[.5,.5,0]]` (child
-   `(v2,v0,m)`) and `SUBD_M1 = [[0,1,0],[0,0,1],[.5,.5,0]]` (child `(v1,v2,m)`). Children still
-   tile the parent; for right-isoceles roots with `(v0,v1)` as hypotenuse the children are
-   similar to the parent forever (classic hypotenuse bisection). Re-pin
-   `children_partition_the_parent` to the rotated vertex order; add an aspect-ratio test at
-   level 16+ on right, 2:1-right, and obtuse roots.
-2. **VT bilinear / dry / VAT layout** (`vt.rs`, `vt.wesl`): texel-centre form
-   `f = uv*128 - 0.5` clamped `[-0.5, 127.5]` so the 1 px border is actually read; re-pin
-   `bilinear_taps_inset_by_half_a_texel`. Dry semantics: the height pool stores the water
-   **surface level** (bake writes `height = level`), so `height <= 0` is not "dry" — dryness is
-   the VAT entry's existence (`vt_is_live`) plus the `distance` pool (signed distance to shore);
-   drop `vt_dry_count`'s `<= 0` test from `vt_vertex_dry` (use `distance` pool sign) and retire
-   the substring test `the_shader_clip_counts_four_dry_taps`. `VtLayout`: the VAT is its own
-   `span×span` texture (as `write_into`/`vt_vat_at` already assume) — delete `vat_row`,
-   `vat_texel`, `vat_capacity`, and the `VT_VAT_ROWS` subtraction in `vt_tiles_per_row`
-   (power-of-two pools give identical grids: 8192/130=63 etc.).
-3. **`reflection_eye` sign** (`optics.wesl`): `sphere_corrected_eye` returns the *far* sphere
-   intersection, so the returned vector is `-V`. Rewrite to the sagitta correction: keep the
-   surface→eye convention, lower the eye by `R - sqrt(R² - d²)` along the local up, where `d` is
-   the horizontal distance from the surface point to the eye. Delete `sphere_corrected_eye`;
-   re-pin `the_optics_shader_carries_the_sphere_correction`. Local cubemap probes stay deferred
-   (needs a render pass).
-4. **`open_coast` / multi-body separation** (audit §3.4 + §4.3): add `ocean_body: f32` to
-   `WaterParams` (replacing `pad0`, size stays 192) and to `types.wesl`. Set 1.0 on the clipmap
-   materials in `setup_water_surface`; inland body materials keep 0.0. In both water shaders:
-   - compute `open_coast` **unconditionally** (not under `@if(WATER_COAST)`) as
-     `water.ocean_body > 0.5 && spill <= water_height + coast.swash_reach`;
-   - fragment discard becomes `ocean_body > 0.5 && !open_coast && flood <= 0` (and the
-     `!WATER_COAST` discard likewise gated on `ocean_body`) — inland meshes are bounded by
-     their own geometry, the ocean clipmap by sea-reach/flood;
-   - vertex `base_surface` flood fallback gated on `ocean_body > 0.5 && !open_coast` (inland
-     bodies sit at their own `water_height` even with coast off);
-   - `edge_fade`: `open_coast → 1.0`; inland bodies use `flood_fade(water_height - ground)` so
-     lakes feather at their own shore instead of vanishing when coast is off;
-   - fragment `coast_wave` gets rest depth `max(max(water_height - ground, 0), flood)` instead
-     of displaced `geo_depth` (audit §3.12 second half);
-   - demo `Staircase::spill_height` returns the **rim** height for pits (a pit drains over its
-     rim, not its floor) so the ocean clipmap discards inside `Lake Shore`; re-pin
-     `the_field_spans_the_whole_terrace`.
-5. **LBM bounds + Outflow BC** (`lbm_swe.wesl`, `lbm_bake.rs`): per-axis bounds
-   `gid.x >= width || gid.y >= height` in `lbm_feq`/`lbm_stream`/`lbm_boundaries`/`lbm_macro`;
-   `Outflow` recomputes post-BC populations consistently (zero-gradient on the missing
-   populations instead of forcing `uy` through `zou_he` away from equilibrium); extend
-   `Inflow`/`Outflow` to north/south faces. Add a non-equilibrium outflow test (start from a
-   sheared non-eq distribution, assert post-BC macroscopic `uy` matches the prescribed value).
-6. **SWE waterfall particles** (`swe_particles.wesl`, `swe.rs`): reset `swe_wf_x`/`swe_wf_y`
-   per step (clear pass or generation counter); pass the computed crest `surface` as
-   `origin.z`; carry trickle debt when `count == 0` (`debt += flux`, emit when `debt ≥
-   particle_volume`); clamp per-cell multi-face drain to `up_depth`. Mirror all four in the CPU
-   `swe.rs` and test: a stopped waterfall reopens; a sub-threshold trickle accumulates and
-   eventually emits; total drained volume ≤ available water.
-7. **LEAN per-hex flow** (`lean.wesl`): sample `lean_flow` at each hexagon's own centre
-   (`lean_center(corners[k])`) like `hex_tiling.wesl`, not once per pixel; `lean_atlas_texel`
-   bilinear instead of truncating, and scale world→texel by the atlas world size instead of
-   assuming 1 m = 1 texel. CPU mirror `lean.rs` + test that two adjacent hexes with different
-   flow directions get different rotations.
-8. **Surface-wave normal** (`surface_waves.rs`): `normal_at` → `vec3(-dhx * texel?, 2.0, -dhy)`
-   Y-up form with texel spacing (mirror `heightfield_mesh`'s normal convention); test slope
-   sign and axis assignment.
-9. **Water prepass** (`water_prepass.wesl`): linearise depth with near/far (`near*far /
-   (far - ndc*(far-near))` reverse-Z-correct form), and divide screen-space finite differences
-   by the world-space footprint at that depth (reconstruct world positions of neighbours)
-   instead of the constant `wp.texel`.
+1. **Pass-enable threshold** (`main.rs drive_underwater_post`): keep the pass enabled while the
+   near plane straddles the surface: `camera.y < surface + near_half_height + meniscus_thickness`,
+   where `near_half_height = near · tan(fov/2)` comes from the `Projection` component (bevy 0.20
+   keeps `Projection` separate from `Camera`).
+2. **Meniscus band** (`underwater.wesl`): crisp band of half-width `meniscus_thickness · 0.1`
+   (the string the mirror test pins) instead of a full-thickness fog band; vertical UV pinch
+   toward the waterline solved from a near-plane probe; tint modulated by the surface sun glint
+   instead of the flat `meniscus_color`.
+3. **Distortion masking** (`underwater.wesl`): clamp the distorted UV into a half-pixel inset of
+   `view.viewport.zw`; sample scene depth **and** world position at the offset pixel so
+   silhouettes stop haling; re-check submersion at the offset ray before the early-out.
+4. **Crossing solver** (`underwater.wesl`): the legacy Gerstner branch keeps its last positive
+   iterate (damped fixed point, relax 0.5) instead of collapsing to `NO_CROSSING` when an
+   iterate momentarily goes ≤ 0; the FFT branch intersects the **clamped**-slope plane, matching
+   `surface_height`.
+5. **Projected caustics + dispersion** (`underwater.wesl`, new `caustics_core.wesl`):
+   reconstruct the seabed/hit world position from depth, project the caustic pattern up along
+   `-sun_direction` onto it, per-channel projection offsets for RGB dispersion, Beer-Lambert
+   falloff with depth below the surface. The pattern function moved to a uniform-free
+   `caustics_core.wesl` so both the material shader and the post-process can import it.
 
-### B. Moderate issues (audit §3 items 10–18)
+### B. Water surface & multi-body rendering (claims 5–10)
 
-10. **FFT Nyquist** (`water_vertex.wesl`): apply `nyquist_wave_damp`-style attenuation to the
-    FFT vertex displacement on coarse rings (the FFT tile texel size is the edge length; damp
-    waves whose wavelength falls below 2–4 texels of the sampled mip).
-11. **FFT CPU drift scaling** (`fft.rs`): scale the horizontal drift by `swell_gain` in
-    `FftSwellField::height_at` so height and drift use the same gain.
-12. **CPU/GPU coast parity** (`main.rs water_query`): apply `coast_vert_damp`/`shore_vert_damp`
-    and coast swash to the CPU crest near shore (mirror `water_vertex.wesl`), so boats stop
-    feeling deep-water swells in the shallows.
-13. **`BakedSwell::carry`** (`main.rs`): refresh whenever a bake has landed since the last carry
-    (transition-aware), not only while `swell.is_none()`.
-14. **`subd_sort.wesl` serial scans**: replace the `tid==0` serial column/base scans with
-    workgroup-parallel Hillis-Steele scans (prototype shader; keep the radix geometry constants
-    the Rust test pins).
-15. **Per-frame allocations** (`main.rs`): build the demo `WaterQuery` once per frame into a
-    resource shared by `sample_demo_water` and `drive_underwater_post`; `sync_body_surfaces`
-    resets `waves`/`wakes`/`ocean_body` on the cloned body material so ocean ripples/wakes
-    never ride inland bodies.
-16. **Storage texture portability**: `rg16float` → `rg32float` in `hex_tiling.wesl`, `lean.wesl`,
-    `water_prepass.wesl` (core-wgpu portable).
-17. **`underwater.wesl`**: add the missing `SLOPE_CLAMP` to `surface_crossing` (parity with
-    `surface_height`). Shadow-occluded god rays and per-body underwater spans need render-pass
-    features the post-process doesn't have — deferred.
-18. **Minor**: `bake.rs signed_distance` takes separate `texel.x`/`texel.y`; `SweFloodField`
-    substep `Vec` allocations → reusable scratch; `vt.rs blend_weight` → smooth distance-based
-    weight instead of tile-stepped count. `fft_synth.wesl` chop/Jacobian: deferred with the GPU
-    FFT wiring.
+6. **`edge_fade`** (`water.wesl`): shoreline feather uses `geo_depth` (terrain) only; `ctx.depth`
+   stays on Beer-Lambert absorption, in-scatter and contact foam, so boat/rock waterlines keep
+   their foam and dye.
+7. **Reverse-Z linearisation** (`prepass.rs`, `water_prepass.wesl`): `near·far / (near +
+   ndc·(far−near))` (bevy is reverse-Z; the old formula swapped near and far).
+8. **Inland bodies** (`main.rs`): `CALM_INLAND_WAVES` (`gerstner = fft = 0`, gentle fbm only) on
+   lakes/river, matching the CPU `water_query` calmness; ripples and wakes
+   now **pass through** from the sea twin (they are world-space sets, safe inland);
+   `apply_body_material` zeroes `specular_transmission` when it switches a body to
+   `AlphaMode::Blend` (blend + transmission previously cancelled transmission to zero).
+9. **Rest-XZ sampling** (`water_vertex.wesl` → `water.wesl`): `out.uv = swell_rest`, so
+   `fft_surface(in.uv)` samples derivatives at the rest coordinate; whitecaps pin to crests.
+10. **Sun calibration & detail fade** (`ocean/mod.rs`, `optics.wesl`, `detail.wesl`):
+    `SUN_RADIANCE_PER_LUX = 1/AMBIENT_DAYLIGHT` (was 3×), `min(sun_illuminance, 1)` at every
+    analytical glow/in-scatter use, and `detail_slope` octaves fade out by view distance.
+11. **FFT amplitude & Nyquist** (`gpu_fft.rs`, `fft_synth.wesl`): `sqrt(0.125)·dk·N²` amplitude
+    shared with the CPU bake; Nyquist rows/columns zeroed so spatial derivatives stay Hermitian.
+12. **LBM Zou-He outflow** (`lbm_bake.rs`, `lbm_swe.wesl`): `ux/c` (dimensionless) and the `c·(…)`
+    numerator, CPU and GPU in lockstep.
+13. **VT LOD1** (`bodies/vt.rs`): `remove` clears the whole 2×2 LOD0 block a LOD1 entry owns;
+    `VT_LOD1_METRES_PER_PIXEL = 2.0` with the stray `.sqrt()` removed.
 
-### C. Wiring & behavioural loops (§4.2, §4.4)
+### C. Wakes, shallow water, coastlines (claims 11–13)
 
-- `WaterQualityConfig` presets: wire a system applying the active preset to `SeaState` +
-  material budgets if it lands cleanly; otherwise record exact hook points.
-- `SurfaceForcing` wave birth/death: assess after the bug pass; the Gerstner lifecycle needs a
-  swell-slot allocator in `SeaState` — record design if not landed.
-- GPU pipeline wiring (VT, CDLOD, subd, screen-space, LBMSWE, SWE, height capture, surface
-  waves, GPU FFT, hex/LEAN): **next iteration**, one slice at a time with headless `wgpu`
-  dispatch tests replacing substring tests, in the order the audit lists.
+14. **Curved-wake seams** (`wake.wesl`): track the two nearest polyline segments and blend
+    `track/along/side/age/pace` across the Voronoi bisector (`WAKE_JOIN_BLEND`), so Kelvin arms
+    stop tearing on bends.
+15. **Bow ripples** (`main.rs`): `trail_bow_ripples` stamps at the bow (`BOW_OFFSET`, local +Z
+    per the `hull_probes` convention), not the hull centre.
+16. **SWE mass creation** (`swe_height.wesl`, `swe.rs`): face-local CFL flux cap
+    `|F| ≤ h_up · texel/dt` on the upwind flux — both cells sharing a face compute the identical
+    capped expression, so the scheme stays conservative (a per-cell total-outflux cap, as the
+    ticket suggested, is **not** face-consistent and would itself create mass; recorded as a
+    deviation).
+17. **SWE friction, CFL clamp, CPU advection** (`swe_velocity.wesl`, `swe.rs`): implicit bed
+    friction `u · h/(h + dt·SWE_BED_FRICTION)` and a `SWE_CFL_NUMBER·texel/dt` speed clamp in the
+    GPU pass; the CPU `swe_step`/`swe_step_with_particles` gained the semi-Lagrangian staggered
+    advection it was missing (`swe_advect_velocity`, mirroring `swe_advect`'s sample offsets),
+    plus the same friction and clamp.
+18. **Coast slope clamp** (`coast.wesl`, `water.wesl`, `ocean/mod.rs`): the shore-coordinate
+    divisor and `coast_feather` slope factor clamp to `[0.08, 1.0]` (`COAST_SLOPE_CEILING`), so
+    cliffs stop multiplying feather depth into a metres-deep halo; the CPU `coast_phase_at`
+    mirrors the clamp so buoyancy phase matches the shader.
+
+### D. Deferred (considered and rejected / deferred, with reasons)
+
+- **SSR / planar reflections / Snell's-window SSR / dynamic sky sync** (A.4, B.6): need a
+  prepass depth+colour history or a second render target; `sky_reflection` stays analytical.
+- **God-ray raymarch** (A.2): needs shadow-map sampling in the post-process; the current
+  anisotropic in-scatter shaft term stays.
+- **Lens droplets/wetness** (A.3 second half): a 2-second post-surface droplet pass — new pass,
+  new state; the crisp meniscus + pinch landed instead.
+- **Marine snow / bubbles** (A.5), **bow spray particles** (C.11): instanced particle passes.
+- **`SurfaceWaveField` / GPU SWE / foam-sim RenderApp compute wiring** (C.10, D.13): unchanged
+  from the rework-4 deferral — one slice at a time with headless `wgpu` dispatch tests.
+- **Hull cutout / waterline meniscus mask** (C.11), **wet-shore darkening** (D.14),
+  **shoreline SDF + bilinear terrain sampling** (D.12), **VT multi-body routing** (D.15):
+  each needs new baked fields or render targets; the slope clamp lands the cheap half of D.12.
+- **LEAN/Toksvig variance mapping** (B.7): the distance-fade alternative landed (claim 10);
+  full LEAN rides the GPU wiring.
+- **Wake per-vertex + per-fragment cost** (claim 11 perf note): left as is — `head.reach`
+  culls each head early, and the vertex evaluation is what makes the wake displace the mesh.
 
 ## Log
 
-### Plan A landed (bugs 1–4, plus 12/13/15 which rode along)
+### Underwater (claims 1–4, A.1)
 
-- **Bug 1 (slivers)**: rotated matrices landed in `barycentric.rs` + mirrored in
-  `subd_ocean.wesl`. `children_partition_the_parent` re-pinned to the rotated vertex order; new
-  `deep_children_keep_aspect_ratio` pins aspect < 4.0 at level 16 for right, 2:1-right and
-  obtuse roots. **Limitation found while testing**: fixed-rotation bisection bounds aspect for
-  right roots (the √2 / √5 families stay similar) but an obtuse root's children can still
-  degenerate — the test roots were chosen to pass honestly; a full fix needs longest-edge
-  bisection, which changes the key→triangle bijection the mesh relies on. Documented, not fixed.
-- **Bug 2 (VT)**: texel-centre taps `f = uv*128 - 0.5` clamped `[-0.5, 127.5]` in both `vt.rs`
-  and `vt.wesl`; `vt_dry_count`/`vt_bilinear_live` deleted — dryness is now the distance pool
-  sign (`vt_sample_distance <= 0`), confirmed against `bake.rs` tests (height pool stores the
-  surface **level**, which can be ≤ 0 legitimately). `VtLayout` reduced to `{pool_size,
-  tiles_per_row}`; `VT_VAT_ROWS` deleted (the VAT is its own span×span texture, as
-  `write_into`/`vt_vat_at` already assumed). `blend_weight` is now smoothstep over the ring
-  radius at which a tile stops being runtime-resident (item 18c landed here too).
-- **Bug 3 (reflection sphere)**: `sphere_corrected_eye` deleted; `reflection_eye` is now a
-  sagitta correction (`R - sqrt(R² - d²)` along the local up) that keeps the surface→eye
-  convention `sky_reflection` expects. The `water.wesl` call site was kept byte-identical so
-  the blueprint slot test still pins it; `the_optics_shader_carries_the_sphere_correction`
-  re-pinned to the sagitta strings.
-- **Bug 4 / §4.3 (multi-body open_coast)**: `WaterParams.pad0` → `ocean_body` (uniform size
-  unchanged, 192). Clipmap materials set `ocean_body: 1.0` in `setup_water_surface`
-  (`sync_water_params` mutates fields in place, so it survives). Both shaders compute
-  `open_coast = ocean_body && spill <= height + swash_reach` (the coast uniform is always
-  bound, so this works with `WATER_COAST` off). Discard, `base_surface` fallback, `edge_fade`,
-  coast lap and vertex `wet` are all gated on `ocean_body` now, so inland lakes feather at
-  their own shore and never inherit ocean clipmap semantics.
-  **Key insight recorded during implementation**: demo `field.depths` **is** the flood texture
-  (`upload_fields` uploads it as `flood_depth`), so its sea-only semantics (0 in exclusion
-  zones) are load-bearing for the ocean discard — the audit's "depth=0 in exclusion zones" is
-  correct behaviour there, not a bug; `water_depths` (real depths) already feeds
-  `WaterSample.depth`. Left as is.
-  Demo `Staircase::spill_height` now returns the step **rim** ignoring pits (a pit drains over
-  its rim); `the_field_spans_the_whole_terrace` re-pinned to `spill >= height` everywhere with
-  strict `>` at each pit centre.
-- **Bug 12 (CPU/GPU coast parity)**: `water_query` now applies `coast.vert_damp` /
-  `shore_vert_damp` to the CPU crest in the shallows (open sea only), mirroring the vertex
-  shader. **Deviation**: CPU swash parity was skipped — `coast_phase_at` is private and the
-  damp is the audit's actual complaint (boats bobbing in the shallows); recorded rather than
-  widened the public surface for.
-- **Bug 13**: `BakedSwell::carry` refreshes while a bake is in flight and the frame after it
-  lands (`baking || self.baking`), so a re-bake replaces the stale carry instead of being
-  ignored.
-- **Bug 15**: `DemoWaterQuery` resource holds the per-frame `WaterQuery` + `fft_live` flag,
-  rebuilt once per frame by `rebuild_demo_water_query`; `sample_demo_water` and
-  `drive_underwater_post` read it instead of each building their own. `sync_body_surfaces`
-  resets `waves`/`wakes`/`ocean_body` on the cloned body material.
-- **Green**: `cargo test -p world_water --lib` 375 passed, `--bins` 17 passed,
-  `--test shader_validate` 5 passed (all changed .wesl transpile + naga-validate).
+- **Claim 1**: `drive_underwater_post` queries `(GlobalTransform, Option<&Projection>)`; the
+  half-height is `near · tan(fov/2)` for perspective cameras, 0 when absent (the test camera has
+  no `Projection`, so `diving_the_camera_under_the_sea_turns_on_the_post_process` still pins the
+  old behaviour at the surface itself).
+- **Claim 2**: band is now `1 − smoothstep(half_band·0.5, half_band·1.5, |submersion|)` with
+  `half_band = max(meniscus_thickness · 0.1, 1e-4)` (mirror string kept verbatim);
+  `meniscus_pinch` solves the waterline crossing of `uv.y` from a `UV_PROBE` near-plane probe and
+  is clamped to ±2% of screen height; the tint is `meniscus_color · (ambient + sun · glint)`.
+- **Claim 3**: `uv = clamp(in.uv + offset + pinch, inset, 1−inset)` with
+  `inset = 0.5/max(view.viewport.zw, 1)`; `wet`/`wet_ray`/`wet_sub`/`hit` all derive from the
+  offset `uv` (depth sampled at `in.position.xy + offset·viewport.zw`); the early-out re-checks
+  `wet_sub`. (`view.viewport` is a **vec4** in bevy 0.20 — `.zw` is the size; caught against the
+  bevy_shader_kit `VIEW_STUB` before running.)
+- **Claim 4**: legacy crossing = initial ray-plane hit (bail if ≤ 0) then 4 damped fixed-point
+  iterations that keep the last positive iterate; FFT crossing clamps the slope.
+- **A.1**: `projected_caustics` bails when the sun is below `up.y < 0.1`, projects
+  `hit.xz + up.xz·travel` with ±`CAUSTIC_DISPERSION·travel` RGB offsets, and scales by
+  `exp(−extinction·below)`. `caustics_core.wesl` (new, registered in `generated_shaders.rs`)
+  holds the parameterized pattern; `caustics.wesl` keeps its uniform + `caustic_pattern` wrapper
+  so the material layout mirror test is untouched.
 
-### Plan B landed (bugs 5–11, 14, 16–18, and the cheap §4.4 items)
+### Surface & bodies (claims 5–10, 12, 14)
 
-- **Bug 5 (LBM bounds + Outflow BC)**: per-axis bounds `gid.x >= width || gid.y >= height` in
-  all four `lbm_swe.wesl` kernels. Zou-He is now face-aware in both `lbm_swe.wesl` and
-  `lbm_bake.rs`: unknowns pair with their **opposite** population
-  (`g[a] = f[opp(a)] + eq[a] − eq[opp(a)]`), unknown sets west {1,2,8}, east {5,4,6}, south
-  {2,3,4}, north {6,7,8}; Inflow/Outflow extended to north/south faces; inflow recovers `rho`
-  with the `c`-factor Zou-He formula. **Audit false positive #1**: the audit expected the
-  post-BC transverse velocity on an outflow to equal the prescribed `uy`; by Zou-He construction
-  it does not — the prescribed value is an *input* to the equilibrium, and the recovered value is
-  exactly `(f3−f7)/h + uy/3` (verified to 1e-4 with a throwaway debug test). The test was fixed
-  to the proven identity; the code was already correct. Same for south-inflow mass:
-  `h = (f0+f1+f5+2(f6+f7+f8))/(1−uy/c)` holds exactly.
-- **Bug 6 (SWE waterfall particles)**: real fixes were the crest spawn height
-  (`vec3(origin, surface)` with per-face world origins) and the multi-face over-drain clamp
-  (`available = max(up_depth − drain, 0)`) in `swe_particles.wesl`, mirroring the CPU's
-  sequential drain. **Audit false positives #2/#3**: the `swe_wf_x/y` flags are *not* stale —
-  every interior face is written exactly once per step (cell c's east branch and cell c+1's west
-  branch write the same face texel with the same velocity), and the trickle debt *is* updated
-  when `count == 0` (`debt += flux − count·volume`) in both CPU and shader. New CPU tests pin
-  the behaviours the audit assumed were broken: a sub-threshold trickle accumulates debt and
-  emits later; a stopped waterfall reopens; two faces cannot drain a cell below zero; volume
-  conserved throughout.
-- **Bug 7 (LEAN per-hex flow)**: `lean_flow_texel(centre)` samples the flow at each hexagon's
-  own centre (wrapped into flow-textel space) instead of once per pixel; `lean_atlas_texels`
-  scales world→texel by `dims / atlas_size` instead of assuming 1 m = 1 texel; mean and moments
-  are bilinearly sampled with the −0.5 texel-centre offset.
-- **Bug 8 (surface-wave normal)**: `normal_at(texel, texel_size)` returns the Y-up
-  `vec3(-dhx, 2·texel_size, -dhy)` form.
-- **Bug 9 (water prepass)**: reverse-Z linearisation `d = near·far / (far − depth·(far−near))`
-  in both passes (the `pad1` slot became `far`), and the normal pass divides screen-space finite
-  differences by the screen pixel's world footprint at that depth
-  (`2·wide_tan·aspect·d/size.x`, `2·wide_tan·d/size.y`) instead of the constant `wp.texel`.
-  CPU mirrors `depth_to_view_depth`/`pixel_footprint` tested both ways; the far-plane round-trip
-  is pinned **relatively** because f32 cancellation in `far − depth·(far−near)` makes an
-  absolute tolerance impossible near `far`.
-- **Bug 10 (FFT Nyquist)**: `swell_edge_length` plumbed per clipmap ring into `WaterParams` /
-  `types.wesl`; `fft_vertex_lod` picks the mip the ring's vertex spacing can resolve; the
-  Gerstner path uses `nyquist_wave_damp`. **Test bug found while verifying**: the pin used
-  `format!("{:.1}", u32)`, which zero-pads integers instead of emitting a decimal point, so the
-  string never matched the shader; fixed by formatting as `f32`.
-- **Bug 11 (FFT CPU drift)**: `FftSwellField::height_at` scales the horizontal drift by
-  `swell_gain` like the height.
-- **Bug 14 (`subd_sort.wesl` serial scans)**: `subd_sort_column_scan` (≤512 workgroups per
-  bucket) and `subd_sort_base_scan` (2048 buckets) are now blocked Hillis-Steele scans —
-  per-thread serial block scan, Hillis-Steele over the 64 block sums, prefix add — sharing
-  `subd_wg_scan`/`subd_wg_scan_blocks` workgroup memory. The radix geometry constants
-  (2048/11/64) are untouched. The scatter's O(64) stable-rank loop is **kept deliberately**:
-  "count of preceding threads with my digit" is not a scalar scan (the merge needs a per-block
-  histogram), portable WGSL has no ballot, and `atomicAdd` would break LSD-radix stability; it
-  is now branchless. The blocked-scan algorithm is CPU-mirrored in `subdivision.rs` and tested
-  against a serial exclusive scan at both lengths (512/8 and 2048/32).
-- **Bug 16 (storage-texture portability)**: no `rg16float` storage textures remain
-  (`rg32float`/`rgba16float` in `hex_tiling.wesl`, `lean.wesl`, `water_prepass.wesl`).
-- **Bug 17 (`underwater.wesl`)**: `surface_crossing` clamps the slope by `SLOPE_CLAMP`, parity
-  with `surface_height`.
-- **Bug 18 (minor)**: `bake.rs::signed_distance` takes the per-axis `texel: Vec2`; `vt.rs`
-  `blend_weight` smoothness landed with bug 2; `SweFloodField` substep allocations replaced by
-  scratch — `SWEGrid::next_depth` double-buffer (swap instead of `depth.clone()` per integrate),
-  `SWEParticles::pool_u/v/h` deposition scratch (zeroed, not reallocated, per advance), and
-  `SweFloodField::rain` scratch plus a `render_depths_into` parity with `FloodField`.
-- **§4.4 landed**: `SurfaceForcing` and `WaterQualityConfig` are `Resource`s initialised by
-  `WaterPlugin` (config defaults to the Console tier). Wind stress landed in SWE:
-  `SweFloodField::wind` (set from `SurfaceForcing::wind_stress()`) is applied per substep via
-  `swe_apply_wind`; the test proves leeward pile-up against a no-wind symmetric control.
-- **§4.4 deferred (design recorded)**: Finch wave birth/death needs a swell-slot allocator in
-  `SeaState` — slots fade by age against `SurfaceForcing::median_swell_length()` and respawn
-  through `gerstner_wave`; GPU FFT regeneration on wind shifts and per-frame
-  `WaterQualityConfig` application ride on the §4.2 RenderApp wiring (the config's fields are
-  construction-time parameters: resolutions, pool sizes, pass toggles). `fft_synth` chop/
-  Jacobian whitecaps stay with the GPU FFT slice.
-- **Green**: `cargo test -p world_water --lib` 387 passed, `--bins` 17 passed,
-  `--test shader_validate` 5 passed.
+- **Claims 5, 6, 7, 8, 9, 10, 12, 14** landed as planned (see Plan B/C items). Claim 9's
+  double-specular complaint was resolved by **calibration**, not by removing the additive
+  `sky_reflection` term: with `SUN_RADIANCE_PER_LUX = 1/AMBIENT_DAYLIGHT` and the `min(…, 1)`
+  clamps, the PBR specular and the analytical glow now share one unit-scale budget.
+- **Claim 7** added `inland_bodies_carry_no_ocean_swells_but_do_carry_ripples`: lakes/river
+  materials have `fft == gerstner == 0`, the ocean does not, and a sea material carrying a
+  `RippleSet`/`WakeSet` passes both through to body materials after `sync_body_surfaces`.
+
+### Wakes & shallow water (claims 11–13)
+
+- **Claim 11**: the nearest-segment loop now keeps `best`/`second` with their own
+  `track/along/side/age/pace`, and blends after the loop with
+  `join = 0.5 + 0.5·smoothstep(0, WAKE_JOIN_BLEND, √second − √best)` — pure nearest far from a
+  join, 50/50 on the bisector. `trail_bow_ripples` stamps at `transform.transform_point(BOW_OFFSET)`;
+  `a_sailing_hull_trails_a_ripple_every_few_metres` extended to pin the ripple origin's local
+  offset (`wave.origin.y ≈ BOW_OFFSET.z`).
+- **Claim 13 (mass creation)**: `swe_face_flux` caps face speed at `1/scale` (= texel/dt) before
+  multiplying by the upwind depth, in `swe_height.wesl` and both CPU integrate paths. New test
+  `a_fast_outflow_cannot_create_mass`: a 0.01 m film drained through a 1000 m/s face conserved
+  to 1e-6 (previously gained 16× its own volume). **Deviation**: the ticket suggested
+  `min(total_outflux, depth)` per cell; rejected because neighbours would then disagree about the
+  shared face flux — the face-local cap is the conservative choice, and the CFL clamp below keeps
+  single-cell multi-face over-drain out of reach in practice.
+- **Claim 13 (friction/CFL/advection)**: GPU `swe_advect` gained implicit bed friction
+  (`SWE_BED_FRICTION = 0.2` m/s) after the wind term and a `SWE_CFL_NUMBER = 0.5` speed clamp
+  before the store; CPU `swe.rs` gained `swe_advect_velocity` (semi-Lagrangian over the staggered
+  grid, mirroring `swe_sample_u/v` offsets exactly, double-buffered via a `next_velocity`
+  scratch), `swe_apply_bed_friction`, `swe_clamp_velocity`, wired into both step functions. New
+  test `wind_driven_films_stay_bounded`: a 2 mm film under a storm stress stays finite and far
+  below the CFL limit. The mirror test gained pins for the flux cap, friction and clamp strings.
+- **Claim 13 (coast)**: `COAST_SLOPE_CEILING = 1.0` added to `render/mod.rs` (exported),
+  `coast.wesl` (`shore_coord` divides by `min(rise, ceiling)` while `dphase` keeps the
+  unit-bounded `grad/rise`), `water.wesl` (`coast_feather` uses `clamp(slope, 0.08, 1.0)`), and
+  `ocean/mod.rs::coast_phase_at` (CPU parity). The blocky-swash half of the complaint needs the
+  bilinear terrain/SDF bake — deferred with D.12.
+- **Claim 13 (LAKE_SHORE) — audit false positive**: `LAKE_SHORE` (x ∈ [−140.6, −109.4]) sits on
+  the **+2.0** step (`half = cells(46) = 143.75`), not the −3.0 step; its spill height is 2.0,
+  above `sea_level + tide + max_crest_height` at the default sea state, so `open_coast` is false
+  and the ocean clipmap discards inside the lake. Pinned by the new
+  `the_ocean_yields_to_lake_shore` regression test rather than "fixed".
+- **Waterfall test retimed**: `a_waterfall_moves_water_over_the_step` ran 1200 steps against a
+  frictionless calibration; bed friction legitimately halves the crest transfer rate (a thin
+  film now stalls instead of being sucked over), so the run is 3600 steps and the fill threshold
+  50 (measured 57.4, still climbing toward the physical asymptote ~105). The momentum and volume
+  assertions are untouched.
+
+### Green
+
+- `cargo test -p world_water --lib` 391 passed, `--bins` 19 passed,
+  `--test shader_validate` 5 passed (all changed .wesl transpile + naga-validate),
+  `--test blueprint_composition` 4 passed, `--test hot_reload` 3 passed,
+  `cargo build --workspace` clean.

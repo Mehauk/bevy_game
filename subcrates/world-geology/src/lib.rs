@@ -102,6 +102,7 @@ pub struct MacroWorld {
     pub surfaces: BakedSurfaces,
     pub spec: WorldGridSpec,
     pub control_sampler: streaming::voxel::ControlSampler,
+    pub height_bounds: control_map::HeightBounds,
     heights: Arc<Vec<f32>>,
 }
 
@@ -132,13 +133,15 @@ fn build_macro_world(
     let height = images.add(control_map::macro_height_image(&heights, CONTROL_RESOLUTION));
     let control = images.add(control_map::control_map_image(&control_texels, CONTROL_RESOLUTION));
     let climate = images.add(control_map::climate_lut_image(&climate_texels));
+    let spec = control_map::control_spec(CONTROL_RESOLUTION);
     let macro_world = MacroWorld {
         control,
         height,
         climate,
         noise: create_noise_volumes(config.seeds.control, &mut images),
         surfaces: bake_surface_tiles(config.seeds.surfaces, &mut images),
-        spec: control_map::control_spec(CONTROL_RESOLUTION),
+        height_bounds: control_map::HeightBounds::new(&heights, spec),
+        spec,
         control_sampler: streaming::voxel::control_sampler(Arc::clone(&control_texels)),
         heights: Arc::new(heights),
     };

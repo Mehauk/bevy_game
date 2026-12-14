@@ -187,6 +187,60 @@ pub fn build_macro_height(config: &SkyrimWorldConfig, resolution: u32) -> Vec<f3
     values
 }
 
+pub struct HeightBounds {
+    levels: Vec<Vec<[f32; 2]>>,
+    sides: Vec<u32>,
+    spec: WorldGridSpec,
+}
+
+impl HeightBounds {
+    pub fn new(heights: &[f32], spec: WorldGridSpec) -> Self {
+        let mut levels: Vec<Vec<[f32; 2]>> = vec![heights.iter().map(|value| [*value, *value]).collect()];
+        let mut sides: Vec<u32> = vec![spec.resolution.x.max(1)];
+        while *sides.last().unwrap() > 1 {
+            let side = *sides.last().unwrap() as usize;
+            let next = side.div_ceil(2);
+            let previous = levels.last().unwrap();
+            let mut merged = vec![[f32::MAX, f32::MIN]; next * next];
+            for (index, span) in previous.iter().enumerate() {
+                let slot = index / side / 2 * next + index % side / 2;
+                merged[slot][0] = merged[slot][0].min(span[0]);
+                merged[slot][1] = merged[slot][1].max(span[1]);
+            }
+            levels.push(merged);
+            sides.push(next as u32);
+        }
+        Self { levels, sides, spec }
+    }
+
+    pub fn cell_metres(&self, level: usize) -> f32 {
+        self.spec.cell.x * self.sides[0] as f32 / self.sides[level] as f32
+    }
+
+    pub fn bounds_in(&self, min: Vec2, max: Vec2) -> (f32, f32) {
+        let extent = (max - min).max_element().max(0.0);
+        let mut level = 0;
+        while level + 1 < self.levels.len() && self.cell_metres(level) < extent {
+            level += 1;
+        }
+        let cell = self.cell_metres(level);
+        let side = self.sides[level] as i64;
+        let lo = ((min - self.spec.bounds_min) / cell).floor();
+        let hi = ((max - self.spec.bounds_min) / cell).floor();
+        let mut low = f32::MAX;
+        let mut high = f32::MIN;
+        for z in lo.y as i64..=hi.y as i64 {
+            for x in lo.x as i64..=hi.x as i64 {
+                let span = self.levels[level]
+                    [(z.clamp(0, side - 1) * side + x.clamp(0, side - 1)) as usize];
+                low = low.min(span[0]);
+                high = high.max(span[1]);
+            }
+        }
+        (low, high)
+    }
+}
+
 pub fn build_control_map(config: &SkyrimWorldConfig, resolution: u32) -> Vec<u16> {
     let spec = control_spec(resolution);
     let mut texels = vec![0u16; (resolution as usize) * (resolution as usize) * 4];
@@ -379,6 +433,51 @@ mod tests {
         assert_eq!(altitude_norm(MAX_ELEVATION), 1.0);
         let sea = altitude_norm(SEA_LEVEL);
         assert!(sea > 0.14 && sea < 0.16);
+    }
+
+    #[test]
+    fn the_bounds_pyramid_brackets_its_own_cells_exactly() {
+        let heights = build_macro_height(&config(), 16);
+        let spec = control_spec(16);
+        let bounds = HeightBounds::new(&heights, spec);
+        for (x, z) in [(0.0, 0.0), (37.0, -120.0), (-2500.0, 900.0)] {
+            let (low, high) = bounds.bounds_in(Vec2::new(x, z), Vec2::new(x, z));
+            let cell = heights[spec.cell_index(x, z)];
+            assert_eq!((low, high), (cell, cell), "a point query reads its own cell");
+        }
+    }
+
+    #[test]
+    fn the_bounds_pyramid_brackets_a_wide_rect() {
+        let heights = build_macro_height(&config(), 16);
+        let spec = control_spec(16);
+        let bounds = HeightBounds::new(&heights, spec);
+        let (low, high) = bounds.bounds_in(
+            Vec2::splat(WORLD_MIN),
+            Vec2::splat(WORLD_MIN + WORLD_SIZE),
+        );
+        assert_eq!(low, heights.iter().cloned().fold(f32::INFINITY, f32::min));
+        assert_eq!(high, heights.iter().cloned().fold(f32::NEG_INFINITY, f32::max));
+    }
+
+    #[test]
+    fn the_bounds_pyramid_never_underestimates_a_rect() {
+        let heights = build_macro_height(&config(), 64);
+        let spec = control_spec(64);
+        let bounds = HeightBounds::new(&heights, spec);
+        for (min, max) in [
+            (Vec2::new(-300.0, -120.0), Vec2::new(-260.0, -80.0)),
+            (Vec2::new(0.0, 0.0), Vec2::new(64.0, 64.0)),
+            (Vec2::new(111.0, -9.0), Vec2::new(112.0, -8.0)),
+        ] {
+            let (low, high) = bounds.bounds_in(min, max);
+            for z in min.y.floor() as i32..=max.y.ceil() as i32 {
+                for x in min.x.floor() as i32..=max.x.ceil() as i32 {
+                    let value = heights[spec.cell_index(x as f32, z as f32)];
+                    assert!(low <= value && value <= high, "{value} escaped [{low}, {high}]");
+                }
+            }
+        }
     }
 
     #[test]

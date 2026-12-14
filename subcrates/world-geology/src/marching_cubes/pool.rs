@@ -477,9 +477,9 @@ mod tests {
     #[test]
     fn slot_buffers_fit_the_declared_budget() {
         assert_eq!(SLOT_VERTEX_BUFFER_BYTES, 786_432);
-        assert_eq!(SLOT_INDEX_BUFFER_BYTES, 294_912);
+        assert_eq!(SLOT_INDEX_BUFFER_BYTES, 589_824);
         assert_eq!(INDIRECT_ARGS_BYTES, 20);
-        assert_eq!(POOL_MEMORY_BYTES, 553_658_368);
+        assert_eq!(POOL_MEMORY_BYTES, 1_056_979_968);
     }
 
     #[test]

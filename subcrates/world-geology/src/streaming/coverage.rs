@@ -33,24 +33,10 @@ fn cell_index(x: u32, z: u32) -> usize {
     (z * COVERAGE_CELLS + x) as usize * 2
 }
 
-fn cell_height_range(ground: &dyn Fn(f32, f32) -> f32, x: f32, z: f32) -> (f32, f32) {
-    let step = coverage_cell_metres() * 0.5;
-    let mut low = f32::MAX;
-    let mut high = f32::MIN;
-    for dz in 0..3 {
-        for dx in 0..3 {
-            let height = ground(x + step * dx as f32, z + step * dz as f32);
-            low = low.min(height);
-            high = high.max(height);
-        }
-    }
-    (low, high)
-}
-
 pub fn stamp_spans(
     spans: &mut [f32],
     blocks: impl Iterator<Item = BlockKey>,
-    ground: &dyn Fn(f32, f32) -> f32,
+    bounds: &dyn Fn(f32, f32, f32) -> (f32, f32),
 ) {
     let cell = coverage_cell_metres();
     for key in blocks {
@@ -66,7 +52,7 @@ pub fn stamp_spans(
                     continue;
                 }
                 let corner = Vec2::splat(WORLD_MIN) + Vec2::new(x as f32, z as f32) * cell;
-                let (low, high) = cell_height_range(ground, corner.x, corner.y);
+                let (low, high) = bounds(corner.x, corner.y, cell);
                 let bottom = origin.y.max(low - CAVE_CARVE_REACH);
                 let top = (origin.y + size).min(high + SURFACE_DETAIL_REACH);
                 if bottom > top {
@@ -96,7 +82,18 @@ pub fn coverage_image(spans: &[f32]) -> Image {
 }
 
 fn drawn_blocks(streamer: &VoxelStreamer) -> Vec<BlockKey> {
-    let mut blocks: Vec<BlockKey> = streamer.pool.drawn_blocks().collect();
+    let mut blocks: Vec<BlockKey> = streamer
+        .desired
+        .iter()
+        .filter(|key| {
+            streamer.fade_for(**key).unwrap_or(1.0) >= 1.0
+                && streamer
+                    .pool
+                    .slot_of(**key)
+                    .is_some_and(|slot| streamer.pool.index_count(slot) > 0)
+        })
+        .copied()
+        .collect();
     blocks.sort_by_key(|key| (key.origin_voxel, key.lod));
     blocks
 }
@@ -158,7 +155,11 @@ pub fn publish_voxel_coverage(
     stamp_spans(
         &mut coverage.spans,
         blocks.into_iter(),
-        &|x, z| world.ground_height(x, z),
+        &|x, z, cell| {
+            world
+                .height_bounds
+                .bounds_in(Vec2::new(x, z), Vec2::new(x + cell, z + cell))
+        },
     );
     let data: Vec<u8> = coverage
         .spans
@@ -193,8 +194,8 @@ mod tests {
         assert_eq!(spans[index + 1], EMPTY_TOP);
     }
 
-    fn flat(height: f32) -> impl Fn(f32, f32) -> f32 {
-        move |_, _| height
+    fn flat(height: f32) -> impl Fn(f32, f32, f32) -> (f32, f32) {
+        move |_, _, _| (height, height)
     }
 
     #[test]
@@ -257,7 +258,11 @@ mod tests {
     fn stacked_blocks_widen_one_cell_whichever_order_they_arrive() {
         let lower = BlockKey::new([0, 0, 0], 0);
         let upper = BlockKey::new([0, 32, 0], 0);
-        let slope = |x: f32, _: f32| if x < 8.0 { 4.0 } else { 12.0 };
+        let slope = |x: f32, _: f32, cell: f32| {
+            let near: f32 = if x < 8.0 { 4.0 } else { 12.0 };
+            let far: f32 = if x + cell <= 8.0 { 4.0 } else { 12.0 };
+            (near.min(far), near.max(far))
+        };
         for order in [[lower, upper], [upper, lower]] {
             let mut spans = empty_spans();
             stamp_spans(&mut spans, order.into_iter(), &slope);

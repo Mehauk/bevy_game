@@ -79,9 +79,12 @@ fn detail_fill(base: SurfaceDetail, filler: SurfaceDetail, amount: f32) -> Surfa
 }
 
 fn surface_normal(geometric: vec3<f32>, slope: vec2<f32>) -> vec3<f32> {
-    let gx = vec3<f32>(1.0, 0.0, 0.0);
-    let gz = vec3<f32>(0.0, 0.0, 1.0);
-    let t1 = normalize(gx - dot(gx, geometric) * geometric);
-    let t2 = normalize(gz - dot(gz, geometric) * geometric);
+    let helper = select(
+        vec3<f32>(1.0, 0.0, 0.0),
+        vec3<f32>(0.0, 0.0, 1.0),
+        abs(geometric.x) > 0.9,
+    );
+    let t1 = normalize(helper - dot(helper, geometric) * geometric);
+    let t2 = cross(t1, geometric);
     return normalize(geometric - (t1 * slope.x + t2 * slope.y));
 }

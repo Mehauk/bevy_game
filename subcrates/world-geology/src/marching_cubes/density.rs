@@ -22,6 +22,16 @@ pub const SHELF_GAIN: f32 = 1.5;
 pub const TERRACE_STEP: f32 = 14.0;
 pub const TERRACE_GAIN: f32 = 0.25;
 pub const DETAIL_AMPLITUDE: f32 = 16.0;
+pub const DETAIL_NYQUIST_NEAR: f32 = 2.0;
+pub const DETAIL_NYQUIST_FAR: f32 = 3.0;
+
+pub fn detail_octave_gain(frequency: f32, voxel_size: f32) -> f32 {
+    smoothstep(
+        DETAIL_NYQUIST_NEAR * voxel_size,
+        DETAIL_NYQUIST_FAR * voxel_size,
+        1.0 / frequency,
+    )
+}
 
 pub fn flat_spot_blend(inner_radius: f32, outer_radius: f32, distance: f32) -> f32 {
     smoothstep(outer_radius, inner_radius, distance) * FLAT_SPOT_BLEND
@@ -76,17 +86,57 @@ mod tests {
 
     #[test]
     fn the_full_density_evaluates_every_nine_octaves() {
-        for name in ["density_full"] {
-            let body = function_body(DENSITY, name);
-            assert!(body.contains("fbm_9_octaves("), "{name} must evaluate nine octaves");
-            assert!(!body.contains("fbm_6_octaves("), "{name} must not drop three octaves");
-        }
+        let full = function_body(DENSITY, "density_full");
+        assert!(
+            full.contains("density_detail("),
+            "density_full must use the band-limited nine-octave detail"
+        );
+        assert_eq!(
+            function_body(DENSITY, "density_detail").matches("fbm_octave(").count(),
+            9,
+            "the full detail must evaluate nine octaves"
+        );
         let light = function_body(DENSITY, "density_light");
         assert!(
-            light.contains("fbm_6_octaves("),
+            light.contains("density_detail_light("),
             "the long-range density keeps the cheap six octaves"
         );
-        assert!(!light.contains("fbm_9_octaves("));
+        assert_eq!(
+            function_body(DENSITY, "density_detail_light").matches("fbm_octave(").count(),
+            6,
+            "the cheap detail must evaluate six octaves"
+        );
+        for name in ["density_detail", "density_detail_light"] {
+            assert!(
+                function_body(DENSITY, name).contains("detail_octave_gain("),
+                "{name} must band-limit its octaves by the voxel size"
+            );
+        }
+    }
+
+    #[test]
+    fn the_detail_band_limit_drops_octaves_below_the_voxel_size() {
+        assert_eq!(detail_octave_gain(4.03, 0.5), 0.0, "a quarter metre octave cannot survive");
+        assert_eq!(detail_octave_gain(1.01, 0.5), 0.0, "a one metre octave sits under Nyquist");
+        assert_eq!(detail_octave_gain(0.49, 0.5), 1.0, "a two metre octave is representable");
+        assert_eq!(detail_octave_gain(0.015, 0.5), 1.0);
+        assert_eq!(detail_octave_gain(0.25, 2.0), 0.0, "four metres is exactly two voxels");
+        assert_eq!(detail_octave_gain(0.123, 2.0), 1.0);
+    }
+
+    #[test]
+    fn the_detail_band_limit_never_gains_with_coarser_voxels() {
+        for frequency in [4.03, 1.96, 1.01, 0.49, 0.25, 0.123, 0.061, 0.031, 0.015] {
+            let mut previous = 1.0;
+            for voxel_size in [0.5, 1.0, 2.0] {
+                let gain = detail_octave_gain(frequency, voxel_size);
+                assert!(
+                    gain <= previous,
+                    "{frequency} Hz gained {gain} at {voxel_size} m voxels"
+                );
+                previous = gain;
+            }
+        }
     }
 
     fn same(a: f32, b: f32) -> bool {
@@ -117,6 +167,8 @@ mod tests {
             ("DENSITY_TERRACE_STEP", TERRACE_STEP),
             ("DENSITY_TERRACE_GAIN", TERRACE_GAIN),
             ("DENSITY_DETAIL_AMPLITUDE", DETAIL_AMPLITUDE),
+            ("DENSITY_DETAIL_NYQUIST_NEAR", DETAIL_NYQUIST_NEAR),
+            ("DENSITY_DETAIL_NYQUIST_FAR", DETAIL_NYQUIST_FAR),
         ];
         for (name, value) in pairs {
             let declared = constant(DENSITY, name);

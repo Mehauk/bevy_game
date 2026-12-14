@@ -523,7 +523,7 @@ impl IndicesPass {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::marching_cubes::ao::AO_SHORT_STEP_VOXELS;
+    use crate::marching_cubes::ao::AO_NEAR_STEP_VOXELS;
     use crate::marching_cubes::constants::{CELLS_PER_AXIS, MAX_TRIANGLES_PER_CELL};
     use crate::marching_cubes::pool::THREADS_PER_WORKGROUP;
     use crate::wesl_probe::{
@@ -660,14 +660,15 @@ mod tests {
     #[test]
     fn the_ambient_occlusion_casts_thirty_two_unbiased_rays() {
         assert!(AO.contains("const AO_RAYS: u32 = 32u;"));
-        assert!(AO.contains("const AO_SHORT_SAMPLES: u32 = 16u;"));
-        assert!(AO.contains("const AO_LONG_SAMPLES: u32 = 4u;"));
-        assert!(AO.contains("const AO_SHORT_FUZZ: f32 = 8.0;"));
-        assert!(AO.contains("const AO_LONG_FUZZ: f32 = 0.5;"));
+        assert!(AO.contains("const AO_NEAR_SAMPLES: u32 = 16u;"));
+        assert!(AO.contains("const AO_FAR_SAMPLES: u32 = 5u;"));
+        assert!(AO.contains("const AO_NEAR_MIN_STEP_METRES: f32 = 0.4;"));
+        assert!(AO.contains("const AO_SOFT_METRES: f32 = 0.5;"));
+        assert!(AO.contains("const AO_ORIGIN_BIAS_METRES: f32 = 0.5;"));
         assert!(AO.contains(&format!(
-            "const AO_SHORT_STEP_VOXELS: f32 = {AO_SHORT_STEP_VOXELS};"
+            "const AO_NEAR_STEP_VOXELS: f32 = {AO_NEAR_STEP_VOXELS};"
         )));
-        assert!(AO.contains("origin + dir * (f32(step) * AO_SHORT_STEP_VOXELS)"));
+        assert!(AO.contains("origin + dir * (f32(step) * step_voxels)"));
         assert!(AO.contains("let dir = mc_ray_dir(ray);"));
         assert!(
             !AO.contains("mc_ray_dir(ray) + normal"),
@@ -680,9 +681,11 @@ mod tests {
     }
 
     #[test]
-    fn a_ray_stays_visible_only_while_every_sample_stays_in_the_air() {
-        assert!(AO.contains("visibility = visibility * saturate(-d * AO_SHORT_FUZZ);"));
-        assert!(AO.contains("visibility = visibility * saturate(-d * AO_LONG_FUZZ);"));
+    fn a_ray_is_blocked_by_the_nearest_solid_sample() {
+        assert!(AO.contains("saturate(1.0 + density * relief / AO_SOFT_METRES)"));
+        assert!(AO.contains("blocked = max(blocked, sample_blockage(d, relief));"));
+        assert!(AO.contains("return 1.0 - blocked;"));
+        assert!(AO.contains("normal * (AO_ORIGIN_BIAS_METRES / voxel_metres)"));
         assert!(AO.contains("return clamp(1.0 - lit / facing_total, 0.0, 1.0);"));
     }
 
@@ -695,9 +698,9 @@ mod tests {
             !AO.contains("erosion"),
             "the far field must sample the same isosurface as the block it leaves"
         );
-        assert!(AO.contains("f32(MARGIN_VOXELS) + AO_LONG_STEP_METRES * f32(step)"));
+        assert!(AO.contains("near_reach + AO_FAR_FIRST_METRES * pow(AO_FAR_GROWTH, f32(step))"));
         assert!(
-            AO.contains("voxel_world_pos_f(block, origin + dir * reach)"),
+            AO.contains("voxel_world_pos_f(block, origin + dir * (reach_metres / voxel_metres))"),
             "the metre budget is spent in voxels, so the far sample must be scaled back to world metres"
         );
     }

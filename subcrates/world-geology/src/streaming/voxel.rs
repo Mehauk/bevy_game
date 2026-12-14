@@ -9,9 +9,9 @@ use bevy::render::render_resource::Face;
 use crate::ClimateLut;
 use crate::marching_cubes::{
     Acquire, BlockKey, CAVE_THRESHOLD, DETAIL_AMPLITUDE, DensityFields, DensityParams,
-    FlatSpotArray, FlatSpotZone, MAX_FLAT_SPOTS, MAX_POOL_BLOCKS, VoxelBuildQueue,
-    VoxelDensitySource, VoxelMaterial, VoxelMaterialExt, VoxelPool, VoxelRenderParams,
-    VoxelSlotDraw, lod_block_metres, lod_voxel_metres, voxel_dummy_mesh,
+    FlatSpotArray, FlatSpotZone, MAX_FLAT_SPOTS, MAX_POOL_BLOCKS, SHELF_GAIN, TERRACE_GAIN,
+    TERRACE_STEP, VoxelBuildQueue, VoxelDensitySource, VoxelMaterial, VoxelMaterialExt, VoxelPool,
+    VoxelRenderParams, VoxelSlotDraw, lod_block_metres, lod_voxel_metres, voxel_dummy_mesh,
 };
 use bevy_shader_kit::{WorldField, WorldGridSpec, f16_value};
 use crate::TerrainPalettes;
@@ -23,14 +23,16 @@ use crate::{
 };
 
 pub const CROSSFADE_SECONDS: f32 = 0.35;
-pub const LOD_BANDS: [f32; 3] = [48.0, 112.0, 256.0];
+pub const LOD_BANDS: [f32; 3] = [64.0, 160.0, 384.0];
 pub const MAX_DESIRED_BLOCKS: usize = 450;
 pub const SURFACE_DETAIL_REACH: f32 = DETAIL_AMPLITUDE;
 pub const CAVE_CARVE_REACH: f32 = 8.0;
-pub const SURFACE_MARGIN_METRES: f32 = SURFACE_DETAIL_REACH + CAVE_CARVE_REACH;
+pub const SHELF_TERRACE_MARGIN_METRES: f32 = SHELF_GAIN + TERRACE_STEP * TERRACE_GAIN * 0.5;
+pub const SURFACE_MARGIN_METRES: f32 =
+    SURFACE_DETAIL_REACH + CAVE_CARVE_REACH + SHELF_TERRACE_MARGIN_METRES;
 pub const POOL_PRUNE_INTERVAL: u64 = 32;
-pub const RADIAL_FADE_INNER: f32 = 200.0;
-pub const RADIAL_FADE_OUTER: f32 = 256.0;
+pub const RADIAL_FADE_INNER: f32 = 300.0;
+pub const RADIAL_FADE_OUTER: f32 = 384.0;
 
 pub fn block_metres(lod: u32) -> f32 {
     lod_block_metres(lod as usize)
@@ -92,30 +94,6 @@ pub fn distance_to(key: BlockKey, viewer: Vec3) -> f32 {
     let half = Vec3::from(aabb.half_extents);
     let nearest = centre + (viewer - centre).clamp(-half, half);
     nearest.distance(viewer)
-}
-
-pub fn nearest_xz(key: BlockKey, viewer: Vec3) -> f32 {
-    let centre = key_center(key);
-    let half = block_metres(key.lod) * 0.5;
-    let delta = Vec2::new(viewer.x - centre.x, viewer.z - centre.z);
-    let clamped = delta.clamp(-Vec2::splat(half), Vec2::splat(half));
-    (delta - clamped).length()
-}
-
-pub fn farthest_xz(key: BlockKey, viewer: Vec3) -> f32 {
-    let centre = key_center(key);
-    let half = block_metres(key.lod) * 0.5;
-    (Vec2::new(viewer.x - centre.x, viewer.z - centre.z).abs() + Vec2::splat(half)).length()
-}
-
-pub fn alpha_mode(fade: f32, key: BlockKey, viewer: Vec3) -> AlphaMode {
-    let straddles = nearest_xz(key, viewer) < RADIAL_FADE_OUTER
-        && farthest_xz(key, viewer) > RADIAL_FADE_INNER;
-    if fade < 1.0 || straddles {
-        AlphaMode::Blend
-    } else {
-        AlphaMode::Opaque
-    }
 }
 
 pub fn covers(replaced: BlockKey, replacement: BlockKey) -> bool {
@@ -202,7 +180,7 @@ pub fn surface_band(
     centre_xz: Vec2,
     size: f32,
     control: &ControlSampler,
-    ground: &dyn Fn(Vec2) -> f32,
+    bounds: &dyn Fn(Vec2, f32) -> (f32, f32),
 ) -> SurfaceBand {
     let mut band = SurfaceBand {
         volumetric: false,
@@ -213,13 +191,11 @@ pub fn surface_band(
         for dx in [-0.5, 0.0, 0.5] {
             let at = centre_xz + Vec2::new(dx * size, dz * size);
             band.volumetric |= control.is_volumetric(at);
-            let height = ground(at);
-            band.low = band.low.min(height);
-            band.high = band.high.max(height);
         }
     }
-    band.low -= SURFACE_MARGIN_METRES;
-    band.high += SURFACE_MARGIN_METRES;
+    let (low, high) = bounds(centre_xz, size);
+    band.low = low - SURFACE_MARGIN_METRES;
+    band.high = high + SURFACE_MARGIN_METRES;
     band
 }
 
@@ -227,19 +203,19 @@ fn split_cell(
     key: BlockKey,
     viewer: Vec3,
     control: &ControlSampler,
-    ground: &dyn Fn(Vec2) -> f32,
+    bounds: &dyn Fn(Vec2, f32) -> (f32, f32),
     visible: &dyn Fn(&Aabb) -> bool,
     candidates: &mut Vec<Candidate>,
 ) {
     let size = block_metres(key.lod);
     let centre = key_center(key);
-    let band = surface_band(Vec2::new(centre.x, centre.z), size, control, ground);
+    let band = surface_band(Vec2::new(centre.x, centre.z), size, control, bounds);
     if !band.volumetric || centre.y - size * 0.5 > band.high || centre.y + size * 0.5 < band.low {
         return;
     }
     if key.lod > 0 && distance_to(key, viewer) <= LOD_BANDS[(key.lod - 1) as usize] {
         for child in child_cells(key) {
-            split_cell(child, viewer, control, ground, visible, candidates);
+            split_cell(child, viewer, control, bounds, visible, candidates);
         }
         return;
     }
@@ -253,7 +229,7 @@ fn split_cell(
 pub fn candidates_around(
     viewer: Vec3,
     control: &ControlSampler,
-    ground: &dyn Fn(Vec2) -> f32,
+    bounds: &dyn Fn(Vec2, f32) -> (f32, f32),
     visible: &dyn Fn(&Aabb) -> bool,
     limit: usize,
 ) -> Vec<Candidate> {
@@ -270,7 +246,7 @@ pub fn candidates_around(
         for dx in -reach..=reach {
             let column = [base[0] + dx, base[1] + dz];
             let origin = Vec2::new(column[0] as f32 * size, column[1] as f32 * size);
-            let band = surface_band(origin + Vec2::splat(size * 0.5), size, control, ground);
+            let band = surface_band(origin + Vec2::splat(size * 0.5), size, control, bounds);
             if !band.volumetric {
                 continue;
             }
@@ -288,7 +264,7 @@ pub fn candidates_around(
                 if distance_to(key, viewer) > LOD_BANDS[outermost as usize] {
                     continue;
                 }
-                split_cell(key, viewer, control, ground, visible, &mut candidates);
+                split_cell(key, viewer, control, bounds, visible, &mut candidates);
             }
         }
     }
@@ -539,7 +515,11 @@ pub fn plan_voxel_blocks(
     let candidates = candidates_around(
         viewer_position,
         &world.control_sampler,
-        &|at| world.ground_height(at.x, at.y),
+        &|at, size| {
+            world
+                .height_bounds
+                .bounds_in(at - Vec2::splat(size * 0.5), at + Vec2::splat(size * 0.5))
+        },
         &|aabb| frustum.intersects_obb_identity(aabb),
         MAX_DESIRED_BLOCKS,
     );
@@ -784,10 +764,6 @@ pub fn sync_voxel_blocks(
             .with_occlusion_view(occlusion_view.0);
         let handle = rig.material(slot, &mut materials);
         if let Some(mut material) = materials.get_mut(&handle) {
-            let mode = alpha_mode(fade, *key, viewer.position);
-            if material.base.alpha_mode != mode {
-                material.base.alpha_mode = mode;
-            }
             if material.extension.params != params {
                 material.extension.params = params;
             }
@@ -843,8 +819,12 @@ mod tests {
     use super::*;
     use bevy_shader_kit::f16_bits;
 
-    fn flat_ground(_: Vec2) -> f32 {
-        0.0
+    fn flat_ground(_: Vec2, _: f32) -> (f32, f32) {
+        (0.0, 0.0)
+    }
+
+    fn slope(at: Vec2, size: f32) -> (f32, f32) {
+        (2.5 * (at.x - size * 0.5), 2.5 * (at.x + size * 0.5))
     }
 
     fn always_visible(_: &Aabb) -> bool {
@@ -918,23 +898,61 @@ mod tests {
     }
 
     #[test]
-    fn a_block_in_the_fade_annulus_blends_and_a_near_one_stays_opaque() {
-        let near = key_at(Vec3::ZERO, 0);
-        assert_eq!(alpha_mode(1.0, near, Vec3::ZERO), AlphaMode::Opaque);
-        let beyond = key_at(Vec3::new(RADIAL_FADE_OUTER + block_metres(2), 0.0, 0.0), 2);
-        assert_eq!(alpha_mode(1.0, beyond, Vec3::ZERO), AlphaMode::Opaque);
-        let straddling = key_at(Vec3::new(RADIAL_FADE_INNER + 10.0, 0.0, 0.0), 2);
-        assert_eq!(alpha_mode(1.0, straddling, Vec3::ZERO), AlphaMode::Blend);
-        assert_eq!(alpha_mode(0.5, near, Vec3::ZERO), AlphaMode::Blend);
+    fn a_fading_block_stays_in_the_opaque_pass() {
+        let blocks = candidates_around(
+            Vec3::ZERO,
+            &sampler_with(1.0),
+            &flat_ground,
+            &always_visible,
+            1,
+        );
+        let mut streamer = VoxelStreamer::default();
+        streamer.plan(Vec3::ZERO, &blocks);
+        let slot = streamer.pool.slot_of(blocks[0].key).expect("a held slot");
+        streamer.note_index_count(blocks[0].key, slot, 12);
+        assert!(
+            streamer.fade_for(blocks[0].key).unwrap() < 1.0,
+            "a just-arrived block is mid-fade"
+        );
+        let rig = VoxelDrawRig {
+            mesh: Handle::default(),
+            shared: VoxelMaterialExt::default(),
+            materials: vec![None; MAX_POOL_BLOCKS as usize],
+            draws: vec![None; MAX_POOL_BLOCKS as usize],
+        };
+        let mut app = App::new();
+        app.add_plugins(AssetPlugin::default())
+            .insert_resource(streamer)
+            .insert_resource(rig)
+            .insert_resource(GeologyViewer::default())
+            .init_asset::<VoxelMaterial>()
+            .init_resource::<VoxelOcclusionView>();
+        let sync = app.world_mut().register_system(sync_voxel_blocks);
+        app.world_mut().run_system(sync).unwrap();
+        assert!(
+            app.world()
+                .resource::<Assets<VoxelMaterial>>()
+                .iter()
+                .all(|(_, material)| material.base.alpha_mode == AlphaMode::Opaque),
+            "fading must dither in the opaque pass, never blend"
+        );
     }
 
     #[test]
     fn the_lod_bands_pick_the_expected_tier() {
         assert_eq!(lod_for_distance(0.0), 0);
-        assert_eq!(lod_for_distance(48.0), 0);
-        assert_eq!(lod_for_distance(48.1), 1);
-        assert_eq!(lod_for_distance(112.0), 1);
+        assert_eq!(lod_for_distance(64.0), 0);
+        assert_eq!(lod_for_distance(64.1), 1);
+        assert_eq!(lod_for_distance(160.0), 1);
+        assert_eq!(lod_for_distance(384.0), 2);
         assert_eq!(lod_for_distance(500.0), 2);
+    }
+
+    #[test]
+    fn the_shader_fades_on_the_same_radial_band_as_the_streamer() {
+        use crate::wesl_probe::{VOXEL_RENDER, constant};
+        assert_eq!(constant(VOXEL_RENDER, "VOXEL_RADIAL_FADE_INNER"), RADIAL_FADE_INNER);
+        assert_eq!(constant(VOXEL_RENDER, "VOXEL_RADIAL_FADE_OUTER"), RADIAL_FADE_OUTER);
     }
 
     #[test]
@@ -1055,7 +1073,6 @@ mod tests {
 
     #[test]
     fn a_steep_slope_gets_blocks_across_its_whole_height() {
-        let slope = |at: Vec2| at.x * 2.5;
         let flat = candidates_around(
             Vec3::ZERO,
             &sampler_with(1.0),
@@ -1157,7 +1174,6 @@ mod tests {
 
     #[test]
     fn steep_terrain_keeps_all_three_lods_in_view() {
-        let slope = |at: Vec2| at.x * 2.5;
         let blocks = candidates_around(
             Vec3::ZERO,
             &sampler_with(1.0),
@@ -1175,7 +1191,6 @@ mod tests {
 
     #[test]
     fn the_budget_gives_every_lod_its_own_share() {
-        let slope = |at: Vec2| at.x * 2.5;
         let blocks = candidates_around(
             Vec3::ZERO,
             &sampler_with(1.0),

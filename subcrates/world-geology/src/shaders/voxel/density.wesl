@@ -1,6 +1,9 @@
 import bevy_shader_kit::shaders::math::field2d::{WorldField, field2d_sample_r, field2d_sample_rgba};
 import world_geology::shaders::voxel::mc_types::MAX_FLAT_SPOTS;
-import bevy_shader_kit::shaders::noise::noise3d::{fbm_6_octaves, fbm_9_octaves, sample_noise_3d_exact};
+import bevy_shader_kit::shaders::noise::noise3d::{
+    FBM_NINE_WEIGHT_SUM, FBM_SIX_WEIGHT_SUM, LOW_OCTAVE_ROT_0, LOW_OCTAVE_ROT_1, fbm_octave,
+    sample_noise_3d_exact,
+};
 
 const DENSITY_RELIEF_FLOOR: f32 = 0.25;
 const DENSITY_WARP_LOW_FREQUENCY: f32 = 0.008;
@@ -23,6 +26,8 @@ const DENSITY_SHELF_GAIN: f32 = 1.5;
 const DENSITY_TERRACE_STEP: f32 = 14.0;
 const DENSITY_TERRACE_GAIN: f32 = 0.25;
 const DENSITY_DETAIL_AMPLITUDE: f32 = 16.0;
+const DENSITY_DETAIL_NYQUIST_NEAR: f32 = 2.0;
+const DENSITY_DETAIL_NYQUIST_FAR: f32 = 3.0;
 
 struct FlatSpotZone {
     center: vec2<f32>,
@@ -132,6 +137,53 @@ fn density_flattened(
     return value;
 }
 
+fn detail_octave_gain(frequency: f32, voxel_size: f32) -> f32 {
+    return smoothstep(
+        DENSITY_DETAIL_NYQUIST_NEAR * voxel_size,
+        DENSITY_DETAIL_NYQUIST_FAR * voxel_size,
+        1.0 / frequency,
+    );
+}
+
+fn density_detail(
+    v0: texture_3d<f32>,
+    v1: texture_3d<f32>,
+    v2: texture_3d<f32>,
+    v3: texture_3d<f32>,
+    p: vec3<f32>,
+    voxel_size: f32,
+) -> f32 {
+    var sum = 0.0;
+    sum += 0.001953125 * detail_octave_gain(4.03, voxel_size) * fbm_octave(v0, p, 4.03, 0);
+    sum += 0.00390625 * detail_octave_gain(1.96, voxel_size) * fbm_octave(v1, p, 1.96, 0);
+    sum += 0.0078125 * detail_octave_gain(1.01, voxel_size) * fbm_octave(v2, p, 1.01, 0);
+    sum += 0.015625 * detail_octave_gain(0.49, voxel_size) * fbm_octave(v3, p, 0.49, 0);
+    sum += 0.03125 * detail_octave_gain(0.25, voxel_size) * fbm_octave(v0, p, 0.25, 1);
+    sum += 0.0625 * detail_octave_gain(0.123, voxel_size) * fbm_octave(v1, p, 0.123, 1);
+    sum += 0.125 * detail_octave_gain(0.061, voxel_size) * fbm_octave(v2, p, 0.061, 1);
+    sum += 0.25 * detail_octave_gain(0.031, voxel_size) * fbm_octave(v3, LOW_OCTAVE_ROT_0 * p, 0.031, 1);
+    sum += 0.5 * detail_octave_gain(0.015, voxel_size) * fbm_octave(v0, LOW_OCTAVE_ROT_1 * p, 0.015, 2);
+    return sum / FBM_NINE_WEIGHT_SUM;
+}
+
+fn density_detail_light(
+    v0: texture_3d<f32>,
+    v1: texture_3d<f32>,
+    v2: texture_3d<f32>,
+    v3: texture_3d<f32>,
+    p: vec3<f32>,
+    voxel_size: f32,
+) -> f32 {
+    var sum = 0.0;
+    sum += 0.015625 * detail_octave_gain(4.03, voxel_size) * fbm_octave(v0, p, 4.03, 0);
+    sum += 0.03125 * detail_octave_gain(1.96, voxel_size) * fbm_octave(v1, p, 1.96, 0);
+    sum += 0.0625 * detail_octave_gain(1.01, voxel_size) * fbm_octave(v2, p, 1.01, 0);
+    sum += 0.125 * detail_octave_gain(0.49, voxel_size) * fbm_octave(v3, p, 0.49, 0);
+    sum += 0.25 * detail_octave_gain(0.25, voxel_size) * fbm_octave(v0, p, 0.25, 1);
+    sum += 0.5 * detail_octave_gain(0.123, voxel_size) * fbm_octave(v1, p, 0.123, 1);
+    return sum / FBM_SIX_WEIGHT_SUM;
+}
+
 fn density_full(
     control_map: texture_2d<f32>,
     height_map: texture_2d<f32>,
@@ -143,13 +195,14 @@ fn density_full(
     v3: texture_3d<f32>,
     ws: vec3<f32>,
     hard_floor_y: f32,
+    voxel_size: f32,
 ) -> f32 {
     let control = field2d_sample_rgba(control_map, control_field, ws.xz);
     let base_height = field2d_sample_r(height_map, height_field, ws.xz);
     let relief = density_relief(control);
     let plane = density_plane(ws, base_height, relief);
     let warped = ws + density_warp(v0, v1, v2, v3, ws, control.b);
-    let detail = fbm_9_octaves(v0, v1, v2, v3, warped) * control.g * control.a * DENSITY_DETAIL_AMPLITUDE / relief;
+    let detail = density_detail(v0, v1, v2, v3, warped, voxel_size) * control.g * control.a * DENSITY_DETAIL_AMPLITUDE / relief;
     var density = plane + detail;
     density += density_shelf_fill(ws.y, control.a);
     density += density_terrace_cut(ws.y, control.a);
@@ -169,13 +222,14 @@ fn density_light(
     v3: texture_3d<f32>,
     ws: vec3<f32>,
     hard_floor_y: f32,
+    voxel_size: f32,
 ) -> f32 {
     let control = field2d_sample_rgba(control_map, control_field, ws.xz);
     let base_height = field2d_sample_r(height_map, height_field, ws.xz);
     let relief = density_relief(control);
     let plane = density_plane(ws, base_height, relief);
     let warped = ws + density_warp(v0, v1, v2, v3, ws, control.b);
-    let detail = fbm_6_octaves(v0, v1, v2, v3, warped) * control.g * control.a * DENSITY_DETAIL_AMPLITUDE / relief;
+    let detail = density_detail_light(v0, v1, v2, v3, warped, voxel_size) * control.g * control.a * DENSITY_DETAIL_AMPLITUDE / relief;
     var density = plane + detail;
     density += density_shelf_fill(ws.y, control.a);
     density += density_terrace_cut(ws.y, control.a);

@@ -24,6 +24,7 @@ use bevy::{
 use crate::clipmap::types::{
     ClipmapConfig, ClipmapNormalParams, ClipmapTextures, ClipmapUpdateParams,
 };
+use crate::marching_cubes::{FlatSpotArray, NOISE_VOLUME_COUNT};
 use bevy_shader_kit::grid::WorldField;
 
 pub const CLIPMAP_UPSAMPLE_SHADER_PATH: &str =
@@ -56,6 +57,9 @@ pub struct ClipmapJob {
     pub control_map: Handle<Image>,
     pub height_field: WorldField,
     pub control_field: WorldField,
+    pub noise: [Handle<Image>; NOISE_VOLUME_COUNT],
+    pub flat_spots: FlatSpotArray,
+    pub flat_spot_count: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -199,6 +203,19 @@ fn sampled(binding: u32) -> BindGroupLayoutEntry {
     }
 }
 
+fn sampled_volume(binding: u32) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::COMPUTE,
+        ty: BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable: true },
+            view_dimension: TextureViewDimension::D3,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
 fn storage(binding: u32, format: TextureFormat) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry {
         binding,
@@ -234,6 +251,11 @@ fn upsample_layout() -> BindGroupLayoutDescriptor {
             sampled(2),
             sampled(3),
             uniform(4, ClipmapUpdateParams::min_size().get()),
+            sampled_volume(5),
+            sampled_volume(6),
+            sampled_volume(7),
+            sampled_volume(8),
+            uniform(9, FlatSpotArray::min_size().get()),
         ],
     }
 }
@@ -403,6 +425,13 @@ fn run_job(
     let Some(control_image) = images.get(&job.control_map) else {
         return;
     };
+    let mut noise_views: Vec<&TextureView> = Vec::new();
+    for handle in &job.noise {
+        let Some(volume) = images.get(handle) else {
+            return;
+        };
+        noise_views.push(&volume.texture_view);
+    }
 
     let normal_size = config.n * 2;
     let params = ClipmapUpdateParams {
@@ -413,7 +442,8 @@ fn run_job(
         normal_size,
         spacing: job.spacing,
         residual_gain: job.residual_gain,
-        pad: Vec2::ZERO,
+        flat_spot_count: job.flat_spot_count,
+        pad: 0,
         height_field: job.height_field,
         control_field: job.control_field,
     };
@@ -423,17 +453,27 @@ fn run_job(
         "clipmap_update_params",
         &encode_uniform(&params),
     );
-    let upsample_group = device.create_bind_group(
-        "clipmap_upsample",
-        upsample_layout,
-        &[
-            texture_entry(0, &elevation.texture_view),
-            texture_entry(1, &coarse.texture_view),
-            texture_entry(2, &height_image.texture_view),
-            texture_entry(3, &control_image.texture_view),
-            uniform_entry(4, &update_buffer),
-        ],
+    let spot_buffer = uniform_buffer(
+        device,
+        queue,
+        "clipmap_flat_spots",
+        &encode_uniform(&job.flat_spots),
     );
+    keepalive.push((frame, update_buffer.clone()));
+    keepalive.push((frame, spot_buffer.clone()));
+    let mut upsample_entries = vec![
+        texture_entry(0, &elevation.texture_view),
+        texture_entry(1, &coarse.texture_view),
+        texture_entry(2, &height_image.texture_view),
+        texture_entry(3, &control_image.texture_view),
+        uniform_entry(4, &update_buffer),
+    ];
+    for (slot, view) in noise_views.iter().enumerate() {
+        upsample_entries.push(texture_entry(5 + slot as u32, view));
+    }
+    upsample_entries.push(uniform_entry(9, &spot_buffer));
+    let upsample_group =
+        device.create_bind_group("clipmap_upsample", upsample_layout, &upsample_entries);
     dispatch(
         device,
         queue,
@@ -445,7 +485,6 @@ fn run_job(
     let w = job.rect.z * 2;
     let h = job.rect.w * 2;
     if w == 0 || h == 0 {
-        keepalive.push((frame, update_buffer));
         return;
     }
     let coarse_spacing = if job.level + 1 < config.levels {
@@ -496,7 +535,6 @@ fn run_job(
         &normals_group,
         [groups_for(w as u32), groups_for(h as u32)],
     );
-    keepalive.push((frame, update_buffer));
     keepalive.push((frame, normal_buffer));
 }
 
@@ -702,10 +740,39 @@ impl Plugin for ClipmapUpdatePlugin {
 
 #[cfg(test)]
 mod tests {
-    use super::kobbelt_midpoint;
+    use super::*;
+    use crate::wesl_probe::{CLIPMAP_UPSAMPLE, bindings};
 
     fn error_for(f: impl Fn(f32) -> f32) -> f32 {
         kobbelt_midpoint(f(-1.0), f(0.0), f(1.0), f(2.0)) - f(0.5)
+    }
+
+    #[test]
+    fn the_upsample_bind_layout_matches_the_shader_bindings() {
+        assert_eq!(bindings(CLIPMAP_UPSAMPLE), (0..=9).collect::<Vec<u32>>());
+        let layout = upsample_layout();
+        let declared: Vec<u32> = layout.entries.iter().map(|entry| entry.binding).collect();
+        assert_eq!(declared, bindings(CLIPMAP_UPSAMPLE));
+    }
+
+    #[test]
+    fn the_direct_levels_rebuild_the_voxel_surface() {
+        assert!(
+            CLIPMAP_UPSAMPLE.contains("density_warp("),
+            "the far clipmap must sample where the voxel surface warps"
+        );
+        assert!(
+            CLIPMAP_UPSAMPLE.contains("density_detail("),
+            "the far clipmap must carry the same band-limited detail the voxels cut at"
+        );
+        assert!(
+            CLIPMAP_UPSAMPLE.contains("flat_spot_height("),
+            "the far clipmap must flatten the same spots the voxels do"
+        );
+        assert!(
+            CLIPMAP_UPSAMPLE.contains("warped, params.spacing)"),
+            "the detail band limit must follow the clipmap spacing"
+        );
     }
 
     #[test]

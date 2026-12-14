@@ -1,6 +1,10 @@
 import world_geology::shaders::clipmap::clipmap_types::{ClipmapUpdateParams, clipmap_wrap};
 import bevy_shader_kit::shaders::math::field2d::{field2d_sample_r, field2d_sample_rgba};
 import bevy_shader_kit::shaders::noise::value2d::value_noise_2d;
+import world_geology::shaders::voxel::density::{
+    DENSITY_DETAIL_AMPLITUDE, FlatSpotZone, density_detail, density_warp, flat_spot_blend,
+};
+import world_geology::shaders::voxel::mc_types::MAX_FLAT_SPOTS;
 
 @group(0) @binding(0)
 var elevation_out: texture_storage_2d<rg32float, write>;
@@ -16,6 +20,21 @@ var control_map: texture_2d<f32>;
 
 @group(0) @binding(4)
 var<uniform> params: ClipmapUpdateParams;
+
+@group(0) @binding(5)
+var volume0: texture_3d<f32>;
+
+@group(0) @binding(6)
+var volume1: texture_3d<f32>;
+
+@group(0) @binding(7)
+var volume2: texture_3d<f32>;
+
+@group(0) @binding(8)
+var volume3: texture_3d<f32>;
+
+@group(0) @binding(9)
+var<uniform> flat_spots: array<FlatSpotZone, MAX_FLAT_SPOTS>;
 
 fn coarse_at(cx: i32, cz: i32) -> f32 {
     let n = i32(params.texture_size);
@@ -36,6 +55,19 @@ fn row_four_point(cx: i32, cz: i32) -> f32 {
     );
 }
 
+fn flat_spot_height(
+    spots: array<FlatSpotZone, MAX_FLAT_SPOTS>,
+    count: u32,
+    ws: vec3<f32>,
+    value: f32,
+) -> f32 {
+    var height = value;
+    for (var index: u32 = 0u; index < count; index = index + 1u) {
+        height = mix(height, spots[index].height, flat_spot_blend(spots[index], ws));
+    }
+    return height;
+}
+
 @compute @workgroup_size(8, 8)
 fn upsample_clipmap(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= u32(params.rect.z) || gid.y >= u32(params.rect.w)) {
@@ -46,7 +78,12 @@ fn upsample_clipmap(@builtin(global_invocation_id) gid: vec3<u32>) {
     var zf: f32 = 0.0;
     var zc: f32 = 0.0;
     if (params.direct != 0u) {
-        zf = field2d_sample_r(height_map, params.height_field, world);
+        let base = field2d_sample_r(height_map, params.height_field, world);
+        let control = field2d_sample_rgba(control_map, params.control_field, world);
+        let surface = vec3<f32>(world.x, base, world.y);
+        let warped = surface + density_warp(volume0, volume1, volume2, volume3, surface, control.b);
+        let detail = density_detail(volume0, volume1, volume2, volume3, warped, params.spacing) * control.g * control.a * DENSITY_DETAIL_AMPLITUDE;
+        zf = flat_spot_height(flat_spots, params.flat_spot_count, surface, base + detail);
         zc = zf;
     } else {
         let cx = absolute.x >> 1;

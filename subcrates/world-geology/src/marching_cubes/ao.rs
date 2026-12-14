@@ -1,41 +1,46 @@
 use bevy::math::Vec3;
 
-use crate::marching_cubes::constants::MARGIN_VOXELS;
 use crate::marching_cubes::tables::RAY_DIRS_32;
 
 pub const AO_RAYS: u32 = 32;
-pub const AO_SHORT_SAMPLES: u32 = 16;
-pub const AO_LONG_SAMPLES: u32 = 4;
-pub const AO_SHORT_FUZZ: f32 = 8.0;
-pub const AO_LONG_FUZZ: f32 = 0.5;
-pub const AO_LONG_STEP_METRES: f32 = 32.0;
-pub const AO_SHORT_STEP_VOXELS: f32 = MARGIN_VOXELS as f32 / AO_SHORT_SAMPLES as f32;
+pub const AO_NEAR_SAMPLES: u32 = 16;
+pub const AO_FAR_SAMPLES: u32 = 5;
+pub const AO_NEAR_STEP_VOXELS: f32 = 0.375;
+pub const AO_NEAR_MIN_STEP_METRES: f32 = 0.4;
+pub const AO_SOFT_METRES: f32 = 0.5;
+pub const AO_ORIGIN_BIAS_METRES: f32 = 0.5;
+pub const AO_FAR_FIRST_METRES: f32 = 8.0;
+pub const AO_FAR_GROWTH: f32 = 1.7;
+
+pub fn sample_blockage(density: f32, relief: f32) -> f32 {
+    (1.0 + density * relief / AO_SOFT_METRES).clamp(0.0, 1.0)
+}
 
 pub fn ray_visibility(
     near: &dyn Fn(Vec3) -> f32,
     far: &dyn Fn(Vec3) -> f32,
     origin: Vec3,
     voxel_metres: f32,
+    relief: f32,
     ray: u32,
 ) -> f32 {
     let dir = RAY_DIRS_32[ray as usize];
-    let mut visibility = 1.0;
-    for step in 1..=AO_SHORT_SAMPLES {
-        let sample = origin + dir * (step as f32 * AO_SHORT_STEP_VOXELS);
-        visibility *= (-near(sample) * AO_SHORT_FUZZ).clamp(0.0, 1.0);
-        if visibility <= 0.0 {
+    let step_voxels = AO_NEAR_STEP_VOXELS.max(AO_NEAR_MIN_STEP_METRES / voxel_metres);
+    let mut blocked: f32 = 0.0;
+    for step in 1..=AO_NEAR_SAMPLES {
+        let d = near(origin + dir * (step as f32 * step_voxels));
+        blocked = blocked.max(sample_blockage(d, relief));
+        if blocked >= 1.0 {
             return 0.0;
         }
     }
-    for step in 1..=AO_LONG_SAMPLES {
-        let reach =
-            MARGIN_VOXELS as f32 + AO_LONG_STEP_METRES * step as f32 / voxel_metres;
-        visibility *= (-far(origin + dir * reach) * AO_LONG_FUZZ).clamp(0.0, 1.0);
-        if visibility <= 0.0 {
-            return 0.0;
-        }
+    let near_reach = AO_NEAR_SAMPLES as f32 * step_voxels * voxel_metres;
+    for step in 0..AO_FAR_SAMPLES {
+        let reach_metres = near_reach + AO_FAR_FIRST_METRES * AO_FAR_GROWTH.powi(step as i32);
+        let d = far(origin + dir * (reach_metres / voxel_metres));
+        blocked = blocked.max(sample_blockage(d, relief));
     }
-    visibility
+    1.0 - blocked
 }
 
 pub fn ambient_occlusion(
@@ -43,8 +48,10 @@ pub fn ambient_occlusion(
     far: &dyn Fn(Vec3) -> f32,
     origin: Vec3,
     voxel_metres: f32,
+    relief: f32,
     normal: Vec3,
 ) -> f32 {
+    let base = origin + normal * (AO_ORIGIN_BIAS_METRES / voxel_metres);
     let mut lit = 0.0;
     let mut facing_total = 0.0;
     for ray in 0..AO_RAYS {
@@ -53,7 +60,7 @@ pub fn ambient_occlusion(
             continue;
         }
         facing_total += facing;
-        lit += facing * ray_visibility(near, far, origin, voxel_metres, ray);
+        lit += facing * ray_visibility(near, far, base, voxel_metres, relief, ray);
     }
     if facing_total <= 0.0 {
         return 0.0;
@@ -62,12 +69,13 @@ pub fn ambient_occlusion(
 }
 
 pub fn ao_light(occlusion: f32) -> f32 {
-    (1.0 - 2.0 * occlusion).clamp(0.0, 1.0)
+    (1.0 - occlusion).clamp(0.0, 1.0).powf(1.2)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::marching_cubes::constants::{MARGIN_VOXELS, VOXELS_PER_AXIS};
     use crate::wesl_probe::{AO, function_body};
 
     const AIR: f32 = -100.0;
@@ -198,25 +206,17 @@ mod tests {
         }
     }
 
-    fn faint_cap(at: Vec3) -> f32 {
-        if at.length() <= 0.501 {
-            -0.075
-        } else {
-            AIR
-        }
+    fn haze(density: f32) -> impl Fn(Vec3) -> f32 {
+        move |_| density
     }
 
-    fn bounded_flat_ground(ground: f32) -> impl Fn(Vec3) -> f32 {
+    fn clamped_flat_ground(ground: f32) -> impl Fn(Vec3) -> f32 {
         move |at: Vec3| {
-            let outside = at.x < -(MARGIN_VOXELS as f32)
-                || at.y < -(MARGIN_VOXELS as f32)
-                || at.z < -(MARGIN_VOXELS as f32)
-                || at.x >= 32.0 + MARGIN_VOXELS as f32
-                || at.y >= 32.0 + MARGIN_VOXELS as f32
-                || at.z >= 32.0 + MARGIN_VOXELS as f32;
-            if outside {
-                0.0
-            } else if at.y <= ground {
+            let inside = at.clamp(
+                Vec3::splat(-(MARGIN_VOXELS as f32)),
+                Vec3::splat(VOXELS_PER_AXIS as f32 + MARGIN_VOXELS as f32 - 1.0),
+            );
+            if inside.y <= ground {
                 ROCK
             } else {
                 AIR
@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn ground_under_open_sky_is_wide_open() {
-        let occlusion = ambient_occlusion(&open_air, &open_air, Vec3::ZERO, 1.0, Vec3::Y);
+        let occlusion = ambient_occlusion(&open_air, &open_air, Vec3::ZERO, 1.0, 1.0, Vec3::Y);
         assert_eq!(occlusion, 0.0);
         assert_eq!(ao_light(occlusion), 1.0);
     }
@@ -248,6 +248,7 @@ mod tests {
             &open_flat_ground(0.0),
             Vec3::ZERO,
             1.0,
+            1.0,
             Vec3::Y,
         );
         assert_eq!(occlusion, 0.0, "rays below the horizon are not occlusion");
@@ -256,22 +257,36 @@ mod tests {
 
     #[test]
     fn a_buried_point_is_fully_occluded() {
-        let occlusion = ambient_occlusion(&solid_everywhere, &solid_everywhere, Vec3::ZERO, 1.0, Vec3::Y);
+        let occlusion = ambient_occlusion(
+            &solid_everywhere,
+            &solid_everywhere,
+            Vec3::ZERO,
+            1.0,
+            1.0,
+            Vec3::Y,
+        );
         assert_eq!(occlusion, 1.0);
         assert_eq!(ao_light(occlusion), 0.0);
     }
 
     #[test]
     fn a_ceiling_over_the_point_darkens_it() {
-        let covered = ambient_occlusion(&solid_above(2.0), &open_air, Vec3::ZERO, 1.0, Vec3::Y);
+        let covered = ambient_occlusion(
+            &solid_above(2.0),
+            &open_air,
+            Vec3::ZERO,
+            1.0,
+            1.0,
+            Vec3::Y,
+        );
         assert!(covered > 0.0, "covered read {covered}");
         assert!(covered < 1.0, "covered read {covered}");
     }
 
     #[test]
     fn a_higher_ceiling_darkens_less() {
-        let low = ambient_occlusion(&solid_above(2.0), &open_air, Vec3::ZERO, 1.0, Vec3::Y);
-        let high = ambient_occlusion(&solid_above(5.0), &open_air, Vec3::ZERO, 1.0, Vec3::Y);
+        let low = ambient_occlusion(&solid_above(2.0), &open_air, Vec3::ZERO, 1.0, 1.0, Vec3::Y);
+        let high = ambient_occlusion(&solid_above(5.0), &open_air, Vec3::ZERO, 1.0, 1.0, Vec3::Y);
         assert!(high > 0.0, "high ceiling read {high}");
         assert!(high < low, "high {high} low {low}");
     }
@@ -279,16 +294,18 @@ mod tests {
     #[test]
     fn a_seam_vertex_matches_an_interior_vertex_over_flat_ground() {
         let seam = ambient_occlusion(
-            &bounded_flat_ground(0.0),
+            &clamped_flat_ground(0.0),
             &open_flat_ground(0.0),
             Vec3::ZERO,
+            1.0,
             1.0,
             Vec3::Y,
         );
         let interior = ambient_occlusion(
-            &bounded_flat_ground(16.0),
+            &clamped_flat_ground(16.0),
             &open_flat_ground(16.0),
             Vec3::new(16.0, 16.0, 16.0),
+            1.0,
             1.0,
             Vec3::Y,
         );
@@ -301,16 +318,37 @@ mod tests {
 
     #[test]
     fn the_far_field_darkens_beyond_the_short_samples() {
-        let near_only = ambient_occlusion(&open_air, &open_air, Vec3::ZERO, 1.0, Vec3::Y);
-        let far_only = ambient_occlusion(&open_air, &solid_above(4.0), Vec3::ZERO, 1.0, Vec3::Y);
+        let near_only = ambient_occlusion(&open_air, &open_air, Vec3::ZERO, 1.0, 1.0, Vec3::Y);
+        let far_only = ambient_occlusion(
+            &open_air,
+            &solid_above(4.0),
+            Vec3::ZERO,
+            1.0,
+            1.0,
+            Vec3::Y,
+        );
         assert_eq!(near_only, 0.0);
         assert!(far_only > 0.0, "the long rays contributed nothing");
     }
 
     #[test]
     fn the_long_reach_is_measured_in_world_metres() {
-        let fine = ambient_occlusion(&open_air, &solid_above(40.0), Vec3::ZERO, 1.0, Vec3::Y);
-        let coarse = ambient_occlusion(&open_air, &solid_above(40.0), Vec3::ZERO, 4.0, Vec3::Y);
+        let fine = ambient_occlusion(
+            &open_air,
+            &solid_above(40.0),
+            Vec3::ZERO,
+            1.0,
+            1.0,
+            Vec3::Y,
+        );
+        let coarse = ambient_occlusion(
+            &open_air,
+            &solid_above(40.0),
+            Vec3::ZERO,
+            4.0,
+            1.0,
+            Vec3::Y,
+        );
         assert!(
             coarse < fine,
             "the long rays reach a fixed distance in metres, not in voxels: coarse {coarse} fine {fine}"
@@ -318,18 +356,32 @@ mod tests {
     }
 
     #[test]
-    fn a_faint_sample_dimms_a_ray_without_blocking_it() {
-        let occlusion = ambient_occlusion(&faint_cap, &faint_cap, Vec3::ZERO, 1.0, Vec3::Y);
+    fn a_half_metre_of_haze_halves_every_ray() {
+        let occlusion = ambient_occlusion(
+            &haze(-AO_SOFT_METRES * 0.5),
+            &haze(-AO_SOFT_METRES * 0.5),
+            Vec3::ZERO,
+            1.0,
+            1.0,
+            Vec3::Y,
+        );
         assert!(
-            (occlusion - 0.4).abs() < 1e-4,
-            "one sample at density 0.05 leaves 60% visible: {occlusion}"
+            (occlusion - 0.5).abs() < 1e-6,
+            "a haze half the softness height leaves every ray half visible: {occlusion}"
         );
     }
 
     #[test]
     fn occlusion_never_leaves_the_unit_range() {
         for height in [-4.0f32, 0.0, 1.0, 3.0, 9.0, 30.0, 100.0] {
-            let occlusion = ambient_occlusion(&solid_above(height), &open_air, Vec3::ZERO, 1.0, Vec3::Y);
+            let occlusion = ambient_occlusion(
+                &solid_above(height),
+                &open_air,
+                Vec3::ZERO,
+                1.0,
+                1.0,
+                Vec3::Y,
+            );
             assert!(
                 (0.0..=1.0).contains(&occlusion),
                 "ceiling {height} read {occlusion}"
@@ -344,7 +396,7 @@ mod tests {
             calls.set(calls.get() + 1);
             ROCK
         };
-        let visibility = ray_visibility(&counting, &open_air, Vec3::ZERO, 1.0, 0);
+        let visibility = ray_visibility(&counting, &open_air, Vec3::ZERO, 1.0, 1.0, 0);
         assert_eq!(visibility, 0.0);
         assert_eq!(calls.get(), 1, "a fully blocked ray must not walk the rest of the range");
     }
@@ -356,14 +408,16 @@ mod tests {
             calls.set(calls.get() + 1);
             AIR
         };
-        let visibility = ray_visibility(&counting, &counting, Vec3::ZERO, 1.0, 0);
+        let visibility = ray_visibility(&counting, &counting, Vec3::ZERO, 1.0, 1.0, 0);
         assert_eq!(visibility, 1.0);
-        assert_eq!(calls.get(), AO_SHORT_SAMPLES + AO_LONG_SAMPLES);
+        assert_eq!(calls.get(), AO_NEAR_SAMPLES + AO_FAR_SAMPLES);
     }
 
     #[test]
-    fn half_an_open_sky_is_already_in_full_shadow() {
-        assert_eq!(ao_light(0.5), 0.0);
-        assert_eq!(ao_light(0.25), 0.5);
+    fn half_an_open_sky_keeps_most_of_the_light() {
+        assert_eq!(ao_light(0.0), 1.0);
+        assert_eq!(ao_light(1.0), 0.0);
+        assert!((ao_light(0.5) - 0.5f32.powf(1.2)).abs() < 1e-6);
+        assert!(ao_light(0.5) > 0.4, "the occlusion curve must not crush midtones");
     }
 }

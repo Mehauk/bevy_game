@@ -22,7 +22,8 @@ struct ClipmapUpdateParams {
     direct: u32,
     spacing: f32,
     residual_gain: f32,
-    pad: vec2<f32>,
+    flat_spot_count: u32,
+    pad: u32,
     height_field: WorldField,
     control_field: WorldField,
 }

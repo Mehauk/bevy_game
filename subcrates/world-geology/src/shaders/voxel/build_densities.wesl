@@ -60,6 +60,7 @@ fn build_densities(@builtin(global_invocation_id) gid: vec3<u32>) {
         volume3,
         ws,
         params.elevation_min,
+        block.origin_and_voxel_size.w,
     );
     density = density_flattened(flat_spots, params.flat_spot_count, ws, relief, density);
     textureStore(density_out, texel, vec4<f32>(density, 0.0, 0.0, 0.0));

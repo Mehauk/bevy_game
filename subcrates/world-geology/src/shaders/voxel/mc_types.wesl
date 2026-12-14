@@ -9,7 +9,6 @@ const CELL_WORD_Z_SHIFT: u32 = 24u;
 const CELL_WORD_Y_SHIFT: u32 = 16u;
 const CELL_WORD_X_SHIFT: u32 = 8u;
 const CELL_WORD_LOW_MASK: u32 = 255u;
-const LOD_EROSION_FACTOR: f32 = 0.35;
 const BASE_VOXEL_METRES: f32 = 0.5;
 const MAX_FLAT_SPOTS: u32 = 16u;
 const MAX_VERTICES_PER_BLOCK: u32 = 24576u;
@@ -121,20 +120,12 @@ fn density_world_pos(block: VoxelBlockUniform, texel: vec3<u32>) -> vec3<f32> {
     return block.origin_and_voxel_size.xyz + voxel * block.origin_and_voxel_size.w;
 }
 
-fn lod_erosion_bias(voxel_size: f32) -> f32 {
-    return voxel_size * LOD_EROSION_FACTOR;
-}
-
 fn lod_voxel_metres(lod: u32) -> f32 {
     return BASE_VOXEL_METRES * exp2(f32(lod));
 }
 
-fn crossfade_bias_metres(voxel_size: f32) -> f32 {
-    return lod_erosion_bias(voxel_size) + voxel_size;
-}
-
 fn ao_light(occlusion: f32) -> f32 {
-    return saturate(1.0 - 2.0 * occlusion);
+    return pow(saturate(1.0 - occlusion), 1.2);
 }
 
 fn vertex_id_texel_of(owner: vec3<u32>, slot: u32) -> vec3<u32> {

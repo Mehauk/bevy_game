@@ -9,16 +9,17 @@ use crate::{
 
 use super::GeologyViewer;
 use super::coverage::VoxelCoverage;
+use crate::marching_cubes::VoxelDensitySource;
 use crate::{
     BASE_GRID_SPACING, CLIPMAP_LEVELS, CLIPMAP_M, CLIPMAP_N, MacroWorld, MAX_ELEVATION,
     MIN_ELEVATION, TRANSITION_DIVISOR, WORLD_MIN, WORLD_SIZE,
 };
 
-const DIRECT_LEVELS_FROM: u32 = 7;
+const DIRECT_LEVELS_FROM: u32 = 4;
 const RESIDUAL_GAIN: f32 = 0.15;
 const PROBE_INTERVAL: u64 = 4;
 const IDLE_LEVEL_REFRESH_INTERVAL: u64 = 8;
-const ACTIVE_HEIGHT_RULE: f32 = 2.5;
+const ACTIVE_HEIGHT_RULE: f32 = 1.5;
 const SKIRT_DROP_FACTOR: f32 = 2.0;
 const MORPH_SNAP_TEXELS: f32 = 4.0;
 
@@ -249,6 +250,7 @@ pub fn stream_clipmaps(
     mut rig: ResMut<ClipmapRig>,
     mut queue: ResMut<ClipmapUpdateQueue>,
     mut probe: ResMut<ClipmapProbe>,
+    source: Res<VoxelDensitySource>,
     mut roots: Query<&mut ClipmapLevelRoot>,
     mut materials: ResMut<Assets<ClipmapMaterial>>,
     mut scene: Query<(Entity, Option<&ClipmapInterior>, &mut Visibility)>,
@@ -301,6 +303,9 @@ pub fn stream_clipmaps(
                 control_map: rig.control_map.clone(),
                 height_field: rig.height_field,
                 control_field: rig.control_field,
+                noise: source.noise.clone(),
+                flat_spots: source.flat_spots,
+                flat_spot_count: source.params.flat_spot_count,
             });
         }
         rig.origins[index] = origin;
@@ -482,11 +487,11 @@ mod tests {
     }
 
     #[test]
-    fn the_active_level_rule_matches_the_book_formula() {
+    fn the_active_level_rule_keeps_fine_levels_under_a_flying_viewer() {
         let config = clipmap_config();
         assert_eq!(min_active_level(1.0, &config), 0);
-        assert_eq!(min_active_level(300.0, &config), 4);
-        assert_eq!(min_active_level(450.0, &config), 5);
+        assert_eq!(min_active_level(300.0, &config), 3);
+        assert_eq!(min_active_level(450.0, &config), 4);
         assert_eq!(min_active_level(1.0e6, &config), CLIPMAP_LEVELS - 1);
     }
 

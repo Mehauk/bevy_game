@@ -177,7 +177,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         world,
         n,
         detail_fade,
-        1.0,
+        mix(1.0, n.y, 0.35),
     );
     pbr_input.N = shade.normal;
     pbr_input.material.base_color = vec4<f32>(shade.albedo, 1.0);

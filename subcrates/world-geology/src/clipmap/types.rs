@@ -32,7 +32,8 @@ pub struct ClipmapUpdateParams {
     pub direct: u32,
     pub spacing: f32,
     pub residual_gain: f32,
-    pub pad: Vec2,
+    pub flat_spot_count: u32,
+    pub pad: u32,
     pub height_field: WorldField,
     pub control_field: WorldField,
 }

@@ -17,6 +17,7 @@ pub const COLLISION_PASS: &str = include_str!("shaders/voxel/collision_pass.wesl
 pub const FOREIGN_AO: &str = include_str!("shaders/voxel/foreign_ao.wesl");
 pub const VOXEL_RENDER: &str = include_str!("shaders/voxel/voxel_render.wesl");
 pub const CLIPMAP_RENDER: &str = include_str!("shaders/clipmap/clipmap_render.wesl");
+pub const CLIPMAP_UPSAMPLE: &str = include_str!("shaders/clipmap/clipmap_upsample.wesl");
 pub const TERRAIN_SHADE: &str = include_str!("shaders/shading/terrain_shade.wesl");
 pub const TRIPLANAR: &str = include_str!("shaders/shading/triplanar.wesl");
 pub const ROCK_DETAIL: &str = include_str!("shaders/shading/rock_detail.wesl");

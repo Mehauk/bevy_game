@@ -14,8 +14,9 @@ pub mod tables;
 pub mod types;
 
 pub use ao::{
-    AO_LONG_FUZZ, AO_LONG_SAMPLES, AO_LONG_STEP_METRES, AO_RAYS, AO_SHORT_FUZZ,
-    AO_SHORT_SAMPLES, AO_SHORT_STEP_VOXELS, ambient_occlusion, ao_light, ray_visibility,
+    AO_FAR_FIRST_METRES, AO_FAR_GROWTH, AO_FAR_SAMPLES, AO_NEAR_MIN_STEP_METRES, AO_NEAR_SAMPLES,
+    AO_NEAR_STEP_VOXELS, AO_ORIGIN_BIAS_METRES, AO_RAYS, AO_SOFT_METRES, ambient_occlusion,
+    ao_light, ray_visibility, sample_blockage,
 };
 pub use build_queue::{
     MarchingCubesPlugin, VoxelBuildHealth, VoxelBuildQueue, VoxelDensitySource,
@@ -29,11 +30,11 @@ pub use collision_pass::{
 };
 pub use constants::{
     CELLS_PER_AXIS, CELLS_PER_BLOCK, CORNERS_PADDED, DENSITY_TEXELS, EDGE_OWNER_OFFSET,
-    EDGE_OWNER_SLOT, LOD_BLOCK_METRES, LOD_EROSION_FACTOR, LOD_VOXEL_METRES, MARGIN_VOXELS,
+    EDGE_OWNER_SLOT, LOD_BLOCK_METRES, LOD_VOXEL_METRES, MARGIN_VOXELS,
     MAX_FLAT_SPOTS, MAX_INDICES_PER_BLOCK, MAX_POOL_BLOCKS, MAX_TRIANGLES_PER_CELL,
     MAX_VERTICES_PER_BLOCK, METHOD3_UNIQUE_EDGES, VERTEX_ID_VOLUME, VOXELS_PER_AXIS,
-    density_texel, density_world_pos, edge_owner, lod_block_metres,
-    lod_erosion_bias, lod_voxel_metres, vertex_id_texel,
+    density_texel, density_world_pos, edge_owner, lod_block_metres, lod_voxel_metres,
+    vertex_id_texel,
 };
 pub use draw::{
     DrawVoxelIndirect, DrawVoxelIndirectCmd, MAIN_OPAQUE_DRAW, MAIN_TRANSPARENT_DRAW,
@@ -70,18 +71,18 @@ pub use render::{
     LAND_PALETTE_BINDING, NOISE_BINDING_FIRST, NORMAL_LOCATION,
     NORMAL_OFFSET, PARAMS_BINDING, ROCK_PALETTE_BINDING, VOXEL_COORD_ATTRIBUTE,
     VOXEL_NORMAL_ATTRIBUTE, VOXEL_RENDER_SHADER_PATH, VoxelMaterial, VoxelMaterialExt,
-    VoxelRenderParams, crossfade_bias_metres, force_voxel_vertex_layout, voxel_dummy_mesh,
-    voxel_vertex_layout,
+    VoxelRenderParams, force_voxel_vertex_layout, voxel_dummy_mesh, voxel_vertex_layout,
 };
 pub use tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST, RAY_DIRS_32};
 pub use types::{DensityParams, FlatSpotZone, IndirectArgs, TerrainVertex, VoxelBlockUniform};
 pub use density::{
-    CAVE_FREQUENCY, CAVE_GAIN, CAVE_THRESHOLD, CAVE_WIDTH, DETAIL_AMPLITUDE,
+    CAVE_FREQUENCY, CAVE_GAIN, CAVE_THRESHOLD, CAVE_WIDTH, DETAIL_AMPLITUDE, DETAIL_NYQUIST_FAR,
+    DETAIL_NYQUIST_NEAR,
     FLAT_SPOT_BLEND, FLOOR_GAIN, FLOOR_RAMP, RELIEF_FLOOR, RIDGE_MIX,
     SHELF_GAIN, SHELF_STEP, SHELF_THICKNESS, TERRACE_GAIN, TERRACE_STEP,
     WARP_LOW_FREQUENCY, WARP_LOW_OFFSET, WARP_MED_FREQUENCY, WARP_MED_OFFSET, cave_carve,
-    density_plane, flat_spot_blend, floor_fill, relief_scale, ridged_vein, shelf_fill,
-    shelf_rise, terrace_cut, warp_offset,
+    density_plane, detail_octave_gain, flat_spot_blend, floor_fill, relief_scale, ridged_vein,
+    shelf_fill, shelf_rise, terrace_cut, warp_offset,
 };
 pub use bevy_shader_kit::noise3d::{
     NOISE_CHANNELS, NOISE_FREQUENCIES, NOISE_LIGHT_OCTAVES, NOISE_OCTAVES, NOISE_VOLUME_COUNT,
@@ -166,7 +167,7 @@ mod shader_sync {
     }
 
     #[test]
-    fn only_crossfading_blocks_push_back_from_the_surface() {
+    fn fading_blocks_dither_away_in_place() {
         assert!(
             !MC_TYPES.contains("fn density_erosion_bias"),
             "stationary blocks must share one exact isosurface"
@@ -175,8 +176,15 @@ mod shader_sync {
             !BUILD_DENSITIES.contains("erosion"),
             "the density build must not erode by lod"
         );
-        assert!(VOXEL_RENDER.contains("params.viewer_position_and_fade.w < 1.0"));
-        assert!(VOXEL_RENDER.contains("crossfade_bias_metres(voxel)"));
+        assert!(
+            VOXEL_RENDER.contains("dither_keep(in.position.xy"),
+            "fading must discard whole pixels in opaque mode, never blend"
+        );
+        assert!(
+            !VOXEL_RENDER.contains("@builtin(position)"),
+            "VertexOutput.position is already the frag coord; a second one fails validation"
+        );
+        assert!(!VOXEL_RENDER.contains("crossfade_bias_metres"));
     }
 
     #[test]

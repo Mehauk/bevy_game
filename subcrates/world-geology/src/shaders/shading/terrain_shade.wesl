@@ -23,7 +23,7 @@ const TERRAIN_AO_STRENGTH: f32 = 0.6;
 const TERRAIN_DETAIL_NEAR: f32 = 120.0;
 const TERRAIN_DETAIL_FAR: f32 = 900.0;
 const TERRAIN_BAKED_COLOUR_RANGE: f32 = 2.0;
-const TERRAIN_BAKED_COLOUR_MIX: f32 = 0.75;
+const TERRAIN_BAKED_COLOUR_MIX: f32 = 0.5;
 const TERRAIN_BAKED_BUMP_MIX: f32 = 0.5;
 
 fn terrain_detail_fade(distance: f32) -> f32 {

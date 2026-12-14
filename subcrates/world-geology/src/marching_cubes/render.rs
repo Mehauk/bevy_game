@@ -11,7 +11,6 @@ use bevy::{
     shader::{ShaderDefVal, ShaderRef},
 };
 
-use crate::marching_cubes::constants::lod_erosion_bias;
 use crate::marching_cubes::pool::TERRAIN_VERTEX_BYTES;
 use crate::shading::ClimateLut;
 use crate::surface::SurfacePalette;
@@ -36,10 +35,6 @@ pub const VOXEL_COORD_ATTRIBUTE: MeshVertexAttribute =
     MeshVertexAttribute::new("VoxelCoord", 47, VertexFormat::Float32x4);
 pub const VOXEL_NORMAL_ATTRIBUTE: MeshVertexAttribute =
     MeshVertexAttribute::new("VoxelNormal", 48, VertexFormat::Float32x4);
-
-pub fn crossfade_bias_metres(voxel_size: f32) -> f32 {
-    lod_erosion_bias(voxel_size) + voxel_size
-}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
@@ -305,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn the_crossfade_bias_pulls_a_fading_block_nearer_by_its_own_voxel_size() {
+    fn the_shader_voxel_ladder_matches_the_rust_one() {
         let declared = MC_TYPES
             .lines()
             .find(|line| line.starts_with("const BASE_VOXEL_METRES"))
@@ -320,14 +315,10 @@ mod tests {
             .expect("a numeric base voxel size");
         for lod in 0..LOD_VOXEL_METRES.len() {
             assert_eq!(base * 2f32.powi(lod as i32), LOD_VOXEL_METRES[lod]);
-            assert!(
-                crossfade_bias_metres(LOD_VOXEL_METRES[lod]) > 0.0,
-                "reverse-Z only hides a fading block when it is pulled nearer"
-            );
         }
         assert!(
-            VOXEL_RENDER.contains("near_plane * crossfade_bias_metres(voxel) / out.position.w"),
-            "the bias must be a fixed world distance, not a constant of ndc depth"
+            VOXEL_RENDER.contains("DITHER_BAYER16"),
+            "fading blocks must dither, not blend"
         );
     }
 

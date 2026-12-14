@@ -5,17 +5,31 @@ import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
-import bevy_render::view::perspective_camera_near;
 import world_geology::shaders::shading::climate_lut::ClimateLut;
 import world_geology::shaders::shading::terrain_shade::{terrain_detail_fade, terrain_surface_shade};
 import world_geology::shaders::surface::palette::SurfacePalette;
-import world_geology::shaders::voxel::mc_types::{
-    ao_light, crossfade_bias_metres, lod_voxel_metres,
-};
+import world_geology::shaders::voxel::mc_types::ao_light;
 
-const VOXEL_DIRECT_AO_STRENGTH: f32 = 0.8;
-const VOXEL_RADIAL_FADE_INNER: f32 = 200.0;
-const VOXEL_RADIAL_FADE_OUTER: f32 = 256.0;
+const VOXEL_RADIAL_FADE_INNER: f32 = 300.0;
+const VOXEL_RADIAL_FADE_OUTER: f32 = 384.0;
+const DITHER_BAYER16: array<f32, 16> = array<f32, 16>(
+    0.03125, 0.53125, 0.15625, 0.65625,
+    0.78125, 0.28125, 0.90625, 0.40625,
+    0.21875, 0.71875, 0.09375, 0.59375,
+    0.96875, 0.46875, 0.84375, 0.34375,
+);
+
+fn dither_keep(coord: vec2<f32>, keep: f32) -> bool {
+    if (keep >= 1.0) {
+        return true;
+    }
+    if (keep <= 0.0) {
+        return false;
+    }
+    let x = u32(coord.x) % 4u;
+    let y = u32(coord.y) % 4u;
+    return DITHER_BAYER16[x + y * 4u] < keep;
+}
 
 struct VoxelRenderParams {
     viewer_position_and_fade: vec4<f32>,
@@ -85,11 +99,6 @@ fn vertex(input: VoxelVertex) -> VertexOutput {
     let position = input.coord_and_ao.xyz;
     out.world_position = vec4<f32>(position, 1.0);
     out.position = position_world_to_clip(position);
-    if (params.viewer_position_and_fade.w < 1.0) {
-        let voxel = lod_voxel_metres(u32(params.block_center_and_lod.w));
-        let near_plane = perspective_camera_near(view.clip_from_view);
-        out.position.z = out.position.z + near_plane * crossfade_bias_metres(voxel) / out.position.w;
-    }
     out.world_normal = normalize(input.normal_and_pad.xyz);
 @if(VERTEX_UVS_A)
     out.uv = vec2<f32>(0.0);
@@ -103,10 +112,21 @@ fn vertex(input: VoxelVertex) -> VertexOutput {
 }
 
 @fragment
-fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
+fn fragment(
+    in: VertexOutput,
+    @builtin(front_facing) front: bool,
+) -> FragmentOutput {
     var out: FragmentOutput;
     var pbr_input = pbr_input_from_standard_material(in, front);
     let world = in.world_position.xyz;
+    let radial_fade = 1.0 - smoothstep(
+        VOXEL_RADIAL_FADE_INNER,
+        VOXEL_RADIAL_FADE_OUTER,
+        length(world.xz - params.viewer_position_and_fade.xz),
+    );
+    if (!dither_keep(in.position.xy, params.viewer_position_and_fade.w * radial_fade)) {
+        discard;
+    }
     let normal = normalize(in.world_normal);
     var occlusion = 1.0;
 @if(VERTEX_COLORS)
@@ -137,23 +157,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         out.color = vec4<f32>(shade.occlusion, shade.occlusion, shade.occlusion, 1.0);
         return out;
     }
-    let radial_fade = 1.0 - smoothstep(
-        VOXEL_RADIAL_FADE_INNER,
-        VOXEL_RADIAL_FADE_OUTER,
-        length(world.xz - params.viewer_position_and_fade.xz),
-    );
     pbr_input.N = shade.normal;
-    pbr_input.material.base_color = vec4<f32>(
-        shade.albedo,
-        params.viewer_position_and_fade.w * radial_fade,
-    );
+    pbr_input.material.base_color = vec4<f32>(shade.albedo, 1.0);
     pbr_input.material.perceptual_roughness = shade.roughness;
     pbr_input.diffuse_occlusion = vec3<f32>(shade.occlusion);
     out.color = apply_pbr_lighting(pbr_input);
-    out.color = vec4<f32>(
-        out.color.rgb * mix(1.0, shade.occlusion, VOXEL_DIRECT_AO_STRENGTH),
-        out.color.a,
-    );
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
 }

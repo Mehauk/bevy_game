@@ -43,6 +43,7 @@ fn probe_density(
             volume3,
             ws,
             probe.params.elevation_min,
+            probe.step,
         );
     } else {
         density = density_full(
@@ -56,6 +57,7 @@ fn probe_density(
             volume3,
             ws,
             probe.params.elevation_min,
+            probe.step,
         );
     }
     return density_flattened(flat_spots, probe.params.flat_spot_count, ws, relief, density);

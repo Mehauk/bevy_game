@@ -26,7 +26,6 @@ use bevy_shader_kit::ShaderKitPlugin;
 use world_geology::TerrainKitPlugin;
 use world_water::WaterKitPlugin;
 use world_water::WaterPlugin;
-use world_water::boat::BoatPlugin;
 
 use buoyancy::BuoyancyPlugin;
 use camera::CameraPlugin;
@@ -74,7 +73,6 @@ fn main() {
             ShaderKitPlugin,
             WaterKitPlugin,
             TerrainKitPlugin,
-            BoatPlugin,
             DevUtilsPlugin,
             ProfilerPlugin,
             CameraPlugin,

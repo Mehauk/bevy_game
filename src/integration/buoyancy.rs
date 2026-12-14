@@ -98,7 +98,6 @@ mod tests {
     use super::*;
     use crate::terrain::{Generator, Terrain, TerrainConfig};
     use bevy::time::TimeUpdateStrategy;
-    use world_water::boat::{Boat, float_hull};
     use world_water::{FloodField, SeaState};
 
     const TICK: std::time::Duration = std::time::Duration::from_millis(20);
@@ -272,9 +271,15 @@ mod tests {
             .init_resource::<CurrentsToggle>()
             .init_resource::<RiverIndex>()
             .insert_resource(SeaState::default())
-            .add_observer(float_hull)
             .add_systems(FixedUpdate, sample_water);
-        let hull = app.world_mut().spawn(Boat::default()).id();
+        let hull = app
+            .world_mut()
+            .spawn((
+                Buoyant::box_pontoons(Vec3::new(1.7, 0.6, 7.0), 1.25),
+                BuoyancyWaterSamples::default(),
+                Transform::default(),
+            ))
+            .id();
         for _ in 0..4 {
             app.update();
         }
@@ -283,7 +288,7 @@ mod tests {
             .world()
             .get::<BuoyancyWaterSamples>(hull)
             .expect("the hull carries swimmer-grade water samples");
-        assert_eq!(samples.samples.len(), 5, "one reading per hull extreme");
+        assert_eq!(samples.samples.len(), 4, "one reading per hull corner");
         assert!(
             samples
                 .samples

@@ -689,16 +689,16 @@ mod tests {
     #[test]
     fn follow_entity_tracks_a_named_entity_and_clears_the_anchor() {
         let (followed, distance, yaw, pitch, anchor, _) = follow(
-            vec!["pinnace".to_string(), "20".to_string(), "12".to_string()],
+            vec!["crate".to_string(), "20".to_string(), "12".to_string()],
             CameraRig {
                 anchor: Some(Vec3::X),
                 ..default()
             },
-            &["Ship Pinnace"],
+            &["Buoyant Crate"],
         );
         assert_eq!(
             followed.as_deref(),
-            Some("Ship Pinnace"),
+            Some("Buoyant Crate"),
             "a substring match stores the entity's full name"
         );
         assert_eq!(anchor, None, "following a mover releases any pinned anchor");
@@ -813,7 +813,7 @@ mod tests {
     #[test]
     fn follow_entity_without_a_name_leaves_the_rig_alone() {
         let (followed, _, _, _, _, output) =
-            follow(vec![], CameraRig::default(), &["Ship Pinnace"]);
+            follow(vec![], CameraRig::default(), &["Buoyant Crate"]);
         assert_eq!(followed, None);
         assert_eq!(
             output.as_deref(),
@@ -826,7 +826,7 @@ mod tests {
         let (followed, _, _, _, _, output) = follow(
             vec!["ghost".to_string()],
             CameraRig::default(),
-            &["Ship Pinnace"],
+            &["Buoyant Crate"],
         );
         assert_eq!(
             followed, None,
@@ -843,7 +843,7 @@ mod tests {
         let entity = app
             .world_mut()
             .spawn(CameraRig {
-                follow: Some("Ship Pinnace".to_string()),
+                follow: Some("Buoyant Crate".to_string()),
                 ..default()
             })
             .id();

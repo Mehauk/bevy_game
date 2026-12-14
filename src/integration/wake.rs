@@ -1,6 +1,5 @@
 use avian3d::prelude::{LinearVelocity, Position};
 use bevy::prelude::*;
-use world_water::boat::Boat;
 
 use crate::character::{CAPSULE_RADIUS, CAPSULE_TOTAL_HEIGHT, Character, SubmersionState};
 use crate::wake::{WakeMotion, WakeRig, WakeStraddle, WakeSystems, WakeTrail};
@@ -39,7 +38,7 @@ fn steer_surface_movers(
             &mut WakeMotion,
             &mut WakeTrail,
         ),
-        (With<WakeStraddle>, Without<Boat>),
+        With<WakeStraddle>,
     >,
 ) {
     for (transform, position, velocity, submersion, mut motion, mut trail) in &mut straddlers {

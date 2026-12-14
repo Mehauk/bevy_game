@@ -13,7 +13,7 @@ impl Plugin for WakePlugin {
             app.add_plugins(WakeCorePlugin);
         }
 
-        command!(app, "Toggle boat and swimmer wakes", toggle_wakes);
+        command!(app, "Toggle swimmer and prop wakes", toggle_wakes);
         debug_info!(app, "Wakes", wake_debug_info);
     }
 }

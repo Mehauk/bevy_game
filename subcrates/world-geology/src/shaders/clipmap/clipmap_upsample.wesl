@@ -55,6 +55,32 @@ fn row_four_point(cx: i32, cz: i32) -> f32 {
     );
 }
 
+fn coarse_morph(cx: i32, cz: i32, px: i32, pz: i32) -> f32 {
+    let c00 = coarse_at(cx, cz);
+    if (px == 0 && pz == 0) {
+        return c00;
+    }
+    if (pz == 0) {
+        return 0.5 * (c00 + coarse_at(cx + 1, cz));
+    }
+    if (px == 0) {
+        return 0.5 * (c00 + coarse_at(cx, cz + 1));
+    }
+    return 0.5 * (c00 + coarse_at(cx + 1, cz + 1));
+}
+
+fn height_average(world_xz: vec2<f32>, footprint: f32) -> f32 {
+    var sum = 0.0;
+    for (var i: i32 = 0; i < 4; i = i + 1) {
+        for (var j: i32 = 0; j < 4; j = j + 1) {
+            let fx = f32(i) / 3.0 - 0.5;
+            let fz = f32(j) / 3.0 - 0.5;
+            sum += field2d_sample_r(height_map, params.height_field, world_xz + vec2<f32>(fx, fz) * footprint);
+        }
+    }
+    return sum / 16.0;
+}
+
 fn flat_spot_height(
     spots: array<FlatSpotZone, MAX_FLAT_SPOTS>,
     count: u32,
@@ -75,41 +101,40 @@ fn upsample_clipmap(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let absolute = vec2<i32>(params.rect.x + i32(gid.x), params.rect.y + i32(gid.y));
     let world = vec2<f32>(f32(absolute.x), f32(absolute.y)) * params.spacing;
+    let cx = absolute.x >> 1;
+    let cz = absolute.y >> 1;
+    let px = absolute.x - cx * 2;
+    let pz = absolute.y - cz * 2;
     var zf: f32 = 0.0;
     var zc: f32 = 0.0;
     if (params.direct != 0u) {
-        let base = field2d_sample_r(height_map, params.height_field, world);
+        let base = height_average(world, params.spacing);
         let control = field2d_sample_rgba(control_map, params.control_field, world);
         let surface = vec3<f32>(world.x, base, world.y);
         let warped = surface + density_warp(volume0, volume1, volume2, volume3, surface, control.b);
         let detail = density_detail(volume0, volume1, volume2, volume3, warped, params.spacing) * control.g * control.a * DENSITY_DETAIL_AMPLITUDE;
         zf = flat_spot_height(flat_spots, params.flat_spot_count, surface, base + detail);
-        zc = zf;
+        if (textureDimensions(elevation_coarse).x > 1u) {
+            zc = coarse_morph(cx, cz, px, pz);
+        } else {
+            zc = zf;
+        }
     } else {
-        let cx = absolute.x >> 1;
-        let cz = absolute.y >> 1;
-        let px = absolute.x - cx * 2;
-        let pz = absolute.y - cz * 2;
         let c00 = coarse_at(cx, cz);
         if (px == 0 && pz == 0) {
             zf = c00;
-            zc = c00;
         } else if (pz == 0) {
-            let c10 = coarse_at(cx + 1, cz);
-            zf = four_point(coarse_at(cx - 1, cz), c00, c10, coarse_at(cx + 2, cz));
-            zc = 0.5 * (c00 + c10);
+            zf = four_point(coarse_at(cx - 1, cz), c00, coarse_at(cx + 1, cz), coarse_at(cx + 2, cz));
         } else if (px == 0) {
-            let c01 = coarse_at(cx, cz + 1);
-            zf = four_point(coarse_at(cx, cz - 1), c00, c01, coarse_at(cx, cz + 2));
-            zc = 0.5 * (c00 + c01);
+            zf = four_point(coarse_at(cx, cz - 1), c00, coarse_at(cx, cz + 1), coarse_at(cx, cz + 2));
         } else {
             let r0 = row_four_point(cx, cz - 1);
             let r1 = row_four_point(cx, cz);
             let r2 = row_four_point(cx, cz + 1);
             let r3 = row_four_point(cx, cz + 2);
             zf = four_point(r0, r1, r2, r3);
-            zc = 0.5 * (c00 + coarse_at(cx + 1, cz + 1));
         }
+        zc = coarse_morph(cx, cz, px, pz);
         let control = field2d_sample_rgba(control_map, params.control_field, world);
         let detail = (value_noise_2d(world / (params.spacing * 4.0)) - 0.5) * 2.0;
         zf = zf + detail * control.g * params.spacing * params.residual_gain;

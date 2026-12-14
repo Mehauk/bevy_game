@@ -13,10 +13,10 @@ fn compute_clipmap_mips(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= out_w || gid.y >= out_h) {
         return;
     }
-    let x0 = gid.x * 2u;
-    let x1 = x0 + 1u;
-    let y0 = gid.y * 2u;
-    let y1 = y0 + 1u;
+    let x0 = (gid.x * 2u) % in_w;
+    let x1 = (gid.x * 2u + 1u) % in_w;
+    let y0 = (gid.y * 2u) % in_h;
+    let y1 = (gid.y * 2u + 1u) % in_h;
     let a = textureLoad(mip_in, vec2<i32>(i32(x0), i32(y0)), 0);
     let b = textureLoad(mip_in, vec2<i32>(i32(x1), i32(y0)), 0);
     let c = textureLoad(mip_in, vec2<i32>(i32(x0), i32(y1)), 0);

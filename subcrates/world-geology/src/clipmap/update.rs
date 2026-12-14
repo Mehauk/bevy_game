@@ -350,6 +350,10 @@ fn groups_for(extent: u32) -> u32 {
     extent.div_ceil(WORKGROUP).max(1)
 }
 
+fn normal_rect(rect: IVec4) -> IVec4 {
+    IVec4::new(rect.x * 2 - 1, rect.y * 2 - 1, rect.z * 2 + 2, rect.w * 2 + 2)
+}
+
 fn mip_size(base: u32, level: u32) -> u32 {
     (base >> level).max(1)
 }
@@ -482,18 +486,19 @@ fn run_job(
         [groups_for(job.rect.z as u32), groups_for(job.rect.w as u32)],
     );
 
-    let w = job.rect.z * 2;
-    let h = job.rect.w * 2;
-    if w == 0 || h == 0 {
+    if job.rect.z <= 0 || job.rect.w <= 0 {
         return;
     }
+    let nrect = normal_rect(job.rect);
+    let w = nrect.z;
+    let h = nrect.w;
     let coarse_spacing = if job.level + 1 < config.levels {
         job.spacing * 2.0
     } else {
         job.spacing
     };
     let normal_params = ClipmapNormalParams {
-        rect: IVec4::new(job.rect.x * 2, job.rect.y * 2, w, h),
+        rect: nrect,
         spacing: job.spacing,
         coarse_spacing,
         normal_size: normal_size as f32,
@@ -772,6 +777,24 @@ mod tests {
         assert!(
             CLIPMAP_UPSAMPLE.contains("warped, params.spacing)"),
             "the detail band limit must follow the clipmap spacing"
+        );
+    }
+
+    #[test]
+    fn the_normal_rect_pads_one_texel_around_the_elevation_strip() {
+        assert_eq!(normal_rect(IVec4::new(10, 20, 4, 6)), IVec4::new(19, 39, 10, 14));
+        assert_eq!(normal_rect(IVec4::new(0, 0, 1, 1)), IVec4::new(-1, -1, 4, 4));
+    }
+
+    #[test]
+    fn the_direct_levels_morph_toward_their_coarser_ring() {
+        assert!(
+            CLIPMAP_UPSAMPLE.contains("zc = coarse_morph("),
+            "every ring must morph toward its coarser ring, not freeze zc = zf"
+        );
+        assert!(
+            CLIPMAP_UPSAMPLE.contains("textureDimensions(elevation_coarse)"),
+            "the coarsest ring has no coarser ring, so it must fall back to zc = zf"
         );
     }
 

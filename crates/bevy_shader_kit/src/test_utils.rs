@@ -66,6 +66,52 @@ fn get_world_from_local(instance_index: u32) -> mat4x4<f32> {
 fn mesh_position_local_to_world(model: mat4x4<f32>, position: vec4<f32>) -> vec4<f32> {
     return model * position;
 }
+
+fn mesh_normal_local_to_world(normal: vec3<f32>, instance_index: u32) -> vec3<f32> {
+    return normal;
+}
+
+fn mesh_tangent_local_to_world(model: mat4x4<f32>, tangent: vec4<f32>, instance_index: u32) -> vec4<f32> {
+    return tangent;
+}
+
+fn get_visibility_range_dither_level(instance_index: u32, world_from_local_row: vec4<f32>) -> f32 {
+    return 0.0;
+}
+";
+
+pub const MESH_BINDINGS_STUB: &str = "\
+struct MeshArrayItem {
+    first_vertex_index: u32,
+    morph_descriptor_index: u32,
+}
+
+@group(2) @binding(0)
+var<storage> mesh: array<MeshArrayItem>;
+";
+
+pub const SKINNING_STUB: &str = "\
+fn skin_model(joint_indices: vec4<i32>, joint_weights: vec4<f32>, instance_index: u32) -> mat4x4<f32> {
+    return mat4x4<f32>(vec4<f32>(1.0, 0.0, 0.0, 0.0), vec4<f32>(0.0, 1.0, 0.0, 0.0), vec4<f32>(0.0, 0.0, 1.0, 0.0), vec4<f32>(0.0, 0.0, 0.0, 1.0));
+}
+
+fn skin_normals(world_from_local: mat4x4<f32>, normal: vec3<f32>) -> vec3<f32> {
+    return normal;
+}
+";
+
+pub const MORPH_STUB: &str = "\
+fn morph_position(vertex_index: u32, weight_index: u32, morph_descriptor_index: u32) -> vec3<f32> {
+    return vec3<f32>(0.0);
+}
+
+fn morph_normal(vertex_index: u32, weight_index: u32, morph_descriptor_index: u32) -> vec3<f32> {
+    return vec3<f32>(0.0);
+}
+
+fn morph_tangent(vertex_index: u32, weight_index: u32, morph_descriptor_index: u32) -> vec3<f32> {
+    return vec3<f32>(0.0);
+}
 ";
 
 pub const VIEW_TRANSFORMATIONS_STUB: &str = "\
@@ -88,6 +134,8 @@ struct StandardMaterial {
     perceptual_roughness: f32,
     metallic: f32,
     reflectance: vec3<f32>,
+    ior: f32,
+    thickness: f32,
 }
 
 struct PbrInput {
@@ -100,7 +148,7 @@ struct PbrInput {
 
 fn pbr_input_from_standard_material(vertex: VertexOutput, front: bool) -> PbrInput {
     var input: PbrInput;
-    input.material = StandardMaterial(vec4<f32>(1.0), 0.5, 0u, 0.5, 0.0, vec3<f32>(0.5));
+    input.material = StandardMaterial(vec4<f32>(1.0), 0.5, 0u, 0.5, 0.0, vec3<f32>(0.5), 1.5, 0.0);
     input.N = vec3<f32>(0.0, 1.0, 0.0);
     input.V = vec3<f32>(0.0, 0.0, 1.0);
     input.world_position = vec4<f32>(vertex.position.xyz, 1.0);
@@ -144,7 +192,7 @@ fn prepass_depth(frag_coord: vec4<f32>, layer: u32) -> f32 {
 
 pub const FULLSCREEN_VERTEX_SHADER_STUB: &str = "\
 struct FullscreenVertexOutput {
-    @builtin(position) clip_position: vec4<f32>,
+    @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
 }
 ";
@@ -154,17 +202,26 @@ struct View {
     clip_from_view: mat4x4<f32>,
     world_from_view: mat4x4<f32>,
     view_from_world: mat4x4<f32>,
+    world_from_clip: mat4x4<f32>,
+    world_position: vec3<f32>,
+    exposure: f32,
+    viewport: vec4<f32>,
 }
-
-@group(0) @binding(0)
-var<uniform> view: View;
 
 fn perspective_camera_near(clip_from_view: mat4x4<f32>) -> f32 {
     return -1.0 / clip_from_view[3][2];
 }
+
+fn uv_to_ndc(uv: vec2<f32>) -> vec2<f32> {
+    return uv * 2.0 - 1.0;
+}
+
+fn position_ndc_to_world(position_ndc: vec3<f32>, world_from_clip: mat4x4<f32>) -> vec3<f32> {
+    return (world_from_clip * vec4<f32>(position_ndc, 1.0)).xyz;
+}
 ";
 
-pub const BEVY_STUBS: [(&str, &str); 11] = [
+pub const BEVY_STUBS: [(&str, &str); 14] = [
     ("constants", CONSTANTS_STUB),
     ("bevy_pbr::render::forward_io", FORWARD_IO_STUB),
     ("bevy_pbr::render::mesh_functions", MESH_FUNCTIONS_STUB),
@@ -185,6 +242,9 @@ pub const BEVY_STUBS: [(&str, &str); 11] = [
         "bevy_core_pipeline::fullscreen_vertex_shader",
         FULLSCREEN_VERTEX_SHADER_STUB,
     ),
+    ("bevy_pbr::render::mesh_bindings", MESH_BINDINGS_STUB),
+    ("bevy_pbr::render::skinning", SKINNING_STUB),
+    ("bevy_pbr::render::morph", MORPH_STUB),
 ];
 
 pub fn stub_source(module: &str) -> Option<&'static str> {
@@ -291,7 +351,17 @@ impl MultiRootResolver {
     }
 
     pub fn validate(&self, package: &str, name: &str, source: &str) -> Result<(), String> {
-        let wgsl = self.transpile(package, name)?;
+        self.validate_with_defs(package, name, source, &[])
+    }
+
+    pub fn validate_with_defs(
+        &self,
+        package: &str,
+        name: &str,
+        source: &str,
+        defs: &[(&str, bool)],
+    ) -> Result<(), String> {
+        let wgsl = transpile_with_defs(self, package, name, defs, false)?;
         let mut validator = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::all(),
@@ -356,6 +426,28 @@ pub fn transpile_with<R: Resolver>(
         strip,
         ..Default::default()
     };
+    wesl::compile(&module_path(package, name), &options, resolver)
+        .map(|transpiled| transpiled.to_string())
+        .map_err(|error| error.diagnostic().render_plain())
+}
+
+pub fn transpile_with_defs<R: Resolver>(
+    resolver: &R,
+    package: &str,
+    name: &str,
+    defs: &[(&str, bool)],
+    strip: bool,
+) -> Result<String, String> {
+    let mut options = CompileOptions {
+        imports: true,
+        condcomp: true,
+        visibility: false,
+        strip,
+        ..Default::default()
+    };
+    for (flag, enabled) in defs {
+        options.features.set(*flag, *enabled);
+    }
     wesl::compile(&module_path(package, name), &options, resolver)
         .map(|transpiled| transpiled.to_string())
         .map_err(|error| error.diagnostic().render_plain())

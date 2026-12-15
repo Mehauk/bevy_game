@@ -122,7 +122,7 @@ fn lod_voxel_metres(lod: u32) -> f32 {
 }
 
 fn ao_light(occlusion: f32) -> f32 {
-    return pow(saturate(1.0 - occlusion), 1.2);
+    return pow(saturate(1.0 - occlusion), 2.0);
 }
 
 fn vertex_id_texel_of(owner: vec3<u32>, slot: u32) -> vec3<u32> {

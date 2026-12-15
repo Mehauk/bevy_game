@@ -13,6 +13,7 @@ const AO_SOFT_METRES: f32 = 0.5;
 const AO_ORIGIN_BIAS_METRES: f32 = 0.5;
 const AO_FAR_FIRST_METRES: f32 = 8.0;
 const AO_FAR_GROWTH: f32 = 1.7;
+const AO_FAR_WEIGHT: f32 = 0.5;
 
 fn density_at_voxel(volume: texture_3d<f32>, voxel: vec3<f32>) -> f32 {
     let edge = f32(CORNERS_PADDED - 2);
@@ -74,7 +75,7 @@ fn ray_visibility(
             voxel_metres,
             params,
         );
-        blocked = max(blocked, sample_blockage(d));
+        blocked = max(blocked, sample_blockage(d) * AO_FAR_WEIGHT);
     }
     return 1.0 - blocked;
 }

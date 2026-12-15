@@ -657,6 +657,11 @@ mod tests {
             "the far field must sample the same isosurface as the block it leaves"
         );
         assert!(AO.contains("near_reach + AO_FAR_FIRST_METRES * pow(AO_FAR_GROWTH, f32(step))"));
+        assert!(AO.contains("const AO_FAR_WEIGHT: f32 = 0.5;"));
+        assert!(
+            AO.contains("blocked = max(blocked, sample_blockage(d) * AO_FAR_WEIGHT);"),
+            "a sample thirty metres away is not the same evidence as one half a metre away"
+        );
         assert!(
             AO.contains("voxel_world_pos_f(block, origin + dir * (reach_metres / voxel_metres))"),
             "the metre budget is spent in voxels, so the far sample must be scaled back to world metres"

@@ -11,6 +11,7 @@ pub const AO_SOFT_METRES: f32 = 0.5;
 pub const AO_ORIGIN_BIAS_METRES: f32 = 0.5;
 pub const AO_FAR_FIRST_METRES: f32 = 8.0;
 pub const AO_FAR_GROWTH: f32 = 1.7;
+pub const AO_FAR_WEIGHT: f32 = 0.5;
 
 pub fn sample_blockage(density: f32) -> f32 {
     (1.0 + density / AO_SOFT_METRES).clamp(0.0, 1.0)
@@ -37,7 +38,7 @@ pub fn ray_visibility(
     for step in 0..AO_FAR_SAMPLES {
         let reach_metres = near_reach + AO_FAR_FIRST_METRES * AO_FAR_GROWTH.powi(step as i32);
         let d = far(origin + dir * (reach_metres / voxel_metres));
-        blocked = blocked.max(sample_blockage(d));
+        blocked = blocked.max(sample_blockage(d) * AO_FAR_WEIGHT);
     }
     1.0 - blocked
 }
@@ -67,14 +68,15 @@ pub fn ambient_occlusion(
 }
 
 pub fn ao_light(occlusion: f32) -> f32 {
-    (1.0 - occlusion).clamp(0.0, 1.0).powf(1.2)
+    let open = (1.0 - occlusion).clamp(0.0, 1.0);
+    open * open
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::marching_cubes::constants::{MARGIN_VOXELS, VOXELS_PER_AXIS};
-    use crate::wesl_probe::{AO, function_body};
+    use crate::wesl_probe::{AO, MC_TYPES, function_body};
 
     const AIR: f32 = -100.0;
     const ROCK: f32 = 1.0;
@@ -402,10 +404,81 @@ mod tests {
     }
 
     #[test]
-    fn half_an_open_sky_keeps_most_of_the_light() {
+    fn the_light_ramp_leaves_the_ground_at_the_books_slope() {
         assert_eq!(ao_light(0.0), 1.0);
         assert_eq!(ao_light(1.0), 0.0);
-        assert!((ao_light(0.5) - 0.5f32.powf(1.2)).abs() < 1e-6);
-        assert!(ao_light(0.5) > 0.4, "the occlusion curve must not crush midtones");
+        assert_eq!(ao_light(0.5), 0.25);
+        let step = 1.0e-3;
+        let slope = (ao_light(step) - 1.0) / step;
+        assert!(
+            (slope + 2.0).abs() < 1.0e-2,
+            "the book darkens light twice as fast as occlusion: slope {slope}"
+        );
+    }
+
+    #[test]
+    fn the_light_ramp_never_flattens_out_early() {
+        let mut previous = f32::MAX;
+        for twentieth in 0..=20 {
+            let occlusion = twentieth as f32 / 20.0;
+            let light = ao_light(occlusion);
+            assert!(
+                light <= previous + 1.0e-6,
+                "more occlusion may never brighten a vertex"
+            );
+            if occlusion < 1.0 {
+                assert!(light > 0.0, "occlusion {occlusion} clipped to a flat black");
+            }
+            previous = light;
+        }
+    }
+
+    #[test]
+    fn the_shader_light_ramp_matches_the_rust_one() {
+        let body = function_body(MC_TYPES, "ao_light");
+        assert!(
+            body.contains("pow(saturate(1.0 - occlusion), 2.0)"),
+            "the shader must modulate light the same way the CPU does: {body}"
+        );
+    }
+
+    #[test]
+    fn a_far_field_costs_half_what_a_near_one_does() {
+        let open = ambient_occlusion(&open_air, &open_air, Vec3::ZERO, 1.0, Vec3::Y);
+        let far_solid = ambient_occlusion(
+            &open_air,
+            &solid_above(4.0),
+            Vec3::ZERO,
+            1.0,
+            Vec3::Y,
+        );
+        assert_eq!(open, 0.0);
+        assert!(far_solid > 0.0, "the long rays contributed nothing");
+        assert!(
+            far_solid <= AO_FAR_WEIGHT + 1.0e-6,
+            "a fully blocked long ray may not darken more than its weight: {far_solid}"
+        );
+    }
+
+    #[test]
+    fn a_near_solid_outranks_a_far_one() {
+        let near_solid = ambient_occlusion(
+            &solid_above(2.0),
+            &open_air,
+            Vec3::ZERO,
+            1.0,
+            Vec3::Y,
+        );
+        let far_solid = ambient_occlusion(
+            &open_air,
+            &solid_above(2.0),
+            Vec3::ZERO,
+            1.0,
+            Vec3::Y,
+        );
+        assert!(
+            near_solid > far_solid,
+            "the same rock must darken more when it is close: near {near_solid} far {far_solid}"
+        );
     }
 }

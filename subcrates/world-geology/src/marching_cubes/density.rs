@@ -17,7 +17,7 @@ pub const DETAIL_NYQUIST_NEAR: f32 = 2.0;
 pub const DETAIL_NYQUIST_FAR: f32 = 3.0;
 pub const RIDGE_FREQUENCY: f32 = 0.061;
 pub const RIDGE_BIAS: f32 = 0.5;
-pub const RIDGE_WEIGHT: f32 = 0.5;
+pub const RIDGE_WEIGHT: f32 = 0.7;
 pub const RELIEF_AMPLITUDE: f32 = 36.0;
 pub const RELIEF_FREQUENCY: f32 = 0.015;
 pub const RELIEF_RATIO: f32 = 2.0666667;
@@ -237,6 +237,10 @@ mod tests {
     fn the_ridge_weights_are_a_convex_combination() {
         assert!(same(RIDGE_MIX.iter().sum::<f32>(), 1.0));
         assert!(RIDGE_MIX.iter().all(|weight| *weight > 0.0));
+        assert!(
+            RIDGE_WEIGHT > 0.0 && RIDGE_WEIGHT <= 1.0,
+            "the creases ride on detail_amplitude, so a weight above one leaves the formable band"
+        );
     }
 
     #[test]

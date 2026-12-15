@@ -19,6 +19,7 @@ pub const GEOLOGY_GRAIN_FREQUENCY: f32 = 2.0;
 pub const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
 pub const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 1.0;
 pub const GEOLOGY_GRAIN_GAIN: f32 = 0.55;
+pub const GEOLOGY_GRAIN_FLAT_KEEP: f32 = 0.5;
 pub const GEOLOGY_MIP_NEAR_RATIO: f32 = 0.25;
 pub const GEOLOGY_MIP_FAR_RATIO: f32 = 0.5;
 pub const GEOLOGY_DETAIL_NEAR_METRES: f32 = 60.0;
@@ -65,6 +66,10 @@ pub fn geology_sediment(up: f32, patch: f32) -> f32 {
 
 pub fn geology_roughness(sediment: f32) -> f32 {
     GEOLOGY_ROCK_ROUGHNESS + (GEOLOGY_SAND_ROUGHNESS - GEOLOGY_ROCK_ROUGHNESS) * sediment
+}
+
+pub fn geology_grain_cover(sediment: f32) -> f32 {
+    1.0 + (GEOLOGY_GRAIN_FLAT_KEEP - 1.0) * sediment
 }
 
 #[cfg(test)]
@@ -147,6 +152,10 @@ mod tests {
             GEOLOGY_GRAIN_SLOPE_CELLS
         ));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_GRAIN_GAIN"), GEOLOGY_GRAIN_GAIN));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_GRAIN_FLAT_KEEP"),
+            GEOLOGY_GRAIN_FLAT_KEEP
+        ));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_MIP_NEAR_RATIO"), GEOLOGY_MIP_NEAR_RATIO));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_MIP_FAR_RATIO"), GEOLOGY_MIP_FAR_RATIO));
         assert!(same(
@@ -364,6 +373,31 @@ mod tests {
         assert!(
             gains[1] >= gains[2] && gains[2] >= gains[3],
             "the ladder may not get louder as the octaves get narrower"
+        );
+    }
+
+    #[test]
+    fn weather_smooths_the_grain_on_flats() {
+        assert!(
+            GEOLOGY_GRAIN_FLAT_KEEP > 0.0 && GEOLOGY_GRAIN_FLAT_KEEP < 1.0,
+            "flats still need some grain, or they read as moulded clay"
+        );
+        assert!(same(geology_grain_cover(0.0), 1.0));
+        assert!(same(geology_grain_cover(1.0), GEOLOGY_GRAIN_FLAT_KEEP));
+        assert!(
+            geology_grain_cover(1.0) < geology_grain_cover(0.0),
+            "a talus-covered flat must be smoother than the face it fell from"
+        );
+        let body = function_body(GEOLOGY_SHADE, "geology_surface_shade");
+        assert!(
+            body.contains("GEOLOGY_GRAIN_FLAT_KEEP"),
+            "the grain has to be attenuated where the sediment mask is composed"
+        );
+        let sediment_at = body.find("let sediment").expect("the sediment mask");
+        let grain_at = body.find("let grain").expect("the grain gradient");
+        assert!(
+            sediment_at < grain_at,
+            "the grain is scaled by the sediment mask, so the mask must be computed first"
         );
     }
 

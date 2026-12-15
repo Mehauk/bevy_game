@@ -23,6 +23,7 @@ const GEOLOGY_GRAIN_FREQUENCY: f32 = 2.0;
 const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
 const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 1.0;
 const GEOLOGY_GRAIN_GAIN: f32 = 0.55;
+const GEOLOGY_GRAIN_FLAT_KEEP: f32 = 0.5;
 const GEOLOGY_MIP_NEAR_RATIO: f32 = 0.25;
 const GEOLOGY_MIP_FAR_RATIO: f32 = 0.5;
 const GEOLOGY_DETAIL_NEAR_METRES: f32 = 60.0;
@@ -130,7 +131,14 @@ fn geology_surface_shade(
     occlusion: f32,
 ) -> GeologyShade {
     let footprint = length(vec3<f32>(fwidth(world.x), fwidth(world.y), fwidth(world.z)));
-    let grain = geology_grain_gradient(v1, v0, v2, v3, world, footprint) * (GEOLOGY_GRAIN_GAIN * detail_fade);
+    let patch_noise = 0.5 + 0.5 * geology_cell(v2, world, GEOLOGY_PATCH_FREQUENCY, 2);
+    let sediment = smoothstep(
+        GEOLOGY_SLOPE_LOW,
+        GEOLOGY_SLOPE_HIGH,
+        normal.y + (patch_noise - 0.5) * GEOLOGY_SLOPE_NOISE,
+    );
+    let grain = geology_grain_gradient(v1, v0, v2, v3, world, footprint)
+        * (GEOLOGY_GRAIN_GAIN * detail_fade * mix(1.0, GEOLOGY_GRAIN_FLAT_KEEP, sediment));
     let bumped = triplanar_tangent_bump(
         TriplanarBump(
             vec2<f32>(grain.y, grain.z),
@@ -138,12 +146,6 @@ fn geology_surface_shade(
             vec2<f32>(grain.x, grain.y),
         ),
         normal,
-    );
-    let patch_noise = 0.5 + 0.5 * geology_cell(v2, world, GEOLOGY_PATCH_FREQUENCY, 2);
-    let sediment = smoothstep(
-        GEOLOGY_SLOPE_LOW,
-        GEOLOGY_SLOPE_HIGH,
-        normal.y + (patch_noise - 0.5) * GEOLOGY_SLOPE_NOISE,
     );
     let climate = geology_climate(v0, world);
     let stone = mix(

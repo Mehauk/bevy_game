@@ -1,6 +1,6 @@
 use bevy::prelude::{Vec2, Vec3A};
 
-pub const TRIPLANAR_TIGHT_FLOOR: f32 = 0.2;
+pub const TRIPLANAR_TIGHT_FLOOR: f32 = 0.5;
 pub const TRIPLANAR_TIGHT_SHARPNESS: f32 = 7.0;
 pub const TRIPLANAR_BUMP_CENTER: f32 = 0.5;
 
@@ -174,6 +174,28 @@ mod tests {
             assert!(w.y <= previous + 1.0e-6, "the y weight must fall as the surface tilts away");
             previous = w.y;
         }
+    }
+
+    #[test]
+    fn the_blend_band_is_the_books_ten_to_twenty_degrees() {
+        let mut onset = None;
+        let mut even = None;
+        for tenth in 0..=900 {
+            let degrees = tenth as f32 / 10.0;
+            let w = triplanar_weights_tight(tilted(degrees));
+            if onset.is_none() && w.x > 0.0 {
+                onset = Some(degrees);
+            }
+            if even.is_none() && w.x >= 0.5 {
+                even = Some(degrees);
+                break;
+            }
+        }
+        let band = even.expect("the projections must meet") - onset.expect("a second projection must appear");
+        assert!(
+            (10.0..=20.0).contains(&band),
+            "the book asks for a ten to twenty degree blend, got {band}"
+        );
     }
 
     #[test]

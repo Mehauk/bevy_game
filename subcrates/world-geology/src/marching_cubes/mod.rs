@@ -63,8 +63,8 @@ pub use render::{
 pub use tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST, RAY_DIRS_32};
 pub use types::{GeologyParams, IndirectArgs, TerrainVertex, VoxelBlockUniform};
 pub use density::{
-    CAVE_DEPTH, CAVE_WIDTH, DETAIL_NYQUIST_FAR, DETAIL_NYQUIST_NEAR, FLOOR_RAMP, RIDGE_MIX,
-    TERRACE_MAX_STRENGTH,
+    CAVE_DEPTH, CAVE_WIDTH, DETAIL_NYQUIST_FAR, DETAIL_NYQUIST_NEAR, FLOOR_RAMP, RELIEF_AMPLITUDE,
+    RIDGE_MIX, TERRACE_MAX_STRENGTH,
     TERRACE_TAU, WARP_LOW_OFFSET, WARP_MED_OFFSET, WARP_MED_RATIO, cave_carve, cave_gate,
     ceiling_fade, detail_octave_gain, floor_fill, ridged_vein, terrace_cut, terrace_slope,
     warp_offset,

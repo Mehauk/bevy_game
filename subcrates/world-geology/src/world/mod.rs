@@ -55,7 +55,7 @@ impl GeologyConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::marching_cubes::TERRACE_MAX_STRENGTH;
+    use crate::marching_cubes::{RELIEF_AMPLITUDE, TERRACE_MAX_STRENGTH};
     use bevy::render::render_resource::ShaderType;
 
     #[test]
@@ -76,6 +76,20 @@ mod tests {
         assert!(
             params.terrace_strength < TERRACE_MAX_STRENGTH,
             "the terraces must stay a heightfield, not fold into overhangs"
+        );
+    }
+
+    #[test]
+    fn the_formable_band_holds_the_relief_and_the_detail() {
+        let params = &GeologyConfig::default().params;
+        let swing = RELIEF_AMPLITUDE + params.detail_amplitude;
+        assert!(
+            swing <= params.surface_level - params.hard_floor_y,
+            "a swing of {swing} m would bury the lowest valleys in the hard floor"
+        );
+        assert!(
+            swing <= params.ceiling_y + params.ceiling_fade - params.surface_level,
+            "a swing of {swing} m would squash the highest plateaus against the ceiling fade"
         );
     }
 

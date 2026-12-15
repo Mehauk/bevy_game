@@ -17,6 +17,12 @@ const DENSITY_DETAIL_NYQUIST_FAR: f32 = 3.0;
 const DENSITY_RIDGE_FREQUENCY: f32 = 0.061;
 const DENSITY_RIDGE_BIAS: f32 = 0.5;
 const DENSITY_RIDGE_WEIGHT: f32 = 0.5;
+const DENSITY_RELIEF_AMPLITUDE: f32 = 26.0;
+const DENSITY_RELIEF_FREQUENCY: f32 = 0.015;
+const DENSITY_RELIEF_RATIO: f32 = 2.0666667;
+const DENSITY_RELIEF_BROAD_WEIGHT: f32 = 0.6;
+const DENSITY_RELIEF_MIDDLE_WEIGHT: f32 = 0.4;
+const DENSITY_RELIEF_PLANE_Y: f32 = 0.0;
 
 fn density_cell(
     volume: texture_3d<f32>,
@@ -145,6 +151,29 @@ fn density_ridges(
     return (vein - DENSITY_RIDGE_BIAS) * detail_octave_gain(DENSITY_RIDGE_FREQUENCY, voxel_size);
 }
 
+fn density_relief(
+    v3: texture_3d<f32>,
+    v0: texture_3d<f32>,
+    warped: vec3<f32>,
+) -> f32 {
+    let broad_at = LOW_OCTAVE_ROT_1 * warped;
+    let middle_at = LOW_OCTAVE_ROT_0 * warped;
+    let broad = density_cell(
+        v0,
+        vec3<f32>(broad_at.x, DENSITY_RELIEF_PLANE_Y, broad_at.z),
+        DENSITY_RELIEF_FREQUENCY,
+        2,
+    );
+    let middle = density_cell(
+        v3,
+        vec3<f32>(middle_at.x, DENSITY_RELIEF_PLANE_Y, middle_at.z),
+        DENSITY_RELIEF_FREQUENCY * DENSITY_RELIEF_RATIO,
+        1,
+    );
+    return (broad * DENSITY_RELIEF_BROAD_WEIGHT + middle * DENSITY_RELIEF_MIDDLE_WEIGHT)
+        * DENSITY_RELIEF_AMPLITUDE;
+}
+
 fn density_compose(
     detail: f32,
     ws: vec3<f32>,
@@ -158,6 +187,7 @@ fn density_compose(
 ) -> f32 {
     let fade = density_ceiling_fade(ws.y, params);
     var density = params.surface_level - ws.y;
+    density += density_relief(v3, v0, warped) * fade;
     density += detail * params.detail_amplitude * fade;
     density += density_ridges(v1, v2, warped, voxel_size) * params.detail_amplitude * DENSITY_RIDGE_WEIGHT * fade;
     density -= density_terraces(ws.y, params) * fade;

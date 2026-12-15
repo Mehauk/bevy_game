@@ -15,6 +15,11 @@ pub const DETAIL_NYQUIST_FAR: f32 = 3.0;
 pub const RIDGE_FREQUENCY: f32 = 0.061;
 pub const RIDGE_BIAS: f32 = 0.5;
 pub const RIDGE_WEIGHT: f32 = 0.5;
+pub const RELIEF_AMPLITUDE: f32 = 26.0;
+pub const RELIEF_FREQUENCY: f32 = 0.015;
+pub const RELIEF_RATIO: f32 = 2.0666667;
+pub const RELIEF_MIX: [f32; 2] = [0.6, 0.4];
+pub const RELIEF_PLANE_Y: f32 = 0.0;
 
 pub fn detail_octave_gain(frequency: f32, voxel_size: f32) -> f32 {
     smoothstep(
@@ -46,6 +51,10 @@ pub fn cave_carve(vein: f32, threshold: f32, strength: f32) -> f32 {
 
 pub fn ridge_offset(vein: f32) -> f32 {
     vein - RIDGE_BIAS
+}
+
+pub fn relief_height(broad: f32, middle: f32) -> f32 {
+    (broad * RELIEF_MIX[0] + middle * RELIEF_MIX[1]) * RELIEF_AMPLITUDE
 }
 
 pub fn warp_offset(low: Vec3A, medium: Vec3A, strength: f32) -> Vec3A {
@@ -145,6 +154,7 @@ mod tests {
             "density_detail",
             "density_detail_light",
             "ridged_3d",
+            "density_relief",
         ] {
             let body = function_body(DENSITY, name);
             assert!(
@@ -190,6 +200,12 @@ mod tests {
             ("DENSITY_RIDGE_FREQUENCY", RIDGE_FREQUENCY),
             ("DENSITY_RIDGE_BIAS", RIDGE_BIAS),
             ("DENSITY_RIDGE_WEIGHT", RIDGE_WEIGHT),
+            ("DENSITY_RELIEF_AMPLITUDE", RELIEF_AMPLITUDE),
+            ("DENSITY_RELIEF_FREQUENCY", RELIEF_FREQUENCY),
+            ("DENSITY_RELIEF_RATIO", RELIEF_RATIO),
+            ("DENSITY_RELIEF_BROAD_WEIGHT", RELIEF_MIX[0]),
+            ("DENSITY_RELIEF_MIDDLE_WEIGHT", RELIEF_MIX[1]),
+            ("DENSITY_RELIEF_PLANE_Y", RELIEF_PLANE_Y),
         ];
         for (name, value) in pairs {
             let declared = constant(DENSITY, name);
@@ -329,6 +345,38 @@ mod tests {
                 "{name} must hand its voxel size to the composer"
             );
         }
+    }
+
+    #[test]
+    fn the_relief_is_a_broad_base_shape_not_another_detail_octave() {
+        assert!(same(RELIEF_MIX.iter().sum::<f32>(), 1.0));
+        assert!(same(relief_height(0.0, 0.0), 0.0));
+        assert!(same(relief_height(1.0, 1.0), RELIEF_AMPLITUDE));
+        assert!(same(relief_height(-1.0, -1.0), -RELIEF_AMPLITUDE));
+        assert_eq!(
+            detail_octave_gain(RELIEF_FREQUENCY, 1.0),
+            1.0,
+            "a base shape the voxel grid cannot carry would vanish from the mesh"
+        );
+        assert!(
+            RELIEF_FREQUENCY < RIDGE_FREQUENCY,
+            "the base shape must be broader than the creases riding on it"
+        );
+        let body = function_body(DENSITY, "density_relief");
+        assert!(
+            body.contains("LOW_OCTAVE_ROT_1 * warped"),
+            "the base shape must use the rotated low octaves, or it tiles on a visible axis"
+        );
+        assert!(body.contains("LOW_OCTAVE_ROT_0 * warped"));
+        assert_eq!(
+            body.matches("DENSITY_RELIEF_PLANE_Y").count(),
+            2,
+            "the base shape must be a heightfield: an isotropic 3D base inflates blobs and overhangs"
+        );
+        assert!(
+            function_body(DENSITY, "density_compose").contains("density_relief("),
+            "both density variants must carry the base shape"
+        );
     }
 
     #[test]

@@ -8,6 +8,7 @@ pub const WARP_LOW_OFFSET: f32 = 20.0;
 pub const WARP_MED_OFFSET: f32 = 2.5;
 pub const FLOOR_RAMP: f32 = 0.25;
 pub const CAVE_WIDTH: f32 = 0.35;
+pub const CAVE_DEPTH: f32 = 14.0;
 pub const RIDGE_MIX: [f32; 2] = [2.0 / 3.0, 1.0 / 3.0];
 pub const TERRACE_TAU: f32 = std::f32::consts::TAU;
 pub const TERRACE_MAX_STRENGTH: f32 = 1.0 / std::f32::consts::PI;
@@ -52,6 +53,10 @@ pub fn ridged_vein(broad: f32, narrow: f32) -> f32 {
 
 pub fn cave_carve(vein: f32, threshold: f32, strength: f32) -> f32 {
     smoothstep(threshold, threshold + CAVE_WIDTH, vein) * strength
+}
+
+pub fn cave_gate(rock: f32) -> f32 {
+    1.0 - smoothstep(0.0, CAVE_DEPTH, rock)
 }
 
 pub fn ridge_offset(vein: f32) -> f32 {
@@ -197,6 +202,7 @@ mod tests {
             ("DENSITY_WARP_MED_OFFSET", WARP_MED_OFFSET),
             ("DENSITY_FLOOR_RAMP", FLOOR_RAMP),
             ("DENSITY_CAVE_WIDTH", CAVE_WIDTH),
+            ("DENSITY_CAVE_DEPTH", CAVE_DEPTH),
             ("DENSITY_RIDGE_BROAD_WEIGHT", RIDGE_MIX[0]),
             ("DENSITY_RIDGE_NARROW_WEIGHT", RIDGE_MIX[1]),
             ("DENSITY_TERRACE_TAU", TERRACE_TAU),
@@ -337,6 +343,27 @@ mod tests {
         assert!(
             strong > 5.0,
             "a full-strength vein must be able to open a several-metre tunnel, got {strong}"
+        );
+    }
+
+    #[test]
+    fn caves_never_cut_a_landforms_base() {
+        assert!(same(cave_gate(0.0), 1.0), "the carve must open at the surface");
+        assert!(same(cave_gate(-4.0), 1.0), "air carves nothing anyway");
+        assert!(
+            same(cave_gate(CAVE_DEPTH), 0.0),
+            "below the band the field must be untouched, or a vein severs a fin and it floats"
+        );
+        let mut previous = 1.0;
+        for depth in 0..=CAVE_DEPTH as i32 {
+            let gate = cave_gate(depth as f32);
+            assert!(gate <= previous, "the gate must fall with depth below the surface");
+            previous = gate;
+        }
+        assert!(cave_gate(CAVE_DEPTH * 0.5) < 1.0);
+        assert!(
+            function_body(DENSITY, "density_compose").contains("density_cave_gate("),
+            "the carve must be gated by the depth below the surface"
         );
     }
 

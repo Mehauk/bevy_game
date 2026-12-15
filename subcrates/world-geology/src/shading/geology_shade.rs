@@ -21,7 +21,7 @@ pub const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 1.0;
 pub const GEOLOGY_GRAIN_GAIN: f32 = 0.55;
 pub const GEOLOGY_GRAIN_FLAT_KEEP: f32 = 0.5;
 pub const GEOLOGY_MIP_NEAR_RATIO: f32 = 0.25;
-pub const GEOLOGY_MIP_FAR_RATIO: f32 = 0.5;
+pub const GEOLOGY_MIP_FAR_RATIO: f32 = 2.0;
 pub const GEOLOGY_DETAIL_NEAR_METRES: f32 = 60.0;
 pub const GEOLOGY_DETAIL_FAR_METRES: f32 = 180.0;
 
@@ -54,6 +54,15 @@ pub fn geology_mip_cut(cell_metres: f32, footprint: f32) -> f32 {
 
 pub fn geology_grain_octave_gains(ratio: f32) -> [f32; 4] {
     [1.0, 1.0, 1.0 / ratio, 1.0 / (ratio * ratio)]
+}
+
+pub fn geology_grain_octave_frequencies(ratio: f32) -> [f32; 4] {
+    [
+        GEOLOGY_GRAIN_FREQUENCY / (ratio * ratio),
+        GEOLOGY_GRAIN_FREQUENCY,
+        GEOLOGY_GRAIN_FREQUENCY * ratio,
+        GEOLOGY_GRAIN_FREQUENCY * ratio * ratio,
+    ]
 }
 
 pub fn geology_sediment(up: f32, patch: f32) -> f32 {
@@ -360,6 +369,25 @@ mod tests {
         assert!(
             geology_mip_cut(fine, footprint) < geology_mip_cut(cell, footprint),
             "the narrowest octave must fade first, or grazing views shimmer"
+        );
+    }
+
+    #[test]
+    fn the_coarsest_grain_octave_reaches_across_a_grazing_plain() {
+        let frequencies = geology_grain_octave_frequencies(GEOLOGY_GRAIN_OCTAVE_RATIO);
+        let swell_cell = 1.0 / frequencies[0];
+        let stipple_cell = 1.0 / frequencies[3];
+        assert!(
+            geology_mip_cut(swell_cell, 2.0) > 0.5,
+            "pixels spanning two metres must keep half the coarse grain, or the treads read as plaster"
+        );
+        assert!(
+            geology_mip_cut(swell_cell, 3.0) > 0.15,
+            "the coarse grain must survive past three metres, or the far plain has no texture at all"
+        );
+        assert!(
+            geology_mip_cut(stipple_cell, 2.0) < 0.05,
+            "the stipple octave must drop out long before the coarse one, or grazing views shimmer"
         );
     }
 

@@ -5,12 +5,17 @@ pub const GEOLOGY_SLOPE_LOW: f32 = 0.65;
 pub const GEOLOGY_SLOPE_HIGH: f32 = 0.85;
 pub const GEOLOGY_SLOPE_NOISE: f32 = 0.25;
 pub const GEOLOGY_PATCH_FREQUENCY: f32 = 0.04;
-pub const GEOLOGY_STRATA_FREQUENCY: f32 = 0.35;
+pub const GEOLOGY_STRATA_FREQUENCY: f32 = 0.55;
+pub const GEOLOGY_STRATA_PEAK: f32 = 1.15;
+pub const GEOLOGY_STRATA_SHARPNESS: f32 = 3.0;
 pub const GEOLOGY_STRATA_WARP_FREQUENCY: f32 = 0.02;
-pub const GEOLOGY_STRATA_WARP_GAIN: f32 = 3.0;
+pub const GEOLOGY_STRATA_WARP_GAIN: f32 = 1.0;
 pub const GEOLOGY_GRAIN_FREQUENCY: f32 = 1.2;
+pub const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
 pub const GEOLOGY_GRAIN_EPS_METRES: f32 = 0.25;
-pub const GEOLOGY_GRAIN_GAIN: f32 = 0.5;
+pub const GEOLOGY_GRAIN_GAIN: f32 = 0.4;
+pub const GEOLOGY_MIP_NEAR_RATIO: f32 = 0.25;
+pub const GEOLOGY_MIP_FAR_RATIO: f32 = 0.5;
 pub const GEOLOGY_DETAIL_NEAR_METRES: f32 = 60.0;
 pub const GEOLOGY_DETAIL_FAR_METRES: f32 = 180.0;
 
@@ -24,6 +29,20 @@ pub fn geology_detail_fade(distance: f32) -> f32 {
         GEOLOGY_DETAIL_NEAR_METRES,
         GEOLOGY_DETAIL_FAR_METRES,
         distance,
+    )
+}
+
+pub fn geology_strata_band(sin_value: f32) -> f32 {
+    (sin_value * GEOLOGY_STRATA_PEAK)
+        .clamp(0.0, 1.0)
+        .powf(GEOLOGY_STRATA_SHARPNESS)
+}
+
+pub fn geology_mip_cut(cell_metres: f32, footprint: f32) -> f32 {
+    1.0 - smoothstep(
+        cell_metres * GEOLOGY_MIP_NEAR_RATIO,
+        cell_metres * GEOLOGY_MIP_FAR_RATIO,
+        footprint,
     )
 }
 
@@ -59,6 +78,11 @@ mod tests {
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_SLOPE_NOISE"), GEOLOGY_SLOPE_NOISE));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_PATCH_FREQUENCY"), GEOLOGY_PATCH_FREQUENCY));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_FREQUENCY"), GEOLOGY_STRATA_FREQUENCY));
+        assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_PEAK"), GEOLOGY_STRATA_PEAK));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_SHARPNESS"),
+            GEOLOGY_STRATA_SHARPNESS
+        ));
         assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_WARP_FREQUENCY"),
             GEOLOGY_STRATA_WARP_FREQUENCY
@@ -66,10 +90,16 @@ mod tests {
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_WARP_GAIN"), GEOLOGY_STRATA_WARP_GAIN));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_GRAIN_FREQUENCY"), GEOLOGY_GRAIN_FREQUENCY));
         assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_GRAIN_OCTAVE_RATIO"),
+            GEOLOGY_GRAIN_OCTAVE_RATIO
+        ));
+        assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_GRAIN_EPS_METRES"),
             GEOLOGY_GRAIN_EPS_METRES
         ));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_GRAIN_GAIN"), GEOLOGY_GRAIN_GAIN));
+        assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_MIP_NEAR_RATIO"), GEOLOGY_MIP_NEAR_RATIO));
+        assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_MIP_FAR_RATIO"), GEOLOGY_MIP_FAR_RATIO));
         assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_DETAIL_NEAR_METRES"),
             GEOLOGY_DETAIL_NEAR_METRES
@@ -98,6 +128,75 @@ mod tests {
                 "{name} must not sample the kit directly, or its frequencies are tile rates"
             );
         }
+    }
+
+    #[test]
+    fn the_strata_are_crisp_bands_not_a_smooth_wave() {
+        assert!(same(geology_strata_band(-1.0), 0.0));
+        assert!(same(geology_strata_band(0.0), 0.0));
+        assert!(same(geology_strata_band(1.0), 1.0));
+        assert!(geology_strata_band(0.5) < 0.2, "the beds must stay thin against the rock");
+        let mut mean = 0.0;
+        for step in 0..=64 {
+            let phase = step as f32 * std::f32::consts::TAU / 64.0;
+            mean += geology_strata_band(phase.sin());
+        }
+        assert!(
+            mean / 65.0 < 0.3,
+            "most of a bed cycle must read as rock, not as a stripe"
+        );
+        let body = function_body(GEOLOGY_SHADE, "geology_strata");
+        assert!(body.contains("pow("), "the beds need the sharpening power");
+    }
+
+    #[test]
+    fn the_strata_fold_is_gentler_than_its_own_bed_period() {
+        let fold_radians = GEOLOGY_STRATA_WARP_GAIN;
+        let carrier_radians = std::f32::consts::TAU;
+        assert!(
+            fold_radians < carrier_radians / 4.0,
+            "a fold of more than a quarter period smears the beds into mush"
+        );
+    }
+
+    #[test]
+    fn a_grain_octave_drops_out_once_a_pixel_spans_its_cell() {
+        let cell = 1.0 / GEOLOGY_GRAIN_FREQUENCY;
+        assert!(same(geology_mip_cut(cell, 0.0), 1.0));
+        assert!(same(geology_mip_cut(cell, cell * GEOLOGY_MIP_NEAR_RATIO), 1.0));
+        assert!(same(geology_mip_cut(cell, cell * GEOLOGY_MIP_FAR_RATIO), 0.0));
+        assert!(same(geology_mip_cut(cell, cell * 40.0), 0.0));
+        let mut previous = f32::MAX;
+        for step in 0..=40 {
+            let footprint = step as f32 * cell / 20.0;
+            let cut = geology_mip_cut(cell, footprint);
+            assert!(cut <= previous + 1.0e-6, "a bigger pixel never sharpens the grain");
+            previous = cut;
+        }
+        let fine = 1.0 / (GEOLOGY_GRAIN_FREQUENCY * GEOLOGY_GRAIN_OCTAVE_RATIO * GEOLOGY_GRAIN_OCTAVE_RATIO);
+        let footprint = cell * 0.4;
+        assert!(
+            geology_mip_cut(fine, footprint) < geology_mip_cut(cell, footprint),
+            "the narrowest octave must fade first, or grazing views shimmer"
+        );
+    }
+
+    #[test]
+    fn the_grain_uses_three_octaves_of_halving_amplitude() {
+        let body = function_body(GEOLOGY_SHADE, "geology_grain_height");
+        assert_eq!(body.matches("geology_cell(").count(), 3);
+        assert_eq!(body.matches("geology_mip_cut(").count(), 3);
+        assert!(body.contains("0.5 * geology_cell("));
+        assert!(body.contains("0.25 * geology_cell("));
+    }
+
+    #[test]
+    fn the_grain_band_limit_is_measured_from_the_pixel_footprint() {
+        let body = function_body(GEOLOGY_SHADE, "geology_surface_shade");
+        assert!(
+            body.contains("fwidth(world"),
+            "the grain must be band-limited by the real screen footprint"
+        );
     }
 
     #[test]

@@ -230,6 +230,7 @@ struct FullscreenVertexOutput {
 
 pub const VIEW_STUB: &str = "\
 struct View {
+    clip_from_world: mat4x4<f32>,
     clip_from_view: mat4x4<f32>,
     world_from_view: mat4x4<f32>,
     view_from_world: mat4x4<f32>,

@@ -17,8 +17,8 @@ impl Default for GeologyConfig {
                 surface_level: 0.0,
                 hard_floor_y: -48.0,
                 hard_floor_weight: 40.0,
-                ceiling_y: 40.0,
-                ceiling_fade: 24.0,
+                ceiling_y: 60.0,
+                ceiling_fade: 8.0,
                 warp_freq: 0.008,
                 warp_strength: 1.0,
                 detail_amplitude: 12.0,
@@ -26,7 +26,7 @@ impl Default for GeologyConfig {
                 terrace_strength: 0.125,
                 cave_freq: 0.025,
                 cave_threshold: 0.65,
-                cave_strength: 26.0,
+                cave_strength: 9.0,
                 pad: Vec2::ZERO,
             },
         }
@@ -55,7 +55,7 @@ impl GeologyConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::marching_cubes::{RELIEF_AMPLITUDE, TERRACE_MAX_STRENGTH};
+    use crate::marching_cubes::{CAVE_DEPTH, RELIEF_AMPLITUDE, RIDGE_WEIGHT, TERRACE_MAX_STRENGTH};
     use bevy::render::render_resource::ShaderType;
 
     #[test]
@@ -87,9 +87,21 @@ mod tests {
             swing <= params.surface_level - params.hard_floor_y,
             "a swing of {swing} m would bury the lowest valleys in the hard floor"
         );
+        let crest = swing + params.detail_amplitude * RIDGE_WEIGHT;
         assert!(
-            swing <= params.ceiling_y + params.ceiling_fade - params.surface_level,
-            "a swing of {swing} m would squash the highest plateaus against the ceiling fade"
+            crest <= params.ceiling_y - params.surface_level,
+            "a crest of {crest} m would grow into the ceiling fade, which shaves tall ridges into sheets"
+        );
+    }
+
+    #[test]
+    fn the_cave_carve_cannot_cut_deeper_than_its_own_band() {
+        let params = &GeologyConfig::default().params;
+        assert!(
+            params.cave_strength <= CAVE_DEPTH,
+            "a carve of {} m reaches past the {} m band it is gated to, so a thin ridge comes off as a shell",
+            params.cave_strength,
+            CAVE_DEPTH,
         );
     }
 

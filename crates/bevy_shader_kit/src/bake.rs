@@ -6,11 +6,11 @@ use bevy::{
         render_asset::RenderAssets,
         render_resource::{
             BindGroup, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
-            BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBindingType,
-            BufferDescriptor, BufferSize, BufferUsages, CachedComputePipelineId,
-            CommandEncoderDescriptor, ComputePassDescriptor, ComputePipeline,
-            ComputePipelineDescriptor, Extent3d, PipelineCache, ShaderStages, ShaderType,
-            StorageTextureAccess, TextureDimension, TextureFormat, TextureUsages,
+            BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBinding,
+            BufferBindingType, BufferDescriptor, BufferSize, BufferUsages,
+            CachedComputePipelineId, CommandEncoderDescriptor, ComputePassDescriptor,
+            ComputePipeline, ComputePipelineDescriptor, Extent3d, PipelineCache, ShaderStages,
+            ShaderType, StorageTextureAccess, TextureDimension, TextureFormat, TextureUsages,
             TextureViewDimension, encase::UniformBuffer,
         },
         renderer::{RenderDevice, RenderQueue},
@@ -379,7 +379,11 @@ fn begin_bake(
         },
         BindGroupEntry {
             binding: 4,
-            resource: slices.as_entire_binding(),
+            resource: BindingResource::Buffer(BufferBinding {
+                buffer: &slices,
+                offset: 0,
+                size: BufferSize::new(SLICE_BYTES),
+            }),
         },
     ];
     let bind_group = device.create_bind_group(LABEL, layout, &entries);

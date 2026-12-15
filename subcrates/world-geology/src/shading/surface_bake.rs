@@ -128,7 +128,7 @@ pub fn baked_colour(seed: u64, u: f32, v: f32, channel: u32, banded: bool) -> f3
     value - baked_fractures(seed, u, v) * BAKED_FRACTURE_COLOUR_GAIN
 }
 
-pub fn baked_height(seed: u64, u: f32, v: f32, banded: bool) -> f32 {
+pub fn baked_height(seed: u64, u: f32, v: f32, _banded: bool) -> f32 {
     let grain = tiled_fbm(seed, u, v, BAKED_GRAIN_PERIOD, BAKED_GRAIN_OCTAVES)
         * BAKED_BUMP_GRAIN_WEIGHT;
     let patch = tiled_fbm(
@@ -138,10 +138,7 @@ pub fn baked_height(seed: u64, u: f32, v: f32, banded: bool) -> f32 {
         BAKED_PATCH_PERIOD,
         BAKED_PATCH_OCTAVES,
     ) * BAKED_BUMP_PATCH_WEIGHT;
-    let mut height = grain + patch;
-    if banded {
-        height += baked_strata(seed ^ STRATA_SALT, u, v) * BAKED_STRATA_GAIN;
-    }
+    let height = grain + patch;
     height - baked_fractures(seed, u, v) * BAKED_FRACTURE_HEIGHT_GAIN
 }
 

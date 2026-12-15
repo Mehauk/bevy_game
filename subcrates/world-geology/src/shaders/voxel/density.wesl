@@ -29,6 +29,7 @@ const DENSITY_RELIEF_MIDDLE_WEIGHT: f32 = 0.4;
 const DENSITY_RELIEF_PLANE_Y: f32 = 0.0;
 const DENSITY_RELIEF_SHARPNESS: f32 = 2.0;
 const DENSITY_RELIEF_CREASE: f32 = 0.5;
+const DENSITY_RELIEF_RIDGE_GAIN: f32 = 2.0;
 
 fn density_cell(
     volume: texture_3d<f32>,
@@ -180,12 +181,12 @@ fn density_relief(
         DENSITY_RELIEF_FREQUENCY,
         2,
     );
-    let middle = density_cell(
+    let middle = (ridged_3d(
+        v3,
         v3,
         vec3<f32>(middle_at.x, DENSITY_RELIEF_PLANE_Y, middle_at.z),
         DENSITY_RELIEF_FREQUENCY * DENSITY_RELIEF_RATIO,
-        1,
-    );
+    ) - DENSITY_RIDGE_BIAS) * DENSITY_RELIEF_RIDGE_GAIN;
     return (density_middle_crease(broad) * DENSITY_RELIEF_BROAD_WEIGHT
         + middle * DENSITY_RELIEF_MIDDLE_WEIGHT)
         * DENSITY_RELIEF_AMPLITUDE;

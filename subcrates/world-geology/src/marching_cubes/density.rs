@@ -27,6 +27,7 @@ pub const RELIEF_MIX: [f32; 2] = [0.6, 0.4];
 pub const RELIEF_PLANE_Y: f32 = 0.0;
 pub const RELIEF_SHARPNESS: f32 = 2.0;
 pub const RELIEF_CREASE: f32 = 0.5;
+pub const RELIEF_RIDGE_GAIN: f32 = 2.0;
 
 pub fn detail_octave_gain(frequency: f32, voxel_size: f32) -> f32 {
     smoothstep(
@@ -236,6 +237,7 @@ mod tests {
             ("DENSITY_RELIEF_PLANE_Y", RELIEF_PLANE_Y),
             ("DENSITY_RELIEF_SHARPNESS", RELIEF_SHARPNESS),
             ("DENSITY_RELIEF_CREASE", RELIEF_CREASE),
+            ("DENSITY_RELIEF_RIDGE_GAIN", RELIEF_RIDGE_GAIN),
         ];
         for (name, value) in pairs {
             let declared = constant(DENSITY, name);
@@ -551,6 +553,23 @@ mod tests {
         assert!(
             function_body(DENSITY, "density_compose").contains("density_relief_sharp("),
             "the shaping belongs where the base shape enters the field, not inside the octaves"
+        );
+    }
+
+    #[test]
+    fn the_middle_relief_octave_is_ridged_not_rounded() {
+        let body = function_body(DENSITY, "density_relief");
+        assert!(
+            body.contains("ridged_3d("),
+            "a plain octave near 32 m makes every hill a cushion, so the crests must come from the ridged transform"
+        );
+        assert!(
+            body.contains("DENSITY_RIDGE_BIAS"),
+            "a ridged octave sits half above zero, so leaving it biased lifts the whole world"
+        );
+        assert!(
+            same(RELIEF_RIDGE_GAIN, 2.0),
+            "biasing a ridged octave halves its span, so it must be doubled to hold its weight"
         );
     }
 

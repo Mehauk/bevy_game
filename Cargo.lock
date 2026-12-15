@@ -8185,7 +8185,6 @@ dependencies = [
  "bevy_brp_extras",
  "bevy_shader_kit",
  "bevy_shader_kit_build",
- "png 0.17.16",
 ]
 
 [[package]]

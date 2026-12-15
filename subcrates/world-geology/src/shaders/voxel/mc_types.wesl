@@ -1,5 +1,3 @@
-import bevy_shader_kit::shaders::math::field2d::WorldField;
-
 const VOXELS_PER_AXIS: i32 = 32;
 const MARGIN_VOXELS: i32 = 6;
 const CORNERS_PADDED: i32 = 45;
@@ -9,8 +7,7 @@ const CELL_WORD_Z_SHIFT: u32 = 24u;
 const CELL_WORD_Y_SHIFT: u32 = 16u;
 const CELL_WORD_X_SHIFT: u32 = 8u;
 const CELL_WORD_LOW_MASK: u32 = 255u;
-const BASE_VOXEL_METRES: f32 = 0.5;
-const MAX_FLAT_SPOTS: u32 = 16u;
+const BASE_VOXEL_METRES: f32 = 1.0;
 const MAX_VERTICES_PER_BLOCK: u32 = 24576u;
 const NO_VERTEX_ID: u32 = 4294967295u;
 const COUNTER_NONEMPTY: u32 = 0u;
@@ -77,16 +74,21 @@ struct VoxelBlockUniform {
     density_texels: u32,
 }
 
-struct DensityParams {
-    world_origin: vec2<f32>,
-    control_texels: f32,
-    sea_level: f32,
-    elevation_min: f32,
-    elevation_max: f32,
-    warp_gain: f32,
-    cave_threshold: f32,
+struct GeologyParams {
     seed: u32,
-    flat_spot_count: u32,
+    surface_level: f32,
+    hard_floor_y: f32,
+    hard_floor_weight: f32,
+    ceiling_y: f32,
+    ceiling_fade: f32,
+    warp_freq: f32,
+    warp_strength: f32,
+    detail_amplitude: f32,
+    terrace_step: f32,
+    terrace_strength: f32,
+    cave_freq: f32,
+    cave_threshold: f32,
+    cave_strength: f32,
     pad: vec2<f32>,
 }
 
@@ -96,11 +98,6 @@ struct IndirectArgs {
     first_index: u32,
     first_instance: u32,
     vertex_offset: u32,
-}
-
-struct DensityFields {
-    control: WorldField,
-    height: WorldField,
 }
 
 fn voxel_world_pos_f(block: VoxelBlockUniform, voxel: vec3<f32>) -> vec3<f32> {

@@ -1,16 +1,12 @@
-import bevy_shader_kit::shaders::math::field2d::field2d_sample_rgba;
-import world_geology::shaders::voxel::density::{
-    FlatSpotZone, density_flattened, density_light, density_relief,
-};
+import world_geology::shaders::voxel::density::density_light;
 import world_geology::shaders::voxel::mc_tables::mc_ray_dir;
 import world_geology::shaders::voxel::mc_types::{
-    CORNERS_PADDED, DensityFields, DensityParams, MAX_FLAT_SPOTS, MARGIN_VOXELS,
-    VoxelBlockUniform, voxel_world_pos_f,
+    CORNERS_PADDED, GeologyParams, MARGIN_VOXELS, VoxelBlockUniform, voxel_world_pos_f,
 };
 
 const AO_RAYS: u32 = 32u;
-const AO_NEAR_SAMPLES: u32 = 16u;
-const AO_FAR_SAMPLES: u32 = 5u;
+const AO_NEAR_SAMPLES: u32 = 14u;
+const AO_FAR_SAMPLES: u32 = 3u;
 const AO_NEAR_STEP_VOXELS: f32 = 0.375;
 const AO_NEAR_MIN_STEP_METRES: f32 = 0.4;
 const AO_SOFT_METRES: f32 = 0.5;
@@ -40,55 +36,20 @@ fn density_at_voxel(volume: texture_3d<f32>, voxel: vec3<f32>) -> f32 {
     return mix(z0, z1, t.z);
 }
 
-fn density_beyond_block(
-    control_map: texture_2d<f32>,
-    height_map: texture_2d<f32>,
-    fields: DensityFields,
-    params: DensityParams,
-    v0: texture_3d<f32>,
-    v1: texture_3d<f32>,
-    v2: texture_3d<f32>,
-    v3: texture_3d<f32>,
-    flat_spots: array<FlatSpotZone, MAX_FLAT_SPOTS>,
-    ws: vec3<f32>,
-    voxel_size: f32,
-) -> f32 {
-    let relief = density_relief(field2d_sample_rgba(control_map, fields.control, ws.xz));
-    let density = density_light(
-        control_map,
-        height_map,
-        fields.control,
-        fields.height,
-        v0,
-        v1,
-        v2,
-        v3,
-        ws,
-        params.elevation_min,
-        voxel_size,
-    );
-    return density_flattened(flat_spots, params.flat_spot_count, ws, relief, density);
-}
-
-fn sample_blockage(density: f32, relief: f32) -> f32 {
-    return saturate(1.0 + density * relief / AO_SOFT_METRES);
+fn sample_blockage(density: f32) -> f32 {
+    return saturate(1.0 + density / AO_SOFT_METRES);
 }
 
 fn ray_visibility(
     volume: texture_3d<f32>,
-    control_map: texture_2d<f32>,
-    height_map: texture_2d<f32>,
-    fields: DensityFields,
-    params: DensityParams,
+    params: GeologyParams,
     v0: texture_3d<f32>,
     v1: texture_3d<f32>,
     v2: texture_3d<f32>,
     v3: texture_3d<f32>,
-    flat_spots: array<FlatSpotZone, MAX_FLAT_SPOTS>,
     block: VoxelBlockUniform,
     origin: vec3<f32>,
     ray: u32,
-    relief: f32,
 ) -> f32 {
     let dir = mc_ray_dir(ray);
     let voxel_metres = block.origin_and_voxel_size.w;
@@ -96,7 +57,7 @@ fn ray_visibility(
     var blocked = 0.0;
     for (var step: u32 = 1u; step <= AO_NEAR_SAMPLES; step = step + 1u) {
         let d = density_at_voxel(volume, origin + dir * (f32(step) * step_voxels));
-        blocked = max(blocked, sample_blockage(d, relief));
+        blocked = max(blocked, sample_blockage(d));
         if (blocked >= 1.0) {
             return 0.0;
         }
@@ -104,45 +65,32 @@ fn ray_visibility(
     let near_reach = f32(AO_NEAR_SAMPLES) * step_voxels * voxel_metres;
     for (var step: u32 = 0u; step < AO_FAR_SAMPLES; step = step + 1u) {
         let reach_metres = near_reach + AO_FAR_FIRST_METRES * pow(AO_FAR_GROWTH, f32(step));
-        let d = density_beyond_block(
-            control_map,
-            height_map,
-            fields,
-            params,
+        let d = density_light(
             v0,
             v1,
             v2,
             v3,
-            flat_spots,
             voxel_world_pos_f(block, origin + dir * (reach_metres / voxel_metres)),
             voxel_metres,
+            params,
         );
-        blocked = max(blocked, sample_blockage(d, relief));
+        blocked = max(blocked, sample_blockage(d));
     }
     return 1.0 - blocked;
 }
 
 fn ambient_occlusion(
     volume: texture_3d<f32>,
-    control_map: texture_2d<f32>,
-    height_map: texture_2d<f32>,
-    fields: DensityFields,
-    params: DensityParams,
+    params: GeologyParams,
     v0: texture_3d<f32>,
     v1: texture_3d<f32>,
     v2: texture_3d<f32>,
     v3: texture_3d<f32>,
-    flat_spots: array<FlatSpotZone, MAX_FLAT_SPOTS>,
     block: VoxelBlockUniform,
     origin: vec3<f32>,
     normal: vec3<f32>,
 ) -> f32 {
     let voxel_metres = block.origin_and_voxel_size.w;
-    let relief = density_relief(field2d_sample_rgba(
-        control_map,
-        fields.control,
-        voxel_world_pos_f(block, origin).xz,
-    ));
     let base = origin + normal * (AO_ORIGIN_BIAS_METRES / voxel_metres);
     var lit = 0.0;
     var facing_total = 0.0;
@@ -154,19 +102,14 @@ fn ambient_occlusion(
         facing_total += facing;
         lit += facing * ray_visibility(
             volume,
-            control_map,
-            height_map,
-            fields,
             params,
             v0,
             v1,
             v2,
             v3,
-            flat_spots,
             block,
             base,
             ray,
-            relief,
         );
     }
     if (facing_total <= 0.0) {

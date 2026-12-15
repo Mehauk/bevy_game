@@ -6,7 +6,6 @@ pub mod density;
 pub mod draw;
 pub mod density_pass;
 pub mod extract_pass;
-pub mod foreign_ao;
 pub mod pool;
 pub mod readback;
 pub mod render;
@@ -29,12 +28,11 @@ pub use collision_pass::{
     PROBE_PUSH_OUT, PROBE_RAYMARCH,
 };
 pub use constants::{
-    CELLS_PER_AXIS, CELLS_PER_BLOCK, CORNERS_PADDED, DENSITY_TEXELS, EDGE_OWNER_OFFSET,
-    EDGE_OWNER_SLOT, LOD_BLOCK_METRES, LOD_VOXEL_METRES, MARGIN_VOXELS,
-    MAX_FLAT_SPOTS, MAX_INDICES_PER_BLOCK, MAX_POOL_BLOCKS, MAX_TRIANGLES_PER_CELL,
-    MAX_VERTICES_PER_BLOCK, METHOD3_UNIQUE_EDGES, VERTEX_ID_VOLUME, VOXELS_PER_AXIS,
-    density_texel, density_world_pos, edge_owner, lod_block_metres, lod_voxel_metres,
-    vertex_id_texel,
+    BASE_VOXEL_METRES, BLOCK_METRES, CELLS_PER_AXIS, CELLS_PER_BLOCK, CORNERS_PADDED,
+    DENSITY_TEXELS, EDGE_OWNER_OFFSET, EDGE_OWNER_SLOT, MARGIN_VOXELS, MAX_INDICES_PER_BLOCK,
+    MAX_POOL_BLOCKS, MAX_TRIANGLES_PER_CELL, MAX_VERTICES_PER_BLOCK, METHOD3_UNIQUE_EDGES,
+    VERTEX_ID_VOLUME, VOXELS_PER_AXIS, density_texel, density_world_pos, edge_owner,
+    lod_block_metres, lod_voxel_metres, vertex_id_texel,
 };
 pub use draw::{
     DrawVoxelIndirect, DrawVoxelIndirectCmd, MAIN_OPAQUE_DRAW, MAIN_TRANSPARENT_DRAW,
@@ -42,18 +40,8 @@ pub use draw::{
     extract_voxel_slots, main_pass_entries, retarget_voxel_draw_functions,
 };
 pub use density_pass::{
-    BUILD_DENSITIES_SHADER_PATH, DENSITY_FORMAT, DENSITY_WORKGROUP, BuildUniforms, DensityFields,
-    DensityInputs, DensityPass, DensityUniformValues, FlatSpotArray, density_groups,
-    density_scratch_image,
-};
-pub use foreign_ao::{
-    FOREIGN_AO_PROBE_LOD, FOREIGN_AO_REPLY_BYTES, FOREIGN_AO_REQUEST_BYTES,
-    FOREIGN_AO_SHADER_PATH, FOREIGN_AO_WORKGROUP, ForeignAoHealth, ForeignAoInputs, ForeignAoPass,
-    ForeignAoQueue, ForeignAoReadbacks, ForeignAoReply, ForeignAoRequest, ForeignObject,
-    ForeignObjectAo, MAX_OBJECTS_PER_FRAME, OBJECT_AO_RAYS, OBJECT_FAR_FUZZ, OBJECT_FAR_SAMPLES,
-    OBJECT_FAR_STEP_METRES, OBJECT_NEAR_FUZZ, OBJECT_NEAR_SAMPLES, OBJECT_NEAR_SPAN,
-    collect_foreign_object_ao, decode_object_replies, encode_object_requests, object_ambient,
-    object_near_step, object_occlusion, object_ray_visibility, publish_foreign_object_probes,
+    BUILD_DENSITIES_SHADER_PATH, DENSITY_FORMAT, DENSITY_WORKGROUP, BuildUniforms, DensityInputs,
+    DensityPass, DensityUniformValues, density_groups, density_scratch_image,
 };
 pub use extract_pass::{
     BlockBuild, CELLS_WORKGROUP, CellsInputs, CellsPass, IndicesInputs, IndicesPass,
@@ -67,22 +55,17 @@ pub use pool::{
 };
 pub use readback::{INDEX_COUNT_BYTES, IndexCountReadbacks, READBACK_CAPACITY};
 pub use render::{
-    CLIMATE_BINDING, CLIMATE_LUT_BINDING, CLIMATE_SAMPLER_BINDING, COORD_LOCATION, COORD_OFFSET,
-    LAND_PALETTE_BINDING, NOISE_BINDING_FIRST, NORMAL_LOCATION,
-    NORMAL_OFFSET, PARAMS_BINDING, ROCK_PALETTE_BINDING, VOXEL_COORD_ATTRIBUTE,
-    VOXEL_NORMAL_ATTRIBUTE, VOXEL_RENDER_SHADER_PATH, VoxelMaterial, VoxelMaterialExt,
-    VoxelRenderParams, force_voxel_vertex_layout, voxel_dummy_mesh, voxel_vertex_layout,
+    COORD_LOCATION, COORD_OFFSET, NOISE_BINDING_FIRST, NORMAL_LOCATION, NORMAL_OFFSET,
+    PARAMS_BINDING, VOXEL_COORD_ATTRIBUTE, VOXEL_NORMAL_ATTRIBUTE, VOXEL_RENDER_SHADER_PATH,
+    VoxelMaterial, VoxelMaterialExt, VoxelRenderParams, force_voxel_vertex_layout,
+    voxel_dummy_mesh, voxel_vertex_layout,
 };
 pub use tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST, RAY_DIRS_32};
-pub use types::{DensityParams, FlatSpotZone, IndirectArgs, TerrainVertex, VoxelBlockUniform};
+pub use types::{GeologyParams, IndirectArgs, TerrainVertex, VoxelBlockUniform};
 pub use density::{
-    CAVE_FREQUENCY, CAVE_GAIN, CAVE_THRESHOLD, CAVE_WIDTH, DETAIL_AMPLITUDE, DETAIL_NYQUIST_FAR,
-    DETAIL_NYQUIST_NEAR,
-    FLAT_SPOT_BLEND, FLOOR_GAIN, FLOOR_RAMP, RELIEF_FLOOR, RIDGE_MIX,
-    SHELF_GAIN, SHELF_STEP, SHELF_THICKNESS, TERRACE_GAIN, TERRACE_STEP,
-    WARP_LOW_FREQUENCY, WARP_LOW_OFFSET, WARP_MED_FREQUENCY, WARP_MED_OFFSET, cave_carve,
-    density_plane, detail_octave_gain, flat_spot_blend, floor_fill, relief_scale, ridged_vein,
-    shelf_fill, shelf_rise, terrace_cut, warp_offset,
+    CAVE_WIDTH, DETAIL_NYQUIST_FAR, DETAIL_NYQUIST_NEAR, FLOOR_RAMP, RIDGE_MIX, TERRACE_TAU,
+    WARP_LOW_OFFSET, WARP_MED_OFFSET, WARP_MED_RATIO, cave_carve, ceiling_fade,
+    detail_octave_gain, floor_fill, ridged_vein, terrace_cut, warp_offset,
 };
 pub use bevy_shader_kit::noise3d::{
     NOISE_CHANNELS, NOISE_FREQUENCIES, NOISE_LIGHT_OCTAVES, NOISE_OCTAVES, NOISE_VOLUME_COUNT,

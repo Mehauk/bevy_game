@@ -15,16 +15,15 @@ use bevy::{
 };
 
 use bevy_shader_kit::compute::{
-    bind_group, dispatch, encode_uniform, groups_for, queue_compute, sampled_2d, sampled_3d,
-    storage, storage_read, uniform, uniform_buffer,
+    bind_group, dispatch, encode_uniform, groups_for, queue_compute, sampled_3d, storage,
+    storage_read, uniform, uniform_buffer,
 };
 use bevy_shader_kit::noise3d::NOISE_VOLUME_COUNT;
 use crate::marching_cubes::build_queue::{VoxelDensitySource, gpu_view};
 use crate::marching_cubes::constants::lod_voxel_metres;
-use crate::marching_cubes::density_pass::{DensityFields, FlatSpotArray};
 use crate::marching_cubes::extract_pass::VoxelShaders;
 use crate::marching_cubes::readback::{ReplyReadback, ReplyReadbacks, f32_at, u32_at};
-use crate::marching_cubes::types::DensityParams;
+use crate::marching_cubes::types::GeologyParams;
 
 pub const COLLISION_SHADER_PATH: &str =
     "embedded://world_geology/shaders/voxel/collision_pass.wesl";
@@ -41,17 +40,15 @@ pub const COLLISION_READBACK_CAPACITY: usize = 3;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub struct DensityProbe {
-    pub fields: DensityFields,
-    pub params: DensityParams,
+    pub params: GeologyParams,
     pub step: f32,
     pub pad: Vec4,
 }
 
 impl DensityProbe {
-    pub fn new(fields: DensityFields, params: DensityParams, lod: usize) -> Self {
+    pub fn new(params: GeologyParams, lod: usize) -> Self {
         let step = lod_voxel_metres(lod);
         Self {
-            fields,
             params,
             step,
             pad: Vec4::ZERO,
@@ -211,25 +208,19 @@ fn collision_layout() -> BindGroupLayoutDescriptor {
     BindGroupLayoutDescriptor {
         label: "collision_pass".into(),
         entries: vec![
-            sampled_2d(0),
-            sampled_2d(1),
+            sampled_3d(0, true),
+            sampled_3d(1, true),
             sampled_3d(2, true),
             sampled_3d(3, true),
-            sampled_3d(4, true),
-            sampled_3d(5, true),
-            uniform(6, FlatSpotArray::min_size().get()),
-            uniform(7, DensityProbe::min_size().get()),
-            storage_read(8, COLLISION_REQUEST_BYTES),
-            storage(9, COLLISION_REPLY_BYTES),
+            uniform(4, DensityProbe::min_size().get()),
+            storage_read(5, COLLISION_REQUEST_BYTES),
+            storage(6, COLLISION_REPLY_BYTES),
         ],
     }
 }
 
 pub struct CollisionInputs<'a> {
-    pub control_map: &'a TextureView,
-    pub height_map: &'a TextureView,
     pub noise_volumes: [&'a TextureView; NOISE_VOLUME_COUNT],
-    pub flat_spots: FlatSpotArray,
     pub probe: DensityProbe,
     pub requests: &'a [CollisionRequest],
 }
@@ -282,12 +273,6 @@ impl CollisionPass {
             usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-        let spots = uniform_buffer(
-            device,
-            queue,
-            "collision_spots",
-            &encode_uniform(&inputs.flat_spots),
-        );
         let probe = uniform_buffer(
             device,
             queue,
@@ -296,33 +281,21 @@ impl CollisionPass {
         );
         let mut entries = vec![
             BindGroupEntry {
-                binding: 0,
-                resource: BindingResource::TextureView(inputs.control_map),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: BindingResource::TextureView(inputs.height_map),
-            },
-            BindGroupEntry {
-                binding: 6,
-                resource: spots.as_entire_binding(),
-            },
-            BindGroupEntry {
-                binding: 7,
+                binding: 4,
                 resource: probe.as_entire_binding(),
             },
             BindGroupEntry {
-                binding: 8,
+                binding: 5,
                 resource: requests.as_entire_binding(),
             },
             BindGroupEntry {
-                binding: 9,
+                binding: 6,
                 resource: replies.as_entire_binding(),
             },
         ];
         for (slot, volume) in inputs.noise_volumes.iter().enumerate() {
             entries.push(BindGroupEntry {
-                binding: 2 + slot as u32,
+                binding: slot as u32,
                 resource: BindingResource::TextureView(volume),
             });
         }
@@ -442,12 +415,6 @@ fn dispatch_probes(
     let Some(source) = source.as_ref() else {
         return health;
     };
-    let (Some(control_map), Some(height_map)) = (
-        gpu_view(images, &source.control),
-        gpu_view(images, &source.height),
-    ) else {
-        return health;
-    };
     let mut noise_volumes: Vec<&TextureView> = Vec::with_capacity(NOISE_VOLUME_COUNT);
     for handle in &source.noise {
         let Some(view) = gpu_view(images, handle) else {
@@ -463,11 +430,8 @@ fn dispatch_probes(
         return health;
     }
     let inputs = CollisionInputs {
-        control_map,
-        height_map,
         noise_volumes,
-        flat_spots: source.flat_spots,
-        probe: DensityProbe::new(source.fields, source.params, COLLISION_PROBE_LOD),
+        probe: DensityProbe::new(source.params, COLLISION_PROBE_LOD),
         requests,
     };
     let Some((replies, count)) = pass.run(pipeline_cache, device, queue, &inputs) else {
@@ -483,7 +447,6 @@ fn dispatch_probes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::marching_cubes::constants::LOD_VOXEL_METRES;
     use crate::wesl_probe::{COLLISION, COLLISION_PASS, bindings, struct_fields};
     use std::mem::{offset_of, size_of};
 
@@ -516,7 +479,7 @@ mod tests {
 
     #[test]
     fn the_collision_layout_matches_the_shader_bindings() {
-        assert_eq!(bindings(COLLISION_PASS), (0..=9).collect::<Vec<u32>>());
+        assert_eq!(bindings(COLLISION_PASS), (0..=6).collect::<Vec<u32>>());
         let declared: Vec<u32> = collision_layout()
             .entries
             .iter()
@@ -588,22 +551,18 @@ mod tests {
 
     #[test]
     fn the_probe_uniform_is_the_density_bundle() {
-        assert_eq!(DensityProbe::min_size().get(), 112);
-        assert_eq!(size_of::<DensityProbe>() as u64, 112);
-        assert_eq!(
-            struct_fields(COLLISION, "DensityProbe"),
-            ["fields", "params", "step", "pad"]
-        );
+        assert_eq!(DensityProbe::min_size().get(), 96);
+        assert_eq!(size_of::<DensityProbe>() as u64, 96);
+        assert_eq!(struct_fields(COLLISION, "DensityProbe"), ["params", "step", "pad"]);
     }
 
     #[test]
     fn the_probe_marches_at_the_resolution_of_the_mesh_it_matches() {
-        let fields = DensityFields::default();
-        let params = DensityParams::default();
-        let fine = DensityProbe::new(fields, params, 0);
-        assert_eq!(fine.step, LOD_VOXEL_METRES[0]);
-        let coarse = DensityProbe::new(fields, params, 1);
-        assert_eq!(coarse.step, LOD_VOXEL_METRES[1]);
+        let params = GeologyParams::default();
+        let fine = DensityProbe::new(params, 0);
+        assert_eq!(fine.step, lod_voxel_metres(0));
+        let coarse = DensityProbe::new(params, 1);
+        assert_eq!(coarse.step, lod_voxel_metres(1));
     }
 
     #[test]

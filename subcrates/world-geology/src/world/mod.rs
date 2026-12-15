@@ -1,100 +1,55 @@
-pub mod control_map;
-pub mod regions;
-
 use bevy::prelude::*;
 
-pub use crate::marching_cubes::FlatSpotZone;
+use crate::marching_cubes::GeologyParams;
 
-pub const CELL_SIZE: f32 = 58.5216;
-pub const CELLS_X: u32 = 119;
-pub const CELLS_Z: u32 = 94;
+pub const STREAM_BAND_MARGIN: f32 = 16.0;
 
-pub const WORLD_SIZE: f32 = 8192.0;
-pub const WORLD_MIN: f32 = -4096.0;
-pub const SEA_LEVEL: f32 = 0.0;
-pub const MIN_ELEVATION: f32 = -160.0;
-pub const MAX_ELEVATION: f32 = 900.0;
-
-pub const CONTROL_RESOLUTION: u32 = 2048;
-pub const CLIMATE_LUT_SIZE: u32 = 256;
-
-pub const CLIPMAP_N: u32 = 255;
-pub const CLIPMAP_M: u32 = (CLIPMAP_N + 1) / 4;
-pub const CLIPMAP_LEVELS: u32 = 10;
-pub const BASE_GRID_SPACING: f32 = 0.25;
-pub const TRANSITION_DIVISOR: u32 = 10;
-
-pub const VOXELS_PER_AXIS: u32 = 32;
-pub const MARGIN_VOXELS: u32 = 6;
-pub const CORNERS_PADDED: u32 = VOXELS_PER_AXIS + 2 * MARGIN_VOXELS + 1;
-pub const CELLS_PER_AXIS: u32 = VOXELS_PER_AXIS + 1;
-pub const VOXEL_LOD_SCALES: [f32; 3] = [16.0, 32.0, 64.0];
-pub const MAX_FLAT_SPOTS: usize = 16;
-
-pub const fn landmass_size() -> Vec2 {
-    Vec2::new(CELL_SIZE * CELLS_X as f32, CELL_SIZE * CELLS_Z as f32)
+#[derive(Resource, Clone, Debug, PartialEq)]
+pub struct GeologyConfig {
+    pub params: GeologyParams,
 }
 
-pub const fn grid_spacing(level: u32) -> f32 {
-    BASE_GRID_SPACING * (1u32 << level) as f32
-}
-
-pub const fn grid_span(level: u32) -> f32 {
-    (CLIPMAP_N - 1) as f32 * grid_spacing(level)
-}
-
-pub const fn transition_width(level: u32) -> f32 {
-    CLIPMAP_N as f32 * grid_spacing(level) / TRANSITION_DIVISOR as f32
-}
-
-pub fn flat_spot_blend_at(zone: &FlatSpotZone, x: f32, z: f32) -> f32 {
-    let d = Vec2::new(x, z).distance(zone.center);
-    crate::flat_spot_blend(zone.inner_radius, zone.outer_radius, d)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WorldSeeds {
-    pub height: u64,
-    pub control: u64,
-    pub climate: u64,
-    pub surfaces: u64,
-}
-
-impl Default for WorldSeeds {
+impl Default for GeologyConfig {
     fn default() -> Self {
         Self {
-            height: 0x5A17_C0FF_EE11_2077,
-            control: 0x9E37_79B9_7F4A_7C15,
-            climate: 0x2545_F491_4F6C_DD1D,
-            surfaces: 0x632B_E550_F70F_3511,
+            params: GeologyParams {
+                seed: 1337,
+                surface_level: 0.0,
+                hard_floor_y: -48.0,
+                hard_floor_weight: 40.0,
+                ceiling_y: 40.0,
+                ceiling_fade: 24.0,
+                warp_freq: 0.008,
+                warp_strength: 1.0,
+                detail_amplitude: 12.0,
+                terrace_step: 14.0,
+                terrace_strength: 0.125,
+                cave_freq: 0.025,
+                cave_threshold: 0.65,
+                cave_strength: 26.0,
+                pad: Vec2::ZERO,
+            },
         }
     }
 }
 
-#[derive(Resource, Clone, Debug)]
-pub struct SkyrimWorldConfig {
-    pub seeds: WorldSeeds,
-    pub flat_spots: Vec<FlatSpotZone>,
-}
-
-impl Default for SkyrimWorldConfig {
-    fn default() -> Self {
-        Self {
-            seeds: WorldSeeds::default(),
-            flat_spots: default_flat_spots(),
-        }
+impl GeologyConfig {
+    pub fn with_seed(mut self, seed: u32) -> Self {
+        self.params.seed = seed;
+        self
     }
-}
 
-pub fn default_flat_spots() -> Vec<FlatSpotZone> {
-    vec![
-        FlatSpotZone::new(Vec2::new(0.0, 250.0), 220.0, 430.0, 175.0),
-        FlatSpotZone::new(Vec2::new(2300.0, -900.0), 150.0, 300.0, 240.0),
-        FlatSpotZone::new(Vec2::new(-2300.0, 700.0), 140.0, 290.0, 260.0),
-        FlatSpotZone::new(Vec2::new(200.0, -2200.0), 160.0, 330.0, 120.0),
-        FlatSpotZone::new(Vec2::new(1900.0, 1900.0), 130.0, 270.0, 90.0),
-        FlatSpotZone::new(Vec2::new(900.0, -2300.0), 120.0, 250.0, 100.0),
-    ]
+    pub fn noise_seed(&self) -> u64 {
+        self.params.seed as u64
+    }
+
+    pub fn stream_floor(&self) -> f32 {
+        self.params.hard_floor_y - STREAM_BAND_MARGIN
+    }
+
+    pub fn stream_ceiling(&self) -> f32 {
+        self.params.ceiling_y + self.params.ceiling_fade + STREAM_BAND_MARGIN
+    }
 }
 
 #[cfg(test)]
@@ -103,65 +58,29 @@ mod tests {
     use bevy::render::render_resource::ShaderType;
 
     #[test]
-    fn the_landmass_matches_the_tamriel_cell_grid() {
-        let size = landmass_size();
-        assert!((size.x - 6964.0).abs() < 0.1);
-        assert!((size.y - 5501.0).abs() < 0.1);
+    fn the_default_field_keeps_the_floor_solid_under_the_caves() {
+        let config = GeologyConfig::default();
+        let params = &config.params;
+        assert!(params.hard_floor_weight > params.cave_strength);
+        assert!(params.hard_floor_y < params.surface_level);
+        assert!(params.surface_level < params.ceiling_y);
+        assert!(params.ceiling_fade > 0.0);
+        assert!(params.terrace_step > 0.0);
+        assert!(params.cave_threshold > 0.0 && params.cave_threshold < 1.0);
     }
 
     #[test]
-    fn the_coarsest_level_covers_the_whole_domain_from_a_corner() {
-        let diagonal = WORLD_SIZE * core::f32::consts::SQRT_2;
-        assert!(grid_span(CLIPMAP_LEVELS - 1) >= diagonal);
+    fn the_stream_band_brackets_the_whole_formable_range() {
+        let config = GeologyConfig::default();
+        assert!(config.stream_floor() < config.params.hard_floor_y);
+        assert!(config.stream_ceiling() > config.params.ceiling_y + config.params.ceiling_fade);
     }
 
     #[test]
-    fn the_finest_level_spans_its_expected_distance() {
-        assert_eq!(grid_spacing(0), 0.25);
-        assert_eq!(grid_span(0), 63.5);
-        assert_eq!(grid_spacing(4), 4.0);
-        assert_eq!(grid_span(4), 1016.0);
-        assert_eq!(grid_spacing(9), 128.0);
-        assert_eq!(grid_span(9), 32512.0);
-    }
-
-    #[test]
-    fn the_block_grid_divides_the_clipmap_exactly() {
-        assert_eq!(CLIPMAP_M, 64);
-        assert_eq!(4 * (CLIPMAP_M - 1) + 2, CLIPMAP_N - 1);
-        assert_eq!(CLIPMAP_N % 4, 3);
-    }
-
-    #[test]
-    fn the_padded_corner_count_matches_the_margin_rule() {
-        assert_eq!(CORNERS_PADDED, 45);
-        assert_eq!(CELLS_PER_AXIS, 33);
-    }
-
-    #[test]
-    fn flat_spots_are_ordered_and_inside_the_landmass() {
-        let spots = default_flat_spots();
-        assert!(!spots.is_empty());
-        assert!(spots.len() <= MAX_FLAT_SPOTS);
-        let half = landmass_size() * 0.5;
-        for spot in &spots {
-            assert!(spot.inner_radius < spot.outer_radius);
-            assert!(spot.center.x.abs() < half.x && spot.center.y.abs() < half.y);
-            assert!((MIN_ELEVATION..=MAX_ELEVATION).contains(&spot.height));
-        }
-    }
-
-    #[test]
-    fn a_flat_spot_blends_strongest_at_its_center() {
-        let spot = FlatSpotZone::new(Vec2::ZERO, 100.0, 200.0, 150.0);
-        assert!((flat_spot_blend_at(&spot, 0.0, 0.0) - 0.9).abs() < 1.0e-5);
-        assert_eq!(flat_spot_blend_at(&spot, 250.0, 0.0), 0.0);
-        assert!(flat_spot_blend_at(&spot, 150.0, 0.0) > 0.0);
-        assert!(flat_spot_blend_at(&spot, 150.0, 0.0) < 0.9);
-    }
-
-    #[test]
-    fn the_uniform_flat_spot_matches_its_shader_layout() {
-        assert_eq!(FlatSpotZone::min_size().get(), 32);
+    fn the_params_uniform_matches_the_shader_layout() {
+        assert_eq!(GeologyParams::min_size().get(), 64);
+        let seeded = GeologyConfig::default().with_seed(99);
+        assert_eq!(seeded.params.seed, 99);
+        assert_eq!(seeded.noise_seed(), 99);
     }
 }

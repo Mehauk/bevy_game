@@ -5,13 +5,13 @@ import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
-import world_geology::shaders::shading::climate_lut::ClimateLut;
-import world_geology::shaders::shading::terrain_shade::{terrain_detail_fade, terrain_surface_shade};
-import world_geology::shaders::surface::palette::SurfacePalette;
+import world_geology::shaders::shading::geology_shade::{
+    geology_detail_fade, geology_surface_shade,
+};
 import world_geology::shaders::voxel::mc_types::ao_light;
 
-const VOXEL_RADIAL_FADE_INNER: f32 = 300.0;
-const VOXEL_RADIAL_FADE_OUTER: f32 = 384.0;
+const VOXEL_HORIZON_FADE_INNER: f32 = 160.0;
+const VOXEL_HORIZON_FADE_OUTER: f32 = 210.0;
 const DITHER_BAYER16: array<f32, 16> = array<f32, 16>(
     0.03125, 0.53125, 0.15625, 0.65625,
     0.78125, 0.28125, 0.90625, 0.40625,
@@ -32,8 +32,7 @@ fn dither_keep(coord: vec2<f32>, keep: f32) -> bool {
 }
 
 struct VoxelRenderParams {
-    viewer_position_and_fade: vec4<f32>,
-    block_center_and_lod: vec4<f32>,
+    viewer_position_and_pad: vec4<f32>,
     occlusion_view: vec4<f32>,
 }
 
@@ -46,52 +45,16 @@ struct VoxelVertex {
 var<uniform> params: VoxelRenderParams;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(101)
-var<uniform> climate: ClimateLut;
-
-@group(constants::MATERIAL_BIND_GROUP) @binding(102)
-var climate_lut: texture_2d<f32>;
-
-@group(constants::MATERIAL_BIND_GROUP) @binding(103)
-var climate_sampler: sampler;
-
-@group(constants::MATERIAL_BIND_GROUP) @binding(104)
 var noise_volume_a: texture_3d<f32>;
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(105)
+@group(constants::MATERIAL_BIND_GROUP) @binding(102)
 var noise_volume_b: texture_3d<f32>;
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(106)
+@group(constants::MATERIAL_BIND_GROUP) @binding(103)
 var noise_volume_c: texture_3d<f32>;
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(107)
+@group(constants::MATERIAL_BIND_GROUP) @binding(104)
 var noise_volume_d: texture_3d<f32>;
-
-@group(constants::MATERIAL_BIND_GROUP) @binding(108)
-var<uniform> land_palette: SurfacePalette;
-
-@group(constants::MATERIAL_BIND_GROUP) @binding(109)
-var<uniform> rock_palette: SurfacePalette;
-
-@group(constants::MATERIAL_BIND_GROUP) @binding(121)
-var surface_colour_x: texture_2d<f32>;
-
-@group(constants::MATERIAL_BIND_GROUP) @binding(122)
-var surface_colour_y: texture_2d<f32>;
-
-@group(constants::MATERIAL_BIND_GROUP) @binding(123)
-var surface_colour_z: texture_2d<f32>;
-
-@group(constants::MATERIAL_BIND_GROUP) @binding(124)
-var surface_bump_x: texture_2d<f32>;
-
-@group(constants::MATERIAL_BIND_GROUP) @binding(125)
-var surface_bump_y: texture_2d<f32>;
-
-@group(constants::MATERIAL_BIND_GROUP) @binding(126)
-var surface_bump_z: texture_2d<f32>;
-
-@group(constants::MATERIAL_BIND_GROUP) @binding(127)
-var surface_sampler: sampler;
 
 @vertex
 fn vertex(input: VoxelVertex) -> VertexOutput {
@@ -119,38 +82,27 @@ fn fragment(
     var out: FragmentOutput;
     var pbr_input = pbr_input_from_standard_material(in, front);
     let world = in.world_position.xyz;
-    let radial_fade = 1.0 - smoothstep(
-        VOXEL_RADIAL_FADE_INNER,
-        VOXEL_RADIAL_FADE_OUTER,
-        length(world.xz - params.viewer_position_and_fade.xz),
+    let distance = length(world.xz - params.viewer_position_and_pad.xz);
+    let horizon_fade = 1.0 - smoothstep(
+        VOXEL_HORIZON_FADE_INNER,
+        VOXEL_HORIZON_FADE_OUTER,
+        distance,
     );
     let normal = normalize(in.world_normal);
     var occlusion = 1.0;
 @if(VERTEX_COLORS)
     occlusion = ao_light(in.color.r);
-    let shade = terrain_surface_shade(
+    let shade = geology_surface_shade(
         noise_volume_a,
         noise_volume_b,
         noise_volume_c,
         noise_volume_d,
-        climate_lut,
-        climate_sampler,
-        surface_colour_x,
-        surface_colour_y,
-        surface_colour_z,
-        surface_bump_x,
-        surface_bump_y,
-        surface_bump_z,
-        surface_sampler,
-        climate,
-        land_palette,
-        rock_palette,
         world,
         normal,
-        terrain_detail_fade(length(world.xz - params.viewer_position_and_fade.xz)),
+        geology_detail_fade(distance),
         occlusion,
     );
-    if (!dither_keep(in.position.xy, params.viewer_position_and_fade.w * radial_fade)) {
+    if (!dither_keep(in.position.xy, horizon_fade)) {
         discard;
     }
     if (params.occlusion_view.x > 0.5) {

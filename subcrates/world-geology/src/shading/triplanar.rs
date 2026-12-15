@@ -37,14 +37,6 @@ pub fn triplanar_bump_sample(value: f32) -> f32 {
     value * TRIPLANAR_BUMP_CENTER
 }
 
-pub fn triplanar_bump_mix(procedural: TriplanarBump, baked: TriplanarBump, weight: f32) -> TriplanarBump {
-    TriplanarBump {
-        along_x: procedural.along_x.lerp(baked.along_x, weight),
-        along_y: procedural.along_y.lerp(baked.along_y, weight),
-        along_z: procedural.along_z.lerp(baked.along_z, weight),
-    }
-}
-
 pub fn triplanar_bump_along_x(bump: Vec2) -> Vec3A {
     Vec3A::new(0.0, bump.x, bump.y)
 }
@@ -214,34 +206,6 @@ mod tests {
         assert_eq!(triplanar_bump_along_x(bump).x, 0.0);
         assert_eq!(triplanar_bump_along_y(bump).y, 0.0);
         assert_eq!(triplanar_bump_along_z(bump).z, 0.0);
-    }
-
-    #[test]
-    fn the_shader_blends_every_projection_of_the_bump() {
-        let body = function_body(TRIPLANAR, "triplanar_bump_mix");
-        for axis in ["along_x", "along_y", "along_z"] {
-            assert!(body.contains(axis), "the baked blend must cover {axis}");
-        }
-    }
-
-    #[test]
-    fn the_baked_bump_blends_per_projection() {
-        let procedural = TriplanarBump {
-            along_x: Vec2::new(0.1, 0.2),
-            along_y: Vec2::new(-0.3, 0.4),
-            along_z: Vec2::ZERO,
-        };
-        let baked = TriplanarBump {
-            along_x: Vec2::new(0.5, -0.5),
-            along_y: Vec2::ZERO,
-            along_z: Vec2::splat(0.25),
-        };
-        assert_eq!(triplanar_bump_mix(procedural, baked, 0.0), procedural);
-        assert_eq!(triplanar_bump_mix(procedural, baked, 1.0), baked);
-        let half = triplanar_bump_mix(procedural, baked, 0.5);
-        assert!(same(half.along_x.x, 0.3) && same(half.along_x.y, -0.15));
-        assert!(same(half.along_y.x, -0.15) && same(half.along_y.y, 0.2));
-        assert!(same(half.along_z.x, 0.125));
     }
 
     #[test]

@@ -1,68 +1,32 @@
 use std::collections::HashSet;
-use std::sync::Arc;
 
-use bevy::camera::primitives::{Aabb, Frustum};
-use bevy::camera::visibility::{NoAutoAabb, NoFrustumCulling};
+use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
 use bevy::render::batching::NoAutomaticBatching;
 use bevy::render::render_resource::Face;
-use crate::ClimateLut;
+
+use crate::GeologyConfig;
 use crate::marching_cubes::{
-    Acquire, BlockKey, CAVE_THRESHOLD, DETAIL_AMPLITUDE, DensityFields, DensityParams,
-    FlatSpotArray, FlatSpotZone, MAX_FLAT_SPOTS, MAX_POOL_BLOCKS, SHELF_GAIN, TERRACE_GAIN,
-    TERRACE_STEP, VoxelBuildQueue, VoxelDensitySource, VoxelMaterial, VoxelMaterialExt, VoxelPool,
+    Acquire, BLOCK_METRES, BlockKey, MAX_POOL_BLOCKS, NoiseVolumes, VOXELS_PER_AXIS,
+    VoxelBuildQueue, VoxelDensitySource, VoxelMaterial, VoxelMaterialExt, VoxelPool,
     VoxelRenderParams, VoxelSlotDraw, lod_block_metres, lod_voxel_metres, voxel_dummy_mesh,
 };
-use bevy_shader_kit::{WorldField, WorldGridSpec, f16_value};
-use crate::TerrainPalettes;
 
 use super::GeologyViewer;
-use crate::{
-    CONTROL_RESOLUTION, MacroWorld, MAX_ELEVATION, MIN_ELEVATION, SEA_LEVEL, SkyrimWorldConfig,
-    VOXELS_PER_AXIS, WORLD_MIN, WORLD_SIZE,
-};
 
-pub const CROSSFADE_SECONDS: f32 = 0.35;
-pub const LOD_BANDS: [f32; 3] = [64.0, 160.0, 384.0];
-pub const MAX_DESIRED_BLOCKS: usize = 450;
-pub const SURFACE_DETAIL_REACH: f32 = DETAIL_AMPLITUDE;
-pub const CAVE_CARVE_REACH: f32 = 8.0;
-pub const SHELF_TERRACE_MARGIN_METRES: f32 = SHELF_GAIN + TERRACE_STEP * TERRACE_GAIN * 0.5;
-pub const SURFACE_MARGIN_METRES: f32 =
-    SURFACE_DETAIL_REACH + CAVE_CARVE_REACH + SHELF_TERRACE_MARGIN_METRES;
+pub const MAX_DESIRED_BLOCKS: usize = MAX_POOL_BLOCKS as usize;
+pub const STREAM_RADIUS_METRES: f32 = 224.0;
 pub const POOL_PRUNE_INTERVAL: u64 = 32;
-pub const RADIAL_FADE_INNER: f32 = 300.0;
-pub const RADIAL_FADE_OUTER: f32 = 384.0;
-pub const FRUSTUM_MARGIN_METRES: f32 = 32.0;
 
-pub fn block_metres(lod: u32) -> f32 {
-    lod_block_metres(lod as usize)
-}
-
-pub fn cutout_reach() -> f32 {
-    RADIAL_FADE_INNER
-}
-
-pub fn lod_for_distance(distance: f32) -> u32 {
-    if distance <= LOD_BANDS[0] {
-        0
-    } else if distance <= LOD_BANDS[1] {
-        1
-    } else {
-        2
-    }
-}
-
-pub fn key_at(world: Vec3, lod: u32) -> BlockKey {
-    let voxels = world / lod_voxel_metres(lod as usize);
-    let blocks = (voxels / VOXELS_PER_AXIS as f32).floor();
+pub fn key_at(world: Vec3) -> BlockKey {
+    let blocks = (world / Vec3::splat(BLOCK_METRES)).floor();
     BlockKey {
         origin_voxel: [
             (blocks.x * VOXELS_PER_AXIS as f32) as i32,
             (blocks.y * VOXELS_PER_AXIS as f32) as i32,
             (blocks.z * VOXELS_PER_AXIS as f32) as i32,
         ],
-        lod,
+        lod: 0,
     }
 }
 
@@ -75,18 +39,14 @@ pub fn key_origin(key: BlockKey) -> Vec3 {
 }
 
 pub fn key_center(key: BlockKey) -> Vec3 {
-    key_origin(key) + Vec3::splat(block_metres(key.lod) * 0.5)
+    key_origin(key) + Vec3::splat(lod_block_metres(key.lod as usize) * 0.5)
 }
 
 pub fn key_aabb(key: BlockKey) -> Aabb {
     Aabb {
         center: Vec3A::from(key_center(key)),
-        half_extents: Vec3A::splat(block_metres(key.lod) * 0.5),
+        half_extents: Vec3A::splat(lod_block_metres(key.lod as usize) * 0.5),
     }
-}
-
-pub fn pool_keep_reach() -> f32 {
-    LOD_BANDS[LOD_BANDS.len() - 1] * 2.5
 }
 
 pub fn distance_to(key: BlockKey, viewer: Vec3) -> f32 {
@@ -97,236 +57,53 @@ pub fn distance_to(key: BlockKey, viewer: Vec3) -> f32 {
     nearest.distance(viewer)
 }
 
-pub fn covers(replaced: BlockKey, replacement: BlockKey) -> bool {
-    let replaced = key_aabb(replaced);
-    let replacement = key_aabb(replacement);
-    let gap = (replaced.center - replacement.center).abs()
-        - (replaced.half_extents + replacement.half_extents);
-    gap.max_element() < 0.0
-}
-
-fn child_cells(key: BlockKey) -> Vec<BlockKey> {
-    let aligned = VOXELS_PER_AXIS as i32;
-    (0..8)
-        .map(|octant| {
-            let axis = |parent: i32, bit: i32| parent * 2 + if octant & bit != 0 { aligned } else { 0 };
-            BlockKey {
-                origin_voxel: [
-                    axis(key.origin_voxel[0], 1),
-                    axis(key.origin_voxel[1], 2),
-                    axis(key.origin_voxel[2], 4),
-                ],
-                lod: key.lod - 1,
-            }
-        })
-        .collect()
-}
-
-pub struct ControlSampler {
-    texels: Arc<Vec<u16>>,
-    resolution: u32,
-}
-
-impl ControlSampler {
-    pub fn new(texels: Arc<Vec<u16>>, resolution: u32) -> Self {
-        Self {
-            texels,
-            resolution,
-        }
-    }
-
-    fn texel_alpha(&self, x: u32, z: u32) -> f32 {
-        let index = (z * self.resolution + x) as usize * 4 + 3;
-        f16_value(self.texels[index])
-    }
-
-    pub fn volumetric_at(&self, at: Vec2) -> f32 {
-        let cell = WORLD_SIZE / CONTROL_RESOLUTION as f32;
-        let scaled = (at - Vec2::splat(WORLD_MIN)) / cell - Vec2::splat(0.5);
-        let base = scaled.floor();
-        let weight = scaled - base;
-        let mut alpha = 0.0;
-        for (dx, wx) in [(base.x, 1.0 - weight.x), (base.x + 1.0, weight.x)] {
-            for (dz, wz) in [(base.y, 1.0 - weight.y), (base.y + 1.0, weight.y)] {
-                let x = dx as i64;
-                let z = dz as i64;
-                if x < 0 || z < 0 || x >= CONTROL_RESOLUTION as i64 || z >= CONTROL_RESOLUTION as i64
-                {
-                    continue;
-                }
-                alpha += self.texel_alpha(x as u32, z as u32) * wx * wz;
-            }
-        }
-        alpha
-    }
-
-    pub fn is_volumetric(&self, at: Vec2) -> bool {
-        self.volumetric_at(at) > CAVE_THRESHOLD
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Candidate {
     pub key: BlockKey,
     pub distance: f32,
 }
 
-pub struct SurfaceBand {
-    pub volumetric: bool,
-    pub low: f32,
-    pub high: f32,
-}
-
-pub fn surface_band(
-    centre_xz: Vec2,
-    size: f32,
-    control: &ControlSampler,
-    bounds: &dyn Fn(Vec2, f32) -> (f32, f32),
-) -> SurfaceBand {
-    let mut band = SurfaceBand {
-        volumetric: false,
-        low: f32::MAX,
-        high: f32::MIN,
-    };
-    for dz in [-0.5, 0.0, 0.5] {
-        for dx in [-0.5, 0.0, 0.5] {
-            let at = centre_xz + Vec2::new(dx * size, dz * size);
-            band.volumetric |= control.is_volumetric(at);
-        }
-    }
-    let (low, high) = bounds(centre_xz, size);
-    band.low = low - SURFACE_MARGIN_METRES;
-    band.high = high + SURFACE_MARGIN_METRES;
-    band
-}
-
-fn split_cell(
-    key: BlockKey,
+pub fn candidates_in_band(
     viewer: Vec3,
-    control: &ControlSampler,
-    bounds: &dyn Fn(Vec2, f32) -> (f32, f32),
-    visible: &dyn Fn(&Aabb) -> bool,
-    candidates: &mut Vec<Candidate>,
-) {
-    let size = block_metres(key.lod);
-    let centre = key_center(key);
-    let band = surface_band(Vec2::new(centre.x, centre.z), size, control, bounds);
-    if !band.volumetric || centre.y - size * 0.5 > band.high || centre.y + size * 0.5 < band.low {
-        return;
-    }
-    if key.lod > 0 && distance_to(key, viewer) <= LOD_BANDS[(key.lod - 1) as usize] {
-        for child in child_cells(key) {
-            split_cell(child, viewer, control, bounds, visible, candidates);
-        }
-        return;
-    }
-    if !visible(&key_aabb(key)) {
-        return;
-    }
-    let distance = distance_to(key, viewer);
-    candidates.push(Candidate { key, distance });
-}
-
-pub fn candidates_around(
-    viewer: Vec3,
-    control: &ControlSampler,
-    bounds: &dyn Fn(Vec2, f32) -> (f32, f32),
-    visible: &dyn Fn(&Aabb) -> bool,
+    floor_y: f32,
+    ceiling_y: f32,
     limit: usize,
 ) -> Vec<Candidate> {
-    let outermost = LOD_BANDS.len() as u32 - 1;
-    let size = block_metres(outermost);
-    let reach = (LOD_BANDS[outermost as usize] / size).ceil() as i64;
-    let centre = key_at(viewer, outermost);
-    let base = [
-        centre.origin_voxel[0] as i64 / VOXELS_PER_AXIS as i64,
-        centre.origin_voxel[2] as i64 / VOXELS_PER_AXIS as i64,
+    let size = BLOCK_METRES;
+    let centre = key_at(viewer);
+    let column = [
+        centre.origin_voxel[0] / VOXELS_PER_AXIS as i32,
+        centre.origin_voxel[2] / VOXELS_PER_AXIS as i32,
     ];
+    let radius = (STREAM_RADIUS_METRES / size).floor() as i32;
+    let low = (floor_y / size).floor() as i32;
+    let high = (ceiling_y / size).floor() as i32;
     let mut candidates = Vec::new();
-    for dz in -reach..=reach {
-        for dx in -reach..=reach {
-            let column = [base[0] + dx, base[1] + dz];
-            let origin = Vec2::new(column[0] as f32 * size, column[1] as f32 * size);
-            let band = surface_band(origin + Vec2::splat(size * 0.5), size, control, bounds);
-            if !band.volumetric {
-                continue;
-            }
-            let lowest = (band.low / size).floor() as i64;
-            let highest = (band.high / size).floor() as i64;
-            for by in lowest..=highest {
+    for dz in -radius..=radius {
+        for dx in -radius..=radius {
+            for by in low..=high {
                 let key = BlockKey {
                     origin_voxel: [
-                        (column[0] * VOXELS_PER_AXIS as i64) as i32,
-                        (by * VOXELS_PER_AXIS as i64) as i32,
-                        (column[1] * VOXELS_PER_AXIS as i64) as i32,
+                        (column[0] + dx) * VOXELS_PER_AXIS as i32,
+                        by * VOXELS_PER_AXIS as i32,
+                        (column[1] + dz) * VOXELS_PER_AXIS as i32,
                     ],
-                    lod: outermost,
+                    lod: 0,
                 };
-                if distance_to(key, viewer) > LOD_BANDS[outermost as usize] {
-                    continue;
-                }
-                split_cell(key, viewer, control, bounds, visible, &mut candidates);
+                candidates.push(Candidate {
+                    key,
+                    distance: distance_to(key, viewer),
+                });
             }
         }
     }
-    candidates.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+    candidates.sort_by(|a, b| {
+        a.distance
+            .total_cmp(&b.distance)
+            .then_with(|| a.key.origin_voxel.cmp(&b.key.origin_voxel))
+    });
     candidates.truncate(limit);
     candidates
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Crossfade {
-    pub outgoing: BlockKey,
-    pub incoming: Vec<BlockKey>,
-    pub elapsed: f32,
-}
-
-impl Crossfade {
-    pub fn progress(&self) -> f32 {
-        (self.elapsed / CROSSFADE_SECONDS).min(1.0)
-    }
-
-    pub fn finished(&self) -> bool {
-        self.elapsed >= CROSSFADE_SECONDS
-    }
-
-    fn partner_lod(&self, key: BlockKey) -> Option<u32> {
-        if self.outgoing == key {
-            self.incoming.first().map(|incoming| incoming.lod)
-        } else if self.incoming.contains(&key) {
-            Some(self.outgoing.lod)
-        } else {
-            None
-        }
-    }
-
-    pub fn fade_for(&self, key: BlockKey) -> Option<f32> {
-        let partner = self.partner_lod(key)?;
-        if key.lod >= partner {
-            return Some(1.0);
-        }
-        Some(if self.incoming.contains(&key) {
-            self.progress()
-        } else {
-            1.0 - self.progress()
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Arrival {
-    pub key: BlockKey,
-    pub elapsed: f32,
-}
-
-impl Arrival {
-    pub fn progress(&self) -> f32 {
-        (self.elapsed / CROSSFADE_SECONDS).min(1.0)
-    }
-
-    pub fn finished(&self) -> bool {
-        self.elapsed >= CROSSFADE_SECONDS
-    }
 }
 
 #[derive(Resource, Default)]
@@ -334,11 +111,8 @@ pub struct VoxelStreamer {
     pub pool: VoxelPool,
     pub desired: Vec<BlockKey>,
     pub to_build: Vec<BlockKey>,
-    pub crossfades: Vec<Crossfade>,
-    pub arrivals: Vec<Arrival>,
     pub reported: u64,
     pub generation: u64,
-    wanted_last: HashSet<BlockKey>,
     frame: u64,
 }
 
@@ -351,109 +125,13 @@ impl VoxelStreamer {
                 self.to_build.push(candidate.key);
             }
         }
-        let arrived: Vec<BlockKey> = candidates.iter().map(|candidate| candidate.key).collect();
-        let wanted: HashSet<BlockKey> = arrived.iter().copied().collect();
-        let previous: HashSet<BlockKey> = self.desired.iter().copied().collect();
-        let previous_wanted = std::mem::take(&mut self.wanted_last);
-        self.crossfades.retain(|fade| !fade.finished());
-        self.arrivals.retain(|arrival| !arrival.finished());
-        let leaving: Vec<BlockKey> = previous
-            .iter()
-            .filter(|key| !wanted.contains(*key))
-            .copied()
-            .collect();
-        for outgoing in leaving {
-            if self
-                .crossfades
-                .iter()
-                .any(|fade| fade.outgoing == outgoing)
-            {
-                continue;
-            }
-            let incoming: Vec<BlockKey> = arrived
-                .iter()
-                .filter(|key| !previous_wanted.contains(*key) && covers(outgoing, **key))
-                .copied()
-                .collect();
-            if incoming.is_empty() {
-                continue;
-            }
-            let reversed = self
-                .crossfades
-                .iter()
-                .position(|fade| incoming.contains(&fade.outgoing))
-                .map(|index| self.crossfades.remove(index).elapsed);
-            self.crossfades
-                .retain(|fade| !fade.incoming.iter().any(|key| incoming.contains(key)));
-            let elapsed = reversed
-                .map(|old| (CROSSFADE_SECONDS - old).clamp(0.0, CROSSFADE_SECONDS))
-                .unwrap_or(0.0);
-            self.crossfades.push(Crossfade {
-                outgoing,
-                incoming,
-                elapsed,
-            });
-        }
-        self.desired = arrived;
-        let fading: Vec<BlockKey> = self.crossfades.iter().map(|fade| fade.outgoing).collect();
-        for outgoing in fading {
-            if !wanted.contains(&outgoing) && self.pool.slot_of(outgoing).is_some() {
-                self.desired.push(outgoing);
-            }
-        }
-        let kept: HashSet<BlockKey> = self.desired.iter().copied().collect();
-        let pool = &self.pool;
-        self.crossfades.retain(|fade| {
-            pool.slot_of(fade.outgoing).is_some()
-                && fade.incoming.iter().all(|key| kept.contains(key))
-        });
-        let live_outgoing: Vec<BlockKey> =
-            self.crossfades.iter().map(|fade| fade.outgoing).collect();
-        for outgoing in live_outgoing {
-            self.pool.touch(outgoing);
-        }
-        let claimed: HashSet<BlockKey> = self
-            .crossfades
-            .iter()
-            .flat_map(|fade| std::iter::once(fade.outgoing).chain(fade.incoming.iter().copied()))
-            .collect();
-        for key in &wanted {
-            if previous_wanted.contains(key)
-                || previous.contains(key)
-                || claimed.contains(key)
-                || self.arrivals.iter().any(|arrival| arrival.key == *key)
-            {
-                continue;
-            }
-            self.arrivals.push(Arrival {
-                key: *key,
-                elapsed: 0.0,
-            });
-        }
-        self.arrivals
-            .retain(|arrival| kept.contains(&arrival.key) && !claimed.contains(&arrival.key));
+        self.desired = candidates.iter().map(|candidate| candidate.key).collect();
         self.to_build.retain(|key| self.pool.slot_of(*key).is_some());
-        self.wanted_last = wanted;
         if self.frame.is_multiple_of(POOL_PRUNE_INTERVAL) {
-            let keep = pool_keep_reach();
+            let keep = STREAM_RADIUS_METRES + BLOCK_METRES;
             self.pool
                 .forget_invisible(|key| distance_to(key, viewer) <= keep);
         }
-    }
-
-    pub fn advance(&mut self, delta: f32) {
-        for fade in &mut self.crossfades {
-            if fade.incoming.iter().all(|key| self.pool.is_finished(*key)) {
-                fade.elapsed += delta;
-            }
-        }
-        for arrival in &mut self.arrivals {
-            if self.pool.is_finished(arrival.key) {
-                arrival.elapsed += delta;
-            }
-        }
-        self.crossfades.retain(|fade| !fade.finished());
-        self.arrivals.retain(|arrival| !arrival.finished());
     }
 
     pub fn note_index_count(&mut self, key: BlockKey, slot: usize, index_count: u32) {
@@ -469,115 +147,39 @@ impl VoxelStreamer {
         self.pool.record_index_count(slot, index_count);
     }
 
-    pub fn fade_for(&self, key: BlockKey) -> Option<f32> {
-        if let Some(fade) = self.crossfades.iter().find_map(|fade| fade.fade_for(key)) {
-            return Some(fade);
-        }
-        self.arrivals
-            .iter()
-            .find(|arrival| arrival.key == key)
-            .map(|arrival| arrival.progress())
-    }
-
     pub fn invalidate(&mut self) {
         self.generation += 1;
         self.pool.forget_invisible(|_| false);
         self.desired.clear();
         self.to_build.clear();
-        self.crossfades.clear();
-        self.arrivals.clear();
-        self.wanted_last.clear();
     }
 }
 
 pub fn plan_voxel_blocks(
     viewer: Res<GeologyViewer>,
-    world: Option<Res<MacroWorld>>,
-    frusta: Query<&Frustum>,
+    config: Res<GeologyConfig>,
     mut streamer: ResMut<VoxelStreamer>,
 ) {
-    let (Ok(frustum), Some(world)) = (frusta.single(), world) else {
-        return;
-    };
-    let viewer_position = viewer.position;
-    let candidates = candidates_around(
-        viewer_position,
-        &world.control_sampler,
-        &|at, size| {
-            world
-                .height_bounds
-                .bounds_in(at - Vec2::splat(size * 0.5), at + Vec2::splat(size * 0.5))
-        },
-        &|aabb| {
-            let mut grown = *aabb;
-            grown.half_extents += Vec3A::splat(FRUSTUM_MARGIN_METRES);
-            frustum.intersects_obb_identity(&grown)
-        },
+    let candidates = candidates_in_band(
+        viewer.position,
+        config.stream_floor(),
+        config.stream_ceiling(),
         MAX_DESIRED_BLOCKS,
     );
-    streamer.plan(viewer_position, &candidates);
+    streamer.plan(viewer.position, &candidates);
 }
 
-pub fn advance_voxel_crossfades(time: Res<Time>, mut streamer: ResMut<VoxelStreamer>) {
-    streamer.advance(time.delta_secs());
-}
-
-pub fn control_sampler(texels: Arc<Vec<u16>>) -> ControlSampler {
-    ControlSampler::new(texels, CONTROL_RESOLUTION)
-}
-
-pub const DENSITY_WARP_GAIN: f32 = 1.0;
-
-pub fn density_fields(spec: &WorldGridSpec) -> DensityFields {
-    let field = WorldField {
-        bounds_min: spec.bounds_min,
-        inv_size: spec.inv_size,
-    };
-    DensityFields {
-        control: field,
-        height: field,
-    }
-}
-
-pub fn flat_spot_array(zones: &[FlatSpotZone]) -> FlatSpotArray {
-    let mut packed = [FlatSpotZone::default(); MAX_FLAT_SPOTS];
-    for (slot, zone) in packed.iter_mut().zip(zones) {
-        *slot = *zone;
-    }
-    FlatSpotArray { zones: packed }
-}
-
-pub fn density_params(config: &SkyrimWorldConfig) -> DensityParams {
-    DensityParams {
-        world_origin: Vec2::splat(WORLD_MIN),
-        control_texels: CONTROL_RESOLUTION as f32,
-        sea_level: SEA_LEVEL,
-        elevation_min: MIN_ELEVATION,
-        elevation_max: MAX_ELEVATION,
-        warp_gain: DENSITY_WARP_GAIN,
-        cave_threshold: CAVE_THRESHOLD,
-        seed: config.seeds.control as u32,
-        flat_spot_count: config.flat_spots.len().min(MAX_FLAT_SPOTS) as u32,
-        pad: Vec2::ZERO,
-    }
-}
-
-pub fn density_source(world: &MacroWorld, config: &SkyrimWorldConfig) -> VoxelDensitySource {
+pub fn density_source(volumes: &NoiseVolumes, config: &GeologyConfig) -> VoxelDensitySource {
     let noise = std::array::from_fn(|index| {
-        world
-            .noise
+        volumes
             .textures
             .get(index)
             .cloned()
             .unwrap_or_default()
     });
     VoxelDensitySource {
-        control: world.control.clone(),
-        height: world.height.clone(),
         noise,
-        fields: density_fields(&world.spec),
-        params: density_params(config),
-        flat_spots: flat_spot_array(&config.flat_spots),
+        params: config.params,
     }
 }
 
@@ -663,65 +265,46 @@ struct SlotDraw {
 #[derive(Resource)]
 pub struct VoxelDrawRig {
     pub mesh: Handle<Mesh>,
-    shared: VoxelMaterialExt,
-    materials: Vec<Option<Handle<VoxelMaterial>>>,
+    pub material: Handle<VoxelMaterial>,
     draws: Vec<Option<SlotDraw>>,
-}
-
-impl VoxelDrawRig {
-    fn material(
-        &mut self,
-        slot: usize,
-        materials: &mut Assets<VoxelMaterial>,
-    ) -> Handle<VoxelMaterial> {
-        if let Some(handle) = &self.materials[slot] {
-            return handle.clone();
-        }
-        let handle = materials.add(VoxelMaterial {
-            base: StandardMaterial {
-                cull_mode: Some(Face::Back),
-                ..default()
-            },
-            extension: self.shared.clone(),
-        });
-        self.materials[slot] = Some(handle.clone());
-        handle
-    }
 }
 
 pub fn setup_voxel_draw(
     mut commands: Commands,
-    macro_world: Option<Res<MacroWorld>>,
+    volumes: Option<Res<NoiseVolumes>>,
     existing: Option<Res<VoxelDrawRig>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<VoxelMaterial>>,
 ) {
     if existing.is_some() {
         return;
     }
-    let Some(macro_world) = macro_world else {
+    let Some(volumes) = volumes else {
         return;
     };
-    let palettes = TerrainPalettes::default();
+    let noise = std::array::from_fn(|index| {
+        volumes
+            .textures
+            .get(index)
+            .cloned()
+            .unwrap_or_default()
+    });
+    let [a, b, c, d] = noise;
     commands.insert_resource(VoxelDrawRig {
         mesh: meshes.add(voxel_dummy_mesh()),
-        shared: VoxelMaterialExt {
-            climate: ClimateLut::new(MIN_ELEVATION, MAX_ELEVATION),
-            climate_lut: macro_world.climate.clone(),
-            noise_a: macro_world.noise.textures[0].clone(),
-            noise_b: macro_world.noise.textures[1].clone(),
-            noise_c: macro_world.noise.textures[2].clone(),
-            noise_d: macro_world.noise.textures[3].clone(),
-            surface_colour_x: macro_world.surfaces.colour_x.clone(),
-            surface_colour_y: macro_world.surfaces.colour_y.clone(),
-            surface_colour_z: macro_world.surfaces.colour_z.clone(),
-            surface_bump_x: macro_world.surfaces.bump_x.clone(),
-            surface_bump_y: macro_world.surfaces.bump_y.clone(),
-            surface_bump_z: macro_world.surfaces.bump_z.clone(),
-            land_palette: palettes.land,
-            rock_palette: palettes.rock,
-            ..default()
-        },
-        materials: vec![None; MAX_POOL_BLOCKS as usize],
+        material: materials.add(VoxelMaterial {
+            base: StandardMaterial {
+                cull_mode: Some(Face::Back),
+                ..default()
+            },
+            extension: VoxelMaterialExt {
+                noise_a: a,
+                noise_b: b,
+                noise_c: c,
+                noise_d: d,
+                ..default()
+            },
+        }),
         draws: vec![None; MAX_POOL_BLOCKS as usize],
     });
 }
@@ -745,21 +328,18 @@ pub fn sync_voxel_blocks(
     mut commands: Commands,
     mut materials: ResMut<Assets<VoxelMaterial>>,
 ) {
+    let params = VoxelRenderParams::new(viewer.position).with_occlusion_view(occlusion_view.0);
+    if let Some(mut material) = materials.get_mut(&rig.material)
+        && material.extension.params != params
+    {
+        material.extension.params = params;
+    }
     let mut wanted: HashSet<usize> = HashSet::new();
     for key in &streamer.desired {
         let Some(slot) = streamer.pool.slot_of(*key) else {
             continue;
         };
         wanted.insert(slot);
-        let fade = streamer.fade_for(*key).unwrap_or(1.0);
-        let params = VoxelRenderParams::for_block(viewer.position, key_center(*key), key.lod, fade)
-            .with_occlusion_view(occlusion_view.0);
-        let handle = rig.material(slot, &mut materials);
-        if let Some(mut material) = materials.get_mut(&handle) {
-            if material.extension.params != params {
-                material.extension.params = params;
-            }
-        }
         let visible = streamer.pool.index_count(slot) > 0;
         match rig.draws[slot] {
             Some(draw) if draw.key == *key && draw.visible == visible => {}
@@ -779,14 +359,16 @@ pub fn sync_voxel_blocks(
                     Name::new(format!("Voxel Block {slot}")),
                     Transform::from_translation(key_center(*key)),
                     Mesh3d(rig.mesh.clone()),
-                    MeshMaterial3d(handle),
+                    MeshMaterial3d(rig.material.clone()),
                     visibility(visible),
                     VoxelSlotDraw {
                         slot: slot as u32,
                     },
-                    NoFrustumCulling,
+                    Aabb {
+                        center: Vec3A::ZERO,
+                        half_extents: Vec3A::splat(BLOCK_METRES * 0.5),
+                    },
                     NoAutomaticBatching,
-                    NoAutoAabb,
                 ))
                 .id();
             rig.draws[slot] = Some(SlotDraw {
@@ -809,207 +391,70 @@ pub fn sync_voxel_blocks(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy_shader_kit::f16_bits;
+    use bevy::camera::visibility::{NoAutoAabb, NoFrustumCulling};
 
-    fn flat_ground(_: Vec2, _: f32) -> (f32, f32) {
-        (0.0, 0.0)
-    }
-
-    fn slope(at: Vec2, size: f32) -> (f32, f32) {
-        (2.5 * (at.x - size * 0.5), 2.5 * (at.x + size * 0.5))
-    }
-
-    fn always_visible(_: &Aabb) -> bool {
-        true
+    fn band(limit: usize) -> Vec<Candidate> {
+        candidates_in_band(Vec3::ZERO, -64.0, 80.0, limit)
     }
 
     fn block_contains(key: BlockKey, point: Vec3) -> bool {
         let origin = key_origin(key);
-        let corner = origin + Vec3::splat(block_metres(key.lod));
+        let corner = origin + Vec3::splat(BLOCK_METRES);
         (point - origin).min_element() >= 0.0 && (corner - point).min_element() >= 0.0
     }
 
-    fn sampler_with(alpha: f32) -> ControlSampler {
-        let texels = vec![
-            f16_bits(alpha);
-            (CONTROL_RESOLUTION as usize) * (CONTROL_RESOLUTION as usize) * 4
-        ];
-        ControlSampler::new(Arc::new(texels), CONTROL_RESOLUTION)
+    fn rig() -> VoxelDrawRig {
+        rig_holding(Handle::default())
     }
 
-    fn sampler_from(alpha_at: &dyn Fn(u32, u32) -> f32) -> ControlSampler {
-        let mut texels = vec![0u16; (CONTROL_RESOLUTION as usize) * (CONTROL_RESOLUTION as usize) * 4];
-        for iz in 0..CONTROL_RESOLUTION {
-            for ix in 0..CONTROL_RESOLUTION {
-                let base = (iz as usize * CONTROL_RESOLUTION as usize + ix as usize) * 4;
-                texels[base + 3] = f16_bits(alpha_at(ix, iz));
-            }
-        }
-        ControlSampler::new(Arc::new(texels), CONTROL_RESOLUTION)
-    }
-
-    fn world_at(ix: u32, iz: u32) -> Vec2 {
-        let cell = WORLD_SIZE / CONTROL_RESOLUTION as f32;
-        Vec2::splat(WORLD_MIN) + Vec2::new(ix as f32, iz as f32) * cell + Vec2::splat(cell * 0.5)
-    }
-
-    #[test]
-    fn the_control_sampler_decodes_alpha_as_f16() {
-        for alpha in [0.125, 0.25, 0.5, 0.75] {
-            let sampler = sampler_with(alpha);
-            let read = sampler.volumetric_at(world_at(9, 11));
-            assert!(
-                (read - alpha).abs() < 1.0e-3,
-                "alpha {alpha} read back as {read}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_control_sampler_reads_x_and_z_in_the_right_order() {
-        let far_x = CONTROL_RESOLUTION - 6;
-        let sampler = sampler_from(&|ix, _| if ix > CONTROL_RESOLUTION / 2 { 1.0 } else { 0.0 });
-        assert!(
-            sampler.volumetric_at(world_at(far_x, 4)) > 0.9,
-            "a column far along x reads as volumetric"
-        );
-        assert!(
-            sampler.volumetric_at(world_at(4, far_x)) < 0.1,
-            "far along z must not be read as far along x"
-        );
-    }
-
-    #[test]
-    fn the_cutout_reach_ends_where_the_radial_fade_begins() {
-        assert_eq!(cutout_reach(), RADIAL_FADE_INNER);
-        assert!(RADIAL_FADE_INNER < RADIAL_FADE_OUTER);
-        assert!(
-            RADIAL_FADE_INNER < LOD_BANDS[LOD_BANDS.len() - 1],
-            "the clipmap must be back before the outermost voxel block fades out"
-        );
-    }
-
-    #[test]
-    fn a_fading_block_stays_in_the_opaque_pass() {
-        let blocks = candidates_around(
-            Vec3::ZERO,
-            &sampler_with(1.0),
-            &flat_ground,
-            &always_visible,
-            1,
-        );
-        let mut streamer = VoxelStreamer::default();
-        streamer.plan(Vec3::ZERO, &blocks);
-        let slot = streamer.pool.slot_of(blocks[0].key).expect("a held slot");
-        streamer.note_index_count(blocks[0].key, slot, 12);
-        assert!(
-            streamer.fade_for(blocks[0].key).unwrap() < 1.0,
-            "a just-arrived block is mid-fade"
-        );
-        let rig = VoxelDrawRig {
+    fn rig_holding(material: Handle<VoxelMaterial>) -> VoxelDrawRig {
+        VoxelDrawRig {
             mesh: Handle::default(),
-            shared: VoxelMaterialExt::default(),
-            materials: vec![None; MAX_POOL_BLOCKS as usize],
+            material,
             draws: vec![None; MAX_POOL_BLOCKS as usize],
-        };
-        let mut app = App::new();
-        app.add_plugins(AssetPlugin::default())
-            .insert_resource(streamer)
-            .insert_resource(rig)
-            .insert_resource(GeologyViewer::default())
-            .init_asset::<VoxelMaterial>()
-            .init_resource::<VoxelOcclusionView>();
-        let sync = app.world_mut().register_system(sync_voxel_blocks);
-        app.world_mut().run_system(sync).unwrap();
-        assert!(
-            app.world()
-                .resource::<Assets<VoxelMaterial>>()
-                .iter()
-                .all(|(_, material)| material.base.alpha_mode == AlphaMode::Opaque),
-            "fading must dither in the opaque pass, never blend"
-        );
-    }
-
-    #[test]
-    fn the_lod_bands_pick_the_expected_tier() {
-        assert_eq!(lod_for_distance(0.0), 0);
-        assert_eq!(lod_for_distance(64.0), 0);
-        assert_eq!(lod_for_distance(64.1), 1);
-        assert_eq!(lod_for_distance(160.0), 1);
-        assert_eq!(lod_for_distance(384.0), 2);
-        assert_eq!(lod_for_distance(500.0), 2);
-    }
-
-    #[test]
-    fn the_shader_fades_on_the_same_radial_band_as_the_streamer() {
-        use crate::wesl_probe::{VOXEL_RENDER, constant};
-        assert_eq!(constant(VOXEL_RENDER, "VOXEL_RADIAL_FADE_INNER"), RADIAL_FADE_INNER);
-        assert_eq!(constant(VOXEL_RENDER, "VOXEL_RADIAL_FADE_OUTER"), RADIAL_FADE_OUTER);
+        }
     }
 
     #[test]
     fn keys_snap_to_the_block_grid_including_below_zero() {
-        let above = key_at(Vec3::new(20.0, 5.0, 70.0), 0);
-        assert_eq!(above.origin_voxel, [32, 0, 128]);
-        let below = key_at(Vec3::new(-20.0, -5.0, -70.0), 0);
-        assert_eq!(below.origin_voxel, [-64, -32, -160]);
-        assert_eq!(key_origin(above), Vec3::new(16.0, 0.0, 64.0));
-        assert_eq!(block_metres(0), 16.0);
+        let above = key_at(Vec3::new(20.0, 5.0, 70.0));
+        assert_eq!(above.origin_voxel, [0, 0, 64]);
+        let below = key_at(Vec3::new(-20.0, -5.0, -70.0));
+        assert_eq!(below.origin_voxel, [-32, -32, -96]);
+        assert_eq!(key_origin(above), Vec3::new(0.0, 0.0, 64.0));
+        assert_eq!(key_at(key_center(below)), below);
     }
 
     #[test]
     fn a_key_centre_sits_in_the_middle_of_its_cell() {
-        for lod in 0..3 {
-            let key = key_at(Vec3::new(123.0, 40.0, -77.0), lod);
-            let centre = key_center(key);
-            let size = block_metres(lod);
-            let origin = key_origin(key);
-            assert_eq!(centre, origin + Vec3::splat(size * 0.5));
-            assert_eq!(key_aabb(key).half_extents, Vec3A::splat(size * 0.5));
-            assert_eq!(key_at(centre, lod), key);
+        let key = key_at(Vec3::new(123.0, 40.0, -77.0));
+        let centre = key_center(key);
+        let origin = key_origin(key);
+        assert_eq!(centre, origin + Vec3::splat(BLOCK_METRES * 0.5));
+        assert_eq!(key_aabb(key).half_extents, Vec3A::splat(BLOCK_METRES * 0.5));
+        assert_eq!(key_at(centre), key);
+    }
+
+    #[test]
+    fn the_band_covers_the_formable_range_around_the_viewer() {
+        let blocks = band(MAX_DESIRED_BLOCKS);
+        assert!(!blocks.is_empty());
+        assert!(blocks.len() < MAX_DESIRED_BLOCKS * 2);
+        let lows: Vec<f32> = blocks.iter().map(|block| key_origin(block.key).y).collect();
+        let highs: Vec<f32> = blocks
+            .iter()
+            .map(|block| key_origin(block.key).y + BLOCK_METRES)
+            .collect();
+        assert!(lows.iter().fold(f32::MAX, |low, value| low.min(*value)) <= -64.0);
+        assert!(highs.iter().fold(f32::MIN, |high, value| high.max(*value)) >= 80.0);
+        for block in &blocks {
+            assert!(block.distance <= STREAM_RADIUS_METRES + BLOCK_METRES);
         }
     }
 
     #[test]
-    fn the_control_sampler_reads_alpha_everywhere_in_the_domain() {
-        let sampler = sampler_with(0.5);
-        assert!((sampler.volumetric_at(Vec2::ZERO) - 0.5).abs() < 0.01);
-        assert!((sampler.volumetric_at(Vec2::new(-3000.0, 2000.0)) - 0.5).abs() < 0.01);
-        assert!(sampler.is_volumetric(Vec2::ZERO));
-        assert!(!sampler_with(0.0).is_volumetric(Vec2::ZERO));
-    }
-
-    #[test]
-    fn a_column_too_thin_to_carve_is_not_volumetric() {
-        assert!(!sampler_with(CAVE_THRESHOLD * 0.5).is_volumetric(Vec2::ZERO));
-        assert!(sampler_with(CAVE_THRESHOLD * 2.0).is_volumetric(Vec2::ZERO));
-    }
-
-    #[test]
-    fn only_volumetric_columns_produce_candidates() {
-        let dry = candidates_around(Vec3::ZERO, &sampler_with(0.0), &flat_ground, &always_visible, 64);
-        assert!(dry.is_empty());
-        let capped = candidates_around(Vec3::ZERO, &sampler_with(1.0), &flat_ground, &always_visible, 64);
-        let uncapped = candidates_around(
-            Vec3::ZERO,
-            &sampler_with(1.0),
-            &flat_ground,
-            &always_visible,
-            MAX_DESIRED_BLOCKS,
-        );
-        assert_eq!(capped.len(), 64);
-        assert!(uncapped.len() > capped.len());
-    }
-
-    #[test]
     fn candidates_come_back_front_to_back() {
-        let blocks = candidates_around(
-            Vec3::ZERO,
-            &sampler_with(1.0),
-            &flat_ground,
-            &always_visible,
-            MAX_DESIRED_BLOCKS,
-        );
+        let blocks = band(MAX_DESIRED_BLOCKS);
         assert!(!blocks.is_empty());
         for pair in blocks.windows(2) {
             assert!(pair[0].distance <= pair[1].distance);
@@ -1017,96 +462,34 @@ mod tests {
     }
 
     #[test]
-    fn no_two_candidates_cover_the_same_space() {
-        let blocks = candidates_around(
-            Vec3::ZERO,
-            &sampler_with(1.0),
-            &flat_ground,
-            &always_visible,
-            MAX_DESIRED_BLOCKS,
-        );
-        assert!(blocks.len() > 8);
-        for (index, left) in blocks.iter().enumerate() {
-            for right in &blocks[index + 1..] {
-                assert!(
-                    !covers(left.key, right.key),
-                    "{:?} and {:?} overlap",
-                    left.key,
-                    right.key
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn the_fine_tier_covers_the_viewer_without_gaps() {
-        let blocks = candidates_around(
-            Vec3::ZERO,
-            &sampler_with(1.0),
-            &flat_ground,
-            &always_visible,
-            MAX_DESIRED_BLOCKS,
-        );
-        let inside = blocks
-            .iter()
-            .filter(|block| block.key.lod == 0 && block_contains(block.key, Vec3::ZERO))
-            .count();
+    fn the_viewer_sits_inside_a_candidate() {
+        let blocks = band(MAX_DESIRED_BLOCKS);
         assert!(
-            inside > 0,
-            "the viewer must sit inside a finest-tier block"
-        );
-        let nearest = blocks
-            .iter()
-            .filter(|block| block.key.lod == 0)
-            .map(|block| block.distance)
-            .fold(f32::MAX, f32::min);
-        assert!(nearest <= LOD_BANDS[0], "the nearest fine block is {nearest}");
-    }
-
-    #[test]
-    fn a_steep_slope_gets_blocks_across_its_whole_height() {
-        let flat = candidates_around(
-            Vec3::ZERO,
-            &sampler_with(1.0),
-            &flat_ground,
-            &always_visible,
-            MAX_DESIRED_BLOCKS,
-        );
-        let steep = candidates_around(
-            Vec3::ZERO,
-            &sampler_with(1.0),
-            &slope,
-            &always_visible,
-            MAX_DESIRED_BLOCKS,
-        );
-        let span = |blocks: &[Candidate]| {
-            let lows: Vec<f32> = blocks.iter().map(|b| key_origin(b.key).y).collect();
-            let highs: Vec<f32> = blocks
+            blocks
                 .iter()
-                .map(|b| key_origin(b.key).y + block_metres(b.key.lod))
-                .collect();
-            lows.into_iter().fold(f32::MAX, f32::min)
-                ..highs.into_iter().fold(f32::MIN, f32::max)
-        };
-        let flat_span = span(&flat);
-        let steep_span = span(&steep);
-        assert!(
-            steep_span.end - steep_span.start > flat_span.end - flat_span.start,
-            "a slope that climbs 40 m per block needs more than the flat {flat_span:?}, got {steep_span:?}"
+                .any(|block| block_contains(block.key, Vec3::ZERO)),
+            "the viewer must sit inside a streamed block"
         );
     }
 
     #[test]
-    fn the_visibility_test_filters_candidates_out() {
-        let all = candidates_around(Vec3::ZERO, &sampler_with(1.0), &flat_ground, &always_visible, 64);
-        let none = candidates_around(Vec3::ZERO, &sampler_with(1.0), &flat_ground, &|_| false, 64);
-        assert!(!all.is_empty());
-        assert!(none.is_empty());
+    fn the_budget_keeps_the_closest_blocks_and_never_a_far_one_over_a_near_one() {
+        let uncapped = band(MAX_DESIRED_BLOCKS);
+        let capped = band(64);
+        assert!(
+            capped.len() < uncapped.len(),
+            "the full band must overflow a 64-block budget for this to mean anything"
+        );
+        assert_eq!(
+            capped,
+            uncapped[..capped.len()],
+            "the budget keeps the nearest blocks; no far block survives while a nearer one is dropped"
+        );
     }
 
     #[test]
     fn the_streamer_builds_only_new_blocks_and_keeps_the_rest_cached() {
-        let blocks = candidates_around(Vec3::ZERO, &sampler_with(1.0), &flat_ground, &always_visible, 4);
+        let blocks = band(4);
         let mut streamer = VoxelStreamer::default();
         streamer.plan(Vec3::ZERO, &blocks);
         assert_eq!(streamer.to_build.len(), blocks.len());
@@ -1127,7 +510,7 @@ mod tests {
 
     #[test]
     fn a_built_block_never_rebuilds_when_the_viewer_moves() {
-        let key = key_at(Vec3::new(200.0, 0.0, 0.0), 2);
+        let key = key_at(Vec3::new(200.0, 0.0, 0.0));
         let mut streamer = VoxelStreamer::default();
         streamer.plan(Vec3::ZERO, &[Candidate {
             key,
@@ -1149,7 +532,7 @@ mod tests {
 
     #[test]
     fn a_stable_viewer_does_not_rebuild_its_blocks() {
-        let key = key_at(Vec3::new(200.0, 0.0, 0.0), 2);
+        let key = key_at(Vec3::new(200.0, 0.0, 0.0));
         let mut streamer = VoxelStreamer::default();
         streamer.plan(Vec3::ZERO, &[Candidate {
             key,
@@ -1165,58 +548,14 @@ mod tests {
     }
 
     #[test]
-    fn steep_terrain_keeps_all_three_lods_in_view() {
-        let blocks = candidates_around(
-            Vec3::ZERO,
-            &sampler_with(1.0),
-            &slope,
-            &always_visible,
-            MAX_DESIRED_BLOCKS,
-        );
-        for lod in 0..=2 {
-            assert!(
-                blocks.iter().any(|block| block.key.lod == lod),
-                "lod {lod} is missing from a steep column"
-            );
-        }
-    }
-
-    #[test]
-    fn the_budget_keeps_the_closest_blocks_and_never_a_far_one_over_a_near_one() {
-        let uncapped = candidates_around(
-            Vec3::ZERO,
-            &sampler_with(1.0),
-            &slope,
-            &always_visible,
-            MAX_DESIRED_BLOCKS,
-        );
-        let capped = candidates_around(
-            Vec3::ZERO,
-            &sampler_with(1.0),
-            &slope,
-            &always_visible,
-            64,
-        );
-        assert!(
-            capped.len() < uncapped.len(),
-            "a steep slope must overflow a 64-block budget for this to mean anything"
-        );
-        assert_eq!(
-            capped,
-            uncapped[..capped.len()],
-            "the budget keeps the nearest blocks; no far block survives while a nearer one is dropped"
-        );
-    }
-
-    #[test]
     fn a_block_far_behind_the_viewer_is_dropped_from_the_pool() {
         let near = Candidate {
-            key: key_at(Vec3::ZERO, 0),
+            key: key_at(Vec3::ZERO),
             distance: 0.0,
         };
         let far = Candidate {
-            key: key_at(Vec3::new(pool_keep_reach() * 2.0, 0.0, 0.0), 0),
-            distance: pool_keep_reach() * 2.0,
+            key: key_at(Vec3::new((STREAM_RADIUS_METRES + BLOCK_METRES) * 2.0, 0.0, 0.0)),
+            distance: (STREAM_RADIUS_METRES + BLOCK_METRES) * 2.0,
         };
         let mut streamer = VoxelStreamer::default();
         streamer.plan(Vec3::ZERO, &[near, far]);
@@ -1230,7 +569,7 @@ mod tests {
 
     #[test]
     fn the_queue_publishes_every_held_slot() {
-        let blocks = candidates_around(Vec3::ZERO, &sampler_with(1.0), &flat_ground, &always_visible, 3);
+        let blocks = band(3);
         let mut streamer = VoxelStreamer::default();
         streamer.plan(Vec3::ZERO, &blocks);
         let mut app = App::new();
@@ -1247,7 +586,7 @@ mod tests {
 
     #[test]
     fn a_reported_count_drops_the_block_from_the_queue() {
-        let blocks = candidates_around(Vec3::ZERO, &sampler_with(1.0), &flat_ground, &always_visible, 2);
+        let blocks = band(2);
         let mut streamer = VoxelStreamer::default();
         streamer.plan(Vec3::ZERO, &blocks);
         let mut app = App::new();
@@ -1262,7 +601,7 @@ mod tests {
 
     #[test]
     fn the_telemetry_mirrors_the_pool_and_the_pending_queue() {
-        let blocks = candidates_around(Vec3::ZERO, &sampler_with(1.0), &flat_ground, &always_visible, 3);
+        let blocks = band(3);
         let mut streamer = VoxelStreamer::default();
         streamer.plan(Vec3::ZERO, &blocks);
         let slot = streamer.pool.slot_of(blocks[0].key).expect("a held slot");
@@ -1283,53 +622,13 @@ mod tests {
         assert_eq!(telemetry.dispatched, 0);
         assert_eq!(
             telemetry.free + telemetry.occupied,
-            crate::MAX_POOL_BLOCKS as usize
+            MAX_POOL_BLOCKS as usize
         );
     }
 
     #[test]
-    fn the_density_uniforms_describe_the_macro_world() {
-        let config = SkyrimWorldConfig::default();
-        let params = density_params(&config);
-        assert_eq!(params.world_origin, Vec2::splat(WORLD_MIN));
-        assert_eq!(params.control_texels, CONTROL_RESOLUTION as f32);
-        assert_eq!(params.sea_level, SEA_LEVEL);
-        assert_eq!(params.elevation_min, MIN_ELEVATION);
-        assert_eq!(params.elevation_max, MAX_ELEVATION);
-        assert_eq!(params.flat_spot_count, config.flat_spots.len() as u32);
-        assert!(params.flat_spot_count <= MAX_FLAT_SPOTS as u32);
-        assert!(params.cave_threshold > 0.0);
-    }
-
-    #[test]
-    fn both_density_fields_read_the_same_control_grid() {
-        let spec = crate::world::control_map::control_spec(CONTROL_RESOLUTION);
-        let fields = density_fields(&spec);
-        assert_eq!(fields.control.bounds_min, spec.bounds_min);
-        assert_eq!(fields.height.bounds_min, spec.bounds_min);
-        assert_eq!(fields.control.inv_size, spec.inv_size);
-        assert_eq!(fields.height.inv_size, fields.control.inv_size);
-    }
-
-    #[test]
-    fn the_flat_spot_array_pads_out_to_the_shader_array() {
-        let zones = crate::world::default_flat_spots();
-        let array = flat_spot_array(&zones);
-        assert_eq!(array.zones.len(), MAX_FLAT_SPOTS);
-        for (packed, zone) in array.zones.iter().zip(&zones) {
-            assert_eq!(packed.center, zone.center);
-            assert_eq!(packed.outer_radius, zone.outer_radius);
-            assert_eq!(packed.height, zone.height);
-        }
-        for spare in &array.zones[zones.len()..] {
-            assert_eq!(spare.center, Vec2::ZERO);
-            assert_eq!(spare.outer_radius, 0.0);
-        }
-    }
-
-    #[test]
     fn an_empty_readback_caches_the_block_and_frees_its_slot() {
-        let blocks = candidates_around(Vec3::ZERO, &sampler_with(1.0), &flat_ground, &always_visible, 4);
+        let blocks = band(4);
         let mut streamer = VoxelStreamer::default();
         streamer.plan(Vec3::ZERO, &blocks);
         let key = blocks[0].key;
@@ -1344,7 +643,7 @@ mod tests {
 
     #[test]
     fn a_report_for_a_stale_slot_records_nothing() {
-        let blocks = candidates_around(Vec3::ZERO, &sampler_with(1.0), &flat_ground, &always_visible, 2);
+        let blocks = band(2);
         let mut streamer = VoxelStreamer::default();
         streamer.plan(Vec3::ZERO, &blocks);
         let key = blocks[0].key;
@@ -1362,8 +661,7 @@ mod tests {
 
     #[test]
     fn a_stale_generation_report_records_nothing_and_a_fresh_one_does() {
-        let blocks =
-            candidates_around(Vec3::ZERO, &sampler_with(1.0), &flat_ground, &always_visible, 2);
+        let blocks = band(2);
         let key = blocks[0].key;
         let mut streamer = VoxelStreamer::default();
         streamer.plan(Vec3::ZERO, &blocks);
@@ -1399,170 +697,16 @@ mod tests {
     }
 
     #[test]
-    fn a_lod_change_starts_a_crossfade_that_ends_on_time() {
-        let at = Vec3::new(80.0, 0.0, 80.0);
-        let near = vec![Candidate {
-            key: key_at(at, 0),
-            distance: 1.0,
-        }];
-        let coarse = vec![Candidate {
-            key: key_at(at, 2),
-            distance: 1.0,
-        }];
-        let mut streamer = VoxelStreamer::default();
-        streamer.plan(at, &near);
-        assert!(streamer.crossfades.is_empty());
-        streamer.plan(at, &coarse);
-        assert_eq!(streamer.crossfades.len(), 1);
-        assert_eq!(streamer.crossfades[0].outgoing, key_at(at, 0));
-        assert_eq!(streamer.crossfades[0].incoming, vec![key_at(at, 2)]);
-        let slot = streamer.pool.slot_of(key_at(at, 2)).expect("a held slot");
-        streamer.note_index_count(key_at(at, 2), slot, 12);
-        assert_eq!(streamer.fade_for(key_at(at, 0)), Some(1.0));
-        assert_eq!(
-            streamer.fade_for(key_at(at, 2)),
-            Some(1.0),
-            "the coarser block is always drawn opaque"
-        );
-        streamer.advance(CROSSFADE_SECONDS * 0.5);
-        assert!((streamer.fade_for(key_at(at, 0)).unwrap() - 0.5).abs() < 0.01);
-        assert_eq!(streamer.fade_for(key_at(at, 2)), Some(1.0));
-        streamer.advance(CROSSFADE_SECONDS);
-        assert!(streamer.crossfades.is_empty());
-        assert_eq!(streamer.fade_for(key_at(at, 0)), None);
-    }
-
-    #[test]
-    fn an_approaching_viewer_fades_the_finer_block_in_over_the_coarse_one() {
-        let at = Vec3::new(80.0, 0.0, 80.0);
-        let coarse = vec![Candidate {
-            key: key_at(at, 2),
-            distance: 1.0,
-        }];
-        let near = vec![Candidate {
-            key: key_at(at, 0),
-            distance: 1.0,
-        }];
-        let mut streamer = VoxelStreamer::default();
-        streamer.plan(at, &coarse);
-        streamer.plan(at, &near);
-        assert_eq!(streamer.crossfades.len(), 1);
-        assert_eq!(streamer.crossfades[0].outgoing, key_at(at, 2));
-        assert_eq!(streamer.fade_for(key_at(at, 2)), Some(1.0));
-        assert_eq!(streamer.fade_for(key_at(at, 0)), Some(0.0));
-        let slot = streamer.pool.slot_of(key_at(at, 0)).expect("a held slot");
-        streamer.note_index_count(key_at(at, 0), slot, 12);
-        streamer.advance(CROSSFADE_SECONDS * 0.5);
-        assert!((streamer.fade_for(key_at(at, 0)).unwrap() - 0.5).abs() < 0.01);
-        assert_eq!(streamer.fade_for(key_at(at, 2)), Some(1.0));
-        streamer.advance(CROSSFADE_SECONDS);
-        assert_eq!(streamer.fade_for(key_at(at, 0)), None);
-    }
-
-    #[test]
-    fn a_reversed_crossfade_supersedes_the_one_it_reverses() {
-        let at = Vec3::new(80.0, 0.0, 80.0);
-        let near = vec![Candidate {
-            key: key_at(at, 0),
-            distance: 1.0,
-        }];
-        let coarse = vec![Candidate {
-            key: key_at(at, 2),
-            distance: 1.0,
-        }];
-        let mut streamer = VoxelStreamer::default();
-        streamer.plan(at, &near);
-        streamer.plan(at, &coarse);
-        assert_eq!(streamer.crossfades.len(), 1);
-        let slot = streamer.pool.slot_of(key_at(at, 2)).expect("a held slot");
-        streamer.note_index_count(key_at(at, 2), slot, 12);
-        streamer.advance(CROSSFADE_SECONDS * 0.5);
-        streamer.plan(at, &near);
-        assert_eq!(
-            streamer.crossfades.len(),
-            1,
-            "a reversal must supersede the fade it reverses, not stack beside it"
-        );
-        assert_eq!(streamer.crossfades[0].outgoing, key_at(at, 2));
-        assert_eq!(streamer.crossfades[0].incoming, vec![key_at(at, 0)]);
-        assert!(
-            (streamer.fade_for(key_at(at, 0)).unwrap() - 0.5).abs() < 0.01,
-            "the returning block continues from the alpha it left at"
-        );
-    }
-
-    #[test]
-    fn a_newly_arrived_block_without_a_partner_fades_in() {
-        let at = Vec3::new(80.0, 0.0, 80.0);
-        let coarse = vec![Candidate {
-            key: key_at(at, 2),
-            distance: 1.0,
-        }];
-        let mut streamer = VoxelStreamer::default();
-        streamer.plan(at, &coarse);
-        assert_eq!(streamer.fade_for(key_at(at, 2)), Some(0.0));
-        let slot = streamer.pool.slot_of(key_at(at, 2)).expect("a held slot");
-        streamer.note_index_count(key_at(at, 2), slot, 12);
-        streamer.advance(CROSSFADE_SECONDS * 0.5);
-        assert!((streamer.fade_for(key_at(at, 2)).unwrap() - 0.5).abs() < 0.01);
-        streamer.advance(CROSSFADE_SECONDS);
-        assert_eq!(streamer.fade_for(key_at(at, 2)), None);
-    }
-
-    #[test]
-    fn the_outgoing_block_survives_until_its_replacement_has_faded_in() {
-        let at = Vec3::new(80.0, 0.0, 80.0);
-        let near = vec![Candidate {
-            key: key_at(at, 0),
-            distance: 1.0,
-        }];
-        let coarse = vec![Candidate {
-            key: key_at(at, 2),
-            distance: 1.0,
-        }];
-        let mut streamer = VoxelStreamer::default();
-        streamer.plan(at, &near);
-        streamer.plan(at, &coarse);
-        assert!(streamer.pool.slot_of(key_at(at, 0)).is_some());
-        assert_eq!(streamer.fade_for(key_at(at, 2)), Some(1.0));
-        assert_eq!(streamer.fade_for(key_at(at, 0)), Some(1.0));
-        streamer.advance(CROSSFADE_SECONDS);
-        assert_eq!(
-            streamer.fade_for(key_at(at, 0)),
-            Some(1.0),
-            "the fade waits while the replacement has no triangles"
-        );
-        let slot = streamer.pool.slot_of(key_at(at, 2)).expect("a held slot");
-        streamer.note_index_count(key_at(at, 2), slot, 12);
-        streamer.advance(CROSSFADE_SECONDS);
-        streamer.plan(at, &coarse);
-        assert!(streamer.crossfades.is_empty());
-        assert_eq!(streamer.desired, vec![key_at(at, 2)]);
-    }
-
-    #[test]
     fn a_wanted_block_gets_an_entity_once_it_has_triangles() {
-        let blocks = candidates_around(
-            Vec3::ZERO,
-            &sampler_with(1.0),
-            &flat_ground,
-            &always_visible,
-            3,
-        );
+        let blocks = band(3);
         let mut streamer = VoxelStreamer::default();
         streamer.plan(Vec3::ZERO, &blocks);
         let slot = streamer.pool.slot_of(blocks[0].key).expect("a held slot");
         streamer.note_index_count(blocks[0].key, slot, 12);
-        let rig = VoxelDrawRig {
-            mesh: Handle::default(),
-            shared: VoxelMaterialExt::default(),
-            materials: vec![None; MAX_POOL_BLOCKS as usize],
-            draws: vec![None; MAX_POOL_BLOCKS as usize],
-        };
         let mut app = App::new();
         app.add_plugins(AssetPlugin::default())
             .insert_resource(streamer)
-            .insert_resource(rig)
+            .insert_resource(rig())
             .insert_resource(GeologyViewer::default())
             .init_asset::<VoxelMaterial>()
             .init_resource::<VoxelOcclusionView>();
@@ -1571,38 +715,65 @@ mod tests {
         let world = app.world();
         let rig = world.resource::<VoxelDrawRig>();
         assert_eq!(rig.draws.iter().filter(|draw| draw.is_some()).count(), blocks.len());
-        assert_eq!(
-            rig.materials.iter().filter(|material| material.is_some()).count(),
-            blocks.len()
-        );
         let visible = world
             .iter_entities()
             .filter(|entity| entity.get::<Visibility>() == Some(&Visibility::Visible))
             .count();
         assert_eq!(visible, 1);
+        assert!(
+            world
+                .iter_entities()
+                .filter(|entity| entity.get::<MeshMaterial3d<VoxelMaterial>>().is_some())
+                .all(|entity| entity.get::<Aabb>().is_some_and(|aabb| aabb
+                    .half_extents
+                    == Vec3A::splat(BLOCK_METRES * 0.5))),
+            "every block entity must carry the real block-sized Aabb"
+        );
+    }
+
+    #[test]
+    fn block_entities_are_frustum_cullable() {
+        let blocks = band(2);
+        let mut streamer = VoxelStreamer::default();
+        streamer.plan(Vec3::ZERO, &blocks);
+        for key in &streamer.desired.clone() {
+            let slot = streamer.pool.slot_of(*key).expect("a held slot");
+            streamer.pool.record_index_count(slot, 12);
+        }
+        let mut app = App::new();
+        app.add_plugins(AssetPlugin::default())
+            .insert_resource(streamer)
+            .insert_resource(rig())
+            .insert_resource(GeologyViewer::default())
+            .init_asset::<VoxelMaterial>()
+            .init_resource::<VoxelOcclusionView>();
+        let sync = app.world_mut().register_system(sync_voxel_blocks);
+        app.world_mut().run_system(sync).unwrap();
+        for entity in app
+            .world()
+            .iter_entities()
+            .filter(|entity| entity.get::<MeshMaterial3d<VoxelMaterial>>().is_some())
+        {
+            assert!(
+                entity.get::<NoFrustumCulling>().is_none(),
+                "streaming must not exempt blocks from culling; the Aabb does the work"
+            );
+            assert!(
+                entity.get::<NoAutoAabb>().is_none(),
+                "the dummy mesh has no positions, so nothing overwrites the manual Aabb"
+            );
+        }
     }
 
     #[test]
     fn a_block_entity_stands_at_the_centre_of_its_own_block() {
-        let blocks = candidates_around(
-            Vec3::ZERO,
-            &sampler_with(1.0),
-            &flat_ground,
-            &always_visible,
-            3,
-        );
+        let blocks = band(3);
         let mut streamer = VoxelStreamer::default();
         streamer.plan(Vec3::ZERO, &blocks);
-        let rig = VoxelDrawRig {
-            mesh: Handle::default(),
-            shared: VoxelMaterialExt::default(),
-            materials: vec![None; MAX_POOL_BLOCKS as usize],
-            draws: vec![None; MAX_POOL_BLOCKS as usize],
-        };
         let mut app = App::new();
         app.add_plugins(AssetPlugin::default())
             .insert_resource(streamer)
-            .insert_resource(rig)
+            .insert_resource(rig())
             .insert_resource(GeologyViewer::default())
             .init_asset::<VoxelMaterial>()
             .init_resource::<VoxelOcclusionView>();
@@ -1626,55 +797,56 @@ mod tests {
     }
 
     #[test]
-    fn a_slot_keeps_one_material_for_whatever_block_it_holds() {
+    fn the_shared_material_follows_the_viewer_and_stays_opaque() {
+        let blocks = band(2);
+        let mut streamer = VoxelStreamer::default();
+        streamer.plan(Vec3::ZERO, &blocks);
         let mut app = App::new();
         app.add_plugins(AssetPlugin::default())
             .init_asset::<VoxelMaterial>()
+            .insert_resource(GeologyViewer {
+                position: Vec3::new(10.0, 2.0, -3.0),
+            })
             .init_resource::<VoxelOcclusionView>();
-        let mut rig = VoxelDrawRig {
-            mesh: Handle::default(),
-            shared: VoxelMaterialExt::default(),
-            materials: vec![None; 2],
-            draws: vec![None; 2],
-        };
-        let (first, again, other) = {
-            let mut materials = app.world_mut().resource_mut::<Assets<VoxelMaterial>>();
-            (
-                rig.material(0, &mut materials),
-                rig.material(0, &mut materials),
-                rig.material(1, &mut materials),
-            )
-        };
-        assert_eq!(first, again);
-        assert_ne!(first, other);
-        assert_eq!(app.world().resource::<Assets<VoxelMaterial>>().len(), 2);
+        let material = app
+            .world_mut()
+            .resource_mut::<Assets<VoxelMaterial>>()
+            .add(VoxelMaterial {
+                base: StandardMaterial::default(),
+                extension: VoxelMaterialExt::default(),
+            });
+        app.insert_resource(streamer).insert_resource(rig_holding(material));
+        let sync = app.world_mut().register_system(sync_voxel_blocks);
+        app.world_mut().run_system(sync).unwrap();
+        let materials = app.world().resource::<Assets<VoxelMaterial>>();
+        let materials: Vec<_> = materials.iter().collect();
+        assert_eq!(materials.len(), 1, "one material is shared by every block");
+        let (_, material) = materials[0];
+        assert_eq!(
+            material.extension.params.viewer_position_and_pad,
+            Vec4::new(10.0, 2.0, -3.0, 0.0)
+        );
+        assert!(
+            materials
+                .iter()
+                .all(|(_, material)| material.base.alpha_mode == AlphaMode::Opaque),
+            "fading must dither in the opaque pass, never blend"
+        );
     }
 
     #[test]
     fn a_block_that_leaves_the_view_loses_its_entity() {
-        let blocks = candidates_around(
-            Vec3::ZERO,
-            &sampler_with(1.0),
-            &flat_ground,
-            &always_visible,
-            3,
-        );
+        let blocks = band(3);
         let mut streamer = VoxelStreamer::default();
         streamer.plan(Vec3::ZERO, &blocks);
         for key in &streamer.desired.clone() {
             let slot = streamer.pool.slot_of(*key).expect("a held slot");
             streamer.pool.record_index_count(slot, 12);
         }
-        let rig = VoxelDrawRig {
-            mesh: Handle::default(),
-            shared: VoxelMaterialExt::default(),
-            materials: vec![None; MAX_POOL_BLOCKS as usize],
-            draws: vec![None; MAX_POOL_BLOCKS as usize],
-        };
         let mut app = App::new();
         app.add_plugins(AssetPlugin::default())
             .insert_resource(streamer)
-            .insert_resource(rig)
+            .insert_resource(rig())
             .insert_resource(GeologyViewer::default())
             .init_asset::<VoxelMaterial>()
             .init_resource::<VoxelOcclusionView>();
@@ -1696,43 +868,5 @@ mod tests {
             }]);
         app.world_mut().run_system(sync).unwrap();
         assert_eq!(entities(&app), 1);
-    }
-
-    #[test]
-    fn a_parent_covers_its_children_but_not_its_neighbours() {
-        let at = Vec3::new(8.0, 8.0, 8.0);
-        let parent = key_at(at, 2);
-        let child = key_at(at, 0);
-        let sibling = key_at(at + Vec3::new(block_metres(2), 0.0, 0.0), 2);
-        assert!(covers(parent, child));
-        assert!(covers(child, parent));
-        assert!(!covers(parent, sibling));
-    }
-
-    #[test]
-    fn a_child_cell_halves_its_parent_and_tiles_it_exactly() {
-        let parent = key_at(Vec3::new(33.0, 12.0, -7.0), 2);
-        let children = child_cells(parent);
-        assert_eq!(children.len(), 8);
-        let parent_origin = key_origin(parent);
-        let half = block_metres(1);
-        for child in &children {
-            assert_eq!(child.lod, 1);
-            assert!(covers(parent, *child));
-            let origin = key_origin(*child);
-            let octant = [
-                (origin.x - parent_origin.x) / half,
-                (origin.y - parent_origin.y) / half,
-                (origin.z - parent_origin.z) / half,
-            ];
-            for offset in octant {
-                assert!(offset == 0.0 || offset == 1.0, "child sits in a parent octant");
-            }
-        }
-        for (index, left) in children.iter().enumerate() {
-            for right in &children[index + 1..] {
-                assert!(!covers(*left, *right), "siblings must not overlap");
-            }
-        }
     }
 }

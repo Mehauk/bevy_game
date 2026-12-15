@@ -1,209 +1,286 @@
-# Refactor: water-rework-5 audit fixes (Dec 2026)
+# Refactor: world-geology-6 — pure 3D underwater geology (Dec 2026)
 
 Original instruction, preserved verbatim:
 
-> complete water-rework-5.md
+> complete world geology 6 no subagents
 >
-> (the ticket is `tickets/incomplete/water-rework-5.md`, an audit of `subcrates/world_water`:
-> 14 concrete bugs/pipeline defects in three parts — underwater & air-water transition, water
-> surface & multi-body rendering, wakes/shallow water/Virtual Texturing — plus 15
-> "highest-impact improvements" toward a Three.js-WebGPU/GTA-style showcase)
+> (the ticket is `tickets/incomplete/world-geology-6.md`: three parts — (1) why the world looks
+> wrong: 3D density shackled to a 2D Skyrim heightmap (`ControlSampler::is_volumetric`,
+> `density_above_surface`, the `density_terrace_cut` sawtooth, asymmetric `relief` division,
+> buried floor, suppressed caves; green grass + climate-LUT shading, broken triplanar normal
+> math, triple-stacked normal noise; clipmap/voxel mismatch, LOD cracks, over-blurred normals,
+> 32-ray heavy AO, panning pops, 768 per-slot materials); (2) a removal table (beach, wet,
+> blueprint/surface, material_viewer, clipmap, world regions/control_map, climate/rock/surface
+> bake, SeaOfGhosts/SkyDome, foreign_ao/AoBoulder, with collision_pass/F7 an open decision);
+> (3) a five-phase plan: prune → pure 3D GPU Gems 3 density (`GeologyConfig`/`GeologyParams`,
+> rewritten `density.wesl` with smooth terraces + hard floor + unclipped caves) → crisp normals
+> + fast AO + uniform-chunk crack-free streaming with one shared material → `geology_shade.wesl`
+> + clean `triplanar.wesl` → scene/viewer/tests, ending with `cargo test` and
+> `cargo test --test voxel_draw -- --ignored`.)
 
 ## Ground rules checked before planning
 
 - No comments in code; no `.md` edits except this file and the ticket move (CLAUDE.md + standing
-  refactor workflow).
-- `subcrate_isolation`: `world_water` may use `crates/*` only; the root game consumes it via
-  `src/integration/`. Shader changes affect **both** the root game and the standalone demo
-  (`subcrates/world_water/src/main.rs`).
-- The Lua/command surface is a contract; no command renames planned or landed.
-- `tests/shader_validate.rs` (wesl+naga) must stay green; WESL errors surface only at runtime.
-- Mirror tests pin shader source substrings and must move in lockstep with the shaders:
-  `the_meniscus_band_matches_the_shader_transition` (pins `settings.meniscus_thickness * 0.1`),
-  `the_shaders_mirror_the_grid_algebra` (pins the SWE flux/wind/advection algebra strings),
-  `the_wake_shader_mirrors_the_trail_layout` (struct/array constants only).
-- Importing a module that declares a `@group(MATERIAL_BIND_GROUP)` uniform into the post-process
-  shader would emit a binding the post-process pipeline never provides — shared helpers must
-  live in uniform-free modules (precedents: `swell_types.wesl`, `optics_types.wesl`).
-- The audit describes current HEAD (written after the rework-4 fixes); each claim was
-  re-verified against the code before being fixed.
+  refactor workflow). Work inline — no subagents (memory `no-subagents`). Commit straight to
+  `master` (memory `no-branching-without-explicit-instruction`).
+- The worker shares `target/`: build the bin manually, never run GPU tests concurrently with the
+  worker; Windows locks a running exe — shut it down before rebuilding.
+- WESL errors surface only at runtime (or via `tests/shader_validate.rs`); `cargo build` stays
+  green through shader breakage. Mirror tests pin shader source strings via `wesl_probe` and
+  must move in lockstep with every shader edit.
+- `DrawVoxelIndirect` registers only in Opaque3d/Transparent3d → `enable_shadows() -> false`
+  stays required on `VoxelMaterialExt` (ticket Phase 4.3 concedes this).
+- Uncommitted concurrent-worker changes in `crates/bevy_shader_kit/` and `subcrates/world_water/`
+  are untouched; work is confined to `subcrates/world-geology` (+ `refactor.md`, ticket move).
 
-## Scope decision
+## Decisions on the ticket's open questions
 
-The audit's Part 2 asks for showcase features that each need render passes or RenderApp compute
-the crate does not have (SSR, planar reflection targets, god-ray raymarch against a shadow map,
-GPU particle passes, `SurfaceWaveField`/SWE/foam GPU compute wiring). Those were the rework-4
-"next iteration" and stay deferred, listed with reasons at the end. **This session fixes every
-confirmed bug in Part 1 (claims 1–14), lands the projected-caustics improvement (Part 2 A.1)
-and the cheap halves of A.3/B.7, and records the rest.** Every CPU↔GPU mirror (SWE algebra,
-coast phase, meniscus band) was kept or extended, never broken silently.
+1. **Keep `collision_pass.rs` / F7** (the ticket's open decision). It is the geology surface-query
+   API the viewer's ground probes use; it gets stripped of control/height/flat-spot bindings
+   rather than deleted.
+2. **Uniform chunks** (the ticket's recommended option): one chunk tier — 1.0 m voxels, 32 m
+   blocks (32³ voxels, the old LOD-1 tier, already proven at this size). Vertical band
+   `[hard_floor_y − 16, ceiling_y + 16]` = `[−64, +56]` → 4 layers of 32 m; 768 pool slots →
+   ~192 blocks/layer → ~224 m horizontal radius at full detail, zero LOD seams.
+   Crossfade and per-block arrival dither are **deleted** (they existed for LOD swaps); the
+   horizon fade moves into the shader from world position on the single shared material, which
+   hides frontier pop-in.
+3. **No `GeologyPalette` uniform** — the palette is shader constants. The ticket calls it
+   "optional"; a uniform buys nothing while the palette is fixed.
+4. **Caves are not gated near the floor** — `hard_floor_weight` (40) exceeds `cave_strength`
+   (26), so the carve can never punch through the seabed; the ticket marks the gate optional.
+5. **Terraces via a cosine, not `smoothstep(fract)`**: `cut = strength · step · (0.5 −
+   0.5·cos(2π·y/step))` is C∞ across every step boundary (a `smoothstep`-on-`fract` plateau is
+   only C1 and still needs a plateau-width parameter).
 
 ## Plan
 
-### A. Underwater & air-water transition (claims 1–4, improvement A.1/A.3)
+### Phase 1 — Prune (ticket §2, Phase 1)
 
-1. **Pass-enable threshold** (`main.rs drive_underwater_post`): keep the pass enabled while the
-   near plane straddles the surface: `camera.y < surface + near_half_height + meniscus_thickness`,
-   where `near_half_height = near · tan(fov/2)` comes from the `Projection` component (bevy 0.20
-   keeps `Projection` separate from `Camera`).
-2. **Meniscus band** (`underwater.wesl`): crisp band of half-width `meniscus_thickness · 0.1`
-   (the string the mirror test pins) instead of a full-thickness fog band; vertical UV pinch
-   toward the waterline solved from a near-plane probe; tint modulated by the surface sun glint
-   instead of the flat `meniscus_color`.
-3. **Distortion masking** (`underwater.wesl`): clamp the distorted UV into a half-pixel inset of
-   `view.viewport.zw`; sample scene depth **and** world position at the offset pixel so
-   silhouettes stop haling; re-check submersion at the offset ray before the early-out.
-4. **Crossing solver** (`underwater.wesl`): the legacy Gerstner branch keeps its last positive
-   iterate (damped fixed point, relax 0.5) instead of collapsing to `NO_CROSSING` when an
-   iterate momentarily goes ≤ 0; the FFT branch intersects the **clamped**-slope plane, matching
-   `surface_height`.
-5. **Projected caustics + dispersion** (`underwater.wesl`, new `caustics_core.wesl`):
-   reconstruct the seabed/hit world position from depth, project the caustic pattern up along
-   `-sun_direction` onto it, per-channel projection offsets for RGB dispersion, Beer-Lambert
-   falloff with depth below the surface. The pattern function moved to a uniform-free
-   `caustics_core.wesl` so both the material shader and the post-process can import it.
+Delete: `src/beach.rs` + `src/shaders/beach/`, `src/wet.rs` + `src/shaders/wet/`,
+`src/blueprint.rs`, `src/surface.rs`, `src/shaders/terrain/`, `src/shaders/surface/`,
+`tests/blueprint_composition.rs`, `src/material_viewer/`, `tests/material_viewer.rs`,
+`tests/goldens/` (material-viewer goldens only), `png` dev-dep, `src/clipmap/`,
+`src/shaders/clipmap/`, `src/streaming/clipmap.rs`, `src/streaming/coverage.rs`,
+`src/world/regions.rs`, `src/world/control_map.rs`, `src/shading/climate.rs`,
+`src/shaders/shading/climate_lut.wesl`, `src/shading/surface_bake.rs`, `src/shading/rock.rs`,
+`src/shaders/shading/rock_detail.wesl`, `src/shaders/shading/terrain_shade.wesl` (replaced by
+`geology_shade.wesl`), `src/marching_cubes/foreign_ao.rs`, `src/shaders/voxel/foreign_ao.wesl`.
+Trim `src/shading/mod.rs`, `src/streaming/mod.rs` (coverage/clipmap systems),
+`src/marching_cubes/mod.rs` (foreign_ao + shader_sync strings), `src/wesl_probe.rs` (drop
+CLIPMAP_*/TERRAIN_SHADE/ROCK_DETAIL/CLIMATE_LUT/FOREIGN_AO, add GEOLOGY_SHADE), `Cargo.toml`.
+`build.rs` regenerates `generated_shaders.rs` from the shader tree automatically.
 
-### B. Water surface & multi-body rendering (claims 5–10)
+### Phase 2 — Pure 3D density (ticket Phase 2)
 
-6. **`edge_fade`** (`water.wesl`): shoreline feather uses `geo_depth` (terrain) only; `ctx.depth`
-   stays on Beer-Lambert absorption, in-scatter and contact foam, so boat/rock waterlines keep
-   their foam and dye.
-7. **Reverse-Z linearisation** (`prepass.rs`, `water_prepass.wesl`): `near·far / (near +
-   ndc·(far−near))` (bevy is reverse-Z; the old formula swapped near and far).
-8. **Inland bodies** (`main.rs`): `CALM_INLAND_WAVES` (`gerstner = fft = 0`, gentle fbm only) on
-   lakes/river, matching the CPU `water_query` calmness; ripples and wakes
-   now **pass through** from the sea twin (they are world-space sets, safe inland);
-   `apply_body_material` zeroes `specular_transmission` when it switches a body to
-   `AlphaMode::Blend` (blend + transmission previously cancelled transmission to zero).
-9. **Rest-XZ sampling** (`water_vertex.wesl` → `water.wesl`): `out.uv = swell_rest`, so
-   `fft_surface(in.uv)` samples derivatives at the rest coordinate; whitecaps pin to crests.
-10. **Sun calibration & detail fade** (`ocean/mod.rs`, `optics.wesl`, `detail.wesl`):
-    `SUN_RADIANCE_PER_LUX = 1/AMBIENT_DAYLIGHT` (was 3×), `min(sun_illuminance, 1)` at every
-    analytical glow/in-scatter use, and `detail_slope` octaves fade out by view distance.
-11. **FFT amplitude & Nyquist** (`gpu_fft.rs`, `fft_synth.wesl`): `sqrt(0.125)·dk·N²` amplitude
-    shared with the CPU bake; Nyquist rows/columns zeroed so spatial derivatives stay Hermitian.
-12. **LBM Zou-He outflow** (`lbm_bake.rs`, `lbm_swe.wesl`): `ux/c` (dimensionless) and the `c·(…)`
-    numerator, CPU and GPU in lockstep.
-13. **VT LOD1** (`bodies/vt.rs`): `remove` clears the whole 2×2 LOD0 block a LOD1 entry owns;
-    `VT_LOD1_METRES_PER_PIXEL = 2.0` with the stray `.sqrt()` removed.
+- `src/world/mod.rs`: `SkyrimWorldConfig` → `GeologyConfig` holding `GeologyParams`
+  (`#[derive(ShaderType, Reflect)]`, 64 B: seed, surface_level, hard_floor_y,
+  hard_floor_weight | ceiling_y, ceiling_fade, warp_freq, warp_strength | detail_amplitude,
+  terrace_step, terrace_strength, cave_freq | cave_threshold, cave_strength, pad×2).
+  Defaults: seed 1337, surface_level 0, hard_floor_y −48, hard_floor_weight 40, ceiling_y 40,
+  ceiling_fade 24, warp_freq 0.008, warp_strength 26, detail_amplitude 30, terrace_step 14,
+  terrace_strength 0.125 (≈ old ±1.75 m cut), cave_freq 0.025, cave_threshold 0.2,
+  cave_strength 26. Skyrim constants (CELL_SIZE/WORLD_SIZE/elevations/CONTROL_RESOLUTION/
+  CLIPMAP_*/flat spots) go; voxel grid constants stay in `marching_cubes/constants.rs`.
+- `density.wesl` rewrite (no control/height/fields/flat spots/relief/`density_above_surface`):
+  `density_warp` (two rotated bands × warp_strength), `density_detail` (band-limited 9-octave
+  FBM via the kit ladder, per-octave Nyquist gain vs voxel size), `density_terraces` (cosine,
+  C∞), `density_cave_carve` (`ridged_3d` on warped coords × cave_strength, threshold via
+  smoothstep), `density_ceiling_fade` (`1 − smoothstep(ceiling_y, ceiling_y+ceiling_fade, y)`
+  applied to detail + terraces), hard floor `saturate((hard_floor_y − y)·0.25)·weight`.
+  `density_full(v0..3, ws, voxel_size, params)`; `density_light` = 3-octave detail for far AO.
+- `mc_types.wesl`: `DensityParams` → `GeologyParams` (mirror of the Rust struct), drop
+  `DensityFields`; `FlatSpotZone` (in `density.wesl`) deleted. `build_densities.wesl` bindings:
+  0–3 volumes, 4 density_out, 5 block, 6 params. `density_pass.rs` layout/`BuildUniforms`/
+  `DensityInputs` follow; `DensityFields`/`FlatSpotArray` deleted.
+- `collision.wesl`/`collision_pass.wesl`: strip control/height/flat_spots;
+  `DensityProbe{params, step, pad}` (80 B); bindings 0–3 volumes, 4 probe, 5 requests, 6 replies.
+- CPU mirror `marching_cubes/density.rs` rewritten to the new field (same constants/functions,
+  mirror tests rewritten); `types.rs` `DensityParams`→`GeologyParams` + struct_fields test.
 
-### C. Wakes, shallow water, coastlines (claims 11–13)
+### Phase 3 — Normals, AO, uniform-chunk streaming (ticket Phase 3)
 
-14. **Curved-wake seams** (`wake.wesl`): track the two nearest polyline segments and blend
-    `track/along/side/age/pace` across the Voronoi bisector (`WAKE_JOIN_BLEND`), so Kelvin arms
-    stop tearing on bends.
-15. **Bow ripples** (`main.rs`): `trail_bow_ripples` stamps at the bow (`BOW_OFFSET`, local +Z
-    per the `hull_probes` convention), not the hull centre.
-16. **SWE mass creation** (`swe_height.wesl`, `swe.rs`): face-local CFL flux cap
-    `|F| ≤ h_up · texel/dt` on the upwind flux — both cells sharing a face compute the identical
-    capped expression, so the scheme stays conservative (a per-cell total-outflux cap, as the
-    ticket suggested, is **not** face-consistent and would itself create mass; recorded as a
-    deviation).
-17. **SWE friction, CFL clamp, CPU advection** (`swe_velocity.wesl`, `swe.rs`): implicit bed
-    friction `u · h/(h + dt·SWE_BED_FRICTION)` and a `SWE_CFL_NUMBER·texel/dt` speed clamp in the
-    GPU pass; the CPU `swe_step`/`swe_step_with_particles` gained the semi-Lagrangian staggered
-    advection it was missing (`swe_advect_velocity`, mirroring `swe_advect`'s sample offsets),
-    plus the same friction and clamp.
-18. **Coast slope clamp** (`coast.wesl`, `water.wesl`, `ocean/mod.rs`): the shore-coordinate
-    divisor and `coast_feather` slope factor clamp to `[0.08, 1.0]` (`COAST_SLOPE_CEILING`), so
-    cliffs stop multiplying feather depth into a metres-deep halo; the CPU `coast_phase_at`
-    mirrors the clamp so buoyancy phase matches the shader.
+- `mc_vertices.wesl`: `NORMAL_STEP_METRES 1.0` → `NORMAL_STEP_VOXELS 0.5` (gradient at ±0.5
+  voxels); bindings 0 density, 1 requests, 2 vertices, 3 block, 4 counters, 5–8 volumes,
+  9 params. `extract_pass.rs` vertices_layout renumbered; far-field binding test deleted.
+- `ao.wesl` + `ao.rs`: no relief/control/height/flat spots;
+  `sample_blockage(d) = saturate(1.0 + d / AO_SOFT_METRES)`; AO_NEAR_SAMPLES 16→14 (inside the
+  6-voxel margin), AO_FAR_SAMPLES 5→3 `density_light` taps; mirror tests updated.
+- `marching_cubes/constants.rs`: single tier — VOXEL_METRES 1.0, BLOCK_METRES 32 (old
+  LOD_VOXEL_METRES/LOD_BLOCK_METRES/VOXEL_LOD_SCALES arrays collapse; tests follow).
+  `BASE_VOXEL_METRES` 0.5→1.0 (render.rs ladder test follows).
+- `streaming/voxel.rs` rewrite: `ControlSampler`, `HeightBounds`, `SurfaceBand`, `split_cell`,
+  LOD bands, `Crossfade`, `Arrival`, frustum-filtered `desired` all deleted. Candidates: 3D box
+  of blocks around the viewer covering the vertical band, sorted by distance (view alignment
+  tie-break for build priority), capped at the pool (MAX_DESIRED_BLOCKS 768). Entities spawn with
+  a real `Aabb(key_aabb)`; `NoFrustumCulling`/`NoAutoAabb` removed (Bevy culls cleanly; entities
+  persist across pans). One shared `VoxelMaterial`: `VoxelDrawRig.materials` → one handle;
+  per-frame update writes viewer position; `VoxelRenderParams` shrinks to
+  `{viewer_position_and_pad, occlusion_view}`; horizon dither fade computed in-shader from
+  `length(world.xz − viewer.xz)` (constants VOXEL_HORIZON_FADE_INNER 160 / OUTER 210).
+  `VoxelDensitySource` → `{noise: [Handle<Image>;4], params}`.
 
-### D. Deferred (considered and rejected / deferred, with reasons)
+### Phase 4 — Geology shading (ticket Phase 4)
 
-- **SSR / planar reflections / Snell's-window SSR / dynamic sky sync** (A.4, B.6): need a
-  prepass depth+colour history or a second render target; `sky_reflection` stays analytical.
-- **God-ray raymarch** (A.2): needs shadow-map sampling in the post-process; the current
-  anisotropic in-scatter shaft term stays.
-- **Lens droplets/wetness** (A.3 second half): a 2-second post-surface droplet pass — new pass,
-  new state; the crisp meniscus + pinch landed instead.
-- **Marine snow / bubbles** (A.5), **bow spray particles** (C.11): instanced particle passes.
-- **`SurfaceWaveField` / GPU SWE / foam-sim RenderApp compute wiring** (C.10, D.13): unchanged
-  from the rework-4 deferral — one slice at a time with headless `wgpu` dispatch tests.
-- **Hull cutout / waterline meniscus mask** (C.11), **wet-shore darkening** (D.14),
-  **shoreline SDF + bilinear terrain sampling** (D.12), **VT multi-body routing** (D.15):
-  each needs new baked fields or render targets; the slope clamp lands the cheap half of D.12.
-- **LEAN/Toksvig variance mapping** (B.7): the distance-fade alternative landed (claim 10);
-  full LEAN rides the GPU wiring.
-- **Wake per-vertex + per-fragment cost** (claim 11 perf note): left as is — `head.reach`
-  culls each head early, and the vertex evaluation is what makes the wake displace the mesh.
+- `triplanar.wesl`: keep `triplanar_weights_tight`, `triplanar_coords`, the three world-space
+  bump swizzles (`vec3(0,dh_y,dh_z)` etc.) and `triplanar_tangent_bump`; delete
+  `CliffProjection`/`triplanar_blend`/baked-mix and the `surface::detail` import. Mirror
+  `shading/triplanar.rs` follows (baked-mix mirror + tests deleted).
+- New `shaders/shading/geology_shade.wesl`: slope-driven sediment (`smoothstep(0.65,0.85,
+  normal.y + noise)`, pale sand/silt, roughness 0.85) vs rock (roughness 0.72); warped strata
+  `sin(ws.y·strata_freq + low-freq warp)` between sandstone/limestone and slate/basalt; one
+  micro-grain triplanar normal perturbation from volumes 0–3; `occlusion` passed through.
+- `voxel_render.wesl`: bindings 100 params, 101–104 noise volumes only; horizon fade +
+  `dither_keep`; `ao_light(in.color.r)` under `@if(VERTEX_COLORS)`; occlusion-view debug kept.
+  `render.rs`: `VoxelRenderParams` 2×vec4, `for_block` → `new(viewer)`, AsBindGroup bindings
+  trimmed, tests follow. `enable_shadows() -> false` stays (indirect draws unregistered for
+  shadow phases).
 
-## Log
+### Phase 5 — Scene, viewer, tests (ticket Phase 5)
 
-### Underwater (claims 1–4, A.1)
+- `main.rs`: SeaOfGhosts/SkyDome/keep_sky_centred/SKYBOX_HALF_EXTENT gone; muted charcoal-slate
+  `ClearColor`; FlyCamera at (0, 20, 40) looking at (0, 0, −40); directional + ambient light,
+  shadows off. `lib.rs`: `TerrainKitPlugin` = `register_geology_shaders` + `MarchingCubesPlugin`
+  + `StreamingPlugin`; `MacroWorld` → `GeologyWorld { config, volumes }`; startup inserts
+  `GeologyConfig`, `NoiseVolumes`, `VoxelDensitySource`.
+- `viewer/mod.rs`: F4 ClipmapDebugTint, F8 AoBoulder, teleport/region HUD gone; F7 ground
+  probes kept on the stripped collision API; HOT_LIBRARIES = density, ao, collision, triplanar,
+  geology_shade, voxel_render; F9 also overrides the six surviving entry shaders.
+- `tests/`: `shader_compile.rs` + `shader_validate.rs` rewritten for the surviving set;
+  `voxel_draw.rs` updated for the simplified `VoxelDensitySource`/`VoxelMaterialExt`.
+  Verify: `cargo test -p world-geology`, `cargo test --test voxel_draw -- --ignored`,
+  `cargo build -p world-geology --bin world-geology`, run under `BRP_EXTRAS_PORT=15710`,
+  screenshot-verify (fly above the seabed, into a cave, at a cliff face).
 
-- **Claim 1**: `drive_underwater_post` queries `(GlobalTransform, Option<&Projection>)`; the
-  half-height is `near · tan(fov/2)` for perspective cameras, 0 when absent (the test camera has
-  no `Projection`, so `diving_the_camera_under_the_sea_turns_on_the_post_process` still pins the
-  old behaviour at the surface itself).
-- **Claim 2**: band is now `1 − smoothstep(half_band·0.5, half_band·1.5, |submersion|)` with
-  `half_band = max(meniscus_thickness · 0.1, 1e-4)` (mirror string kept verbatim);
-  `meniscus_pinch` solves the waterline crossing of `uv.y` from a `UV_PROBE` near-plane probe and
-  is clamped to ±2% of screen height; the tint is `meniscus_color · (ambient + sun · glint)`.
-- **Claim 3**: `uv = clamp(in.uv + offset + pinch, inset, 1−inset)` with
-  `inset = 0.5/max(view.viewport.zw, 1)`; `wet`/`wet_ray`/`wet_sub`/`hit` all derive from the
-  offset `uv` (depth sampled at `in.position.xy + offset·viewport.zw`); the early-out re-checks
-  `wet_sub`. (`view.viewport` is a **vec4** in bevy 0.20 — `.zw` is the size; caught against the
-  bevy_shader_kit `VIEW_STUB` before running.)
-- **Claim 4**: legacy crossing = initial ray-plane hit (bail if ≤ 0) then 4 damped fixed-point
-  iterations that keep the last positive iterate; FFT crossing clamps the slope.
-- **A.1**: `projected_caustics` bails when the sun is below `up.y < 0.1`, projects
-  `hit.xz + up.xz·travel` with ±`CAUSTIC_DISPERSION·travel` RGB offsets, and scales by
-  `exp(−extinction·below)`. `caustics_core.wesl` (new, registered in `generated_shaders.rs`)
-  holds the parameterized pattern; `caustics.wesl` keeps its uniform + `caustic_pattern` wrapper
-  so the material layout mirror test is untouched.
+## Plan audit (before implementing)
 
-### Surface & bodies (claims 5–10, 12, 14)
+- Every ticket §2 row maps to a Phase 1 deletion; every §3 bullet maps to a phase step. The two
+  deliberate deviations (no palette uniform, ungated caves) and the two permitted drops
+  (crossfade/arrival, radial per-block fade) are recorded above.
+- Risk: WESL breakage is invisible to `cargo check` — `tests/shader_validate.rs` (wesl→naga) is
+  the gate before the GPU test; the F9 hot-reload loop is the loop for runtime shader errors.
+- Risk: the mirror-test surface is large (density.rs, ao.rs, types.rs, density_pass.rs,
+  extract_pass.rs, render.rs, collision_pass.rs, streaming/voxel.rs, marching_cubes/mod.rs,
+  shading/triplanar.rs, world/mod.rs, viewer/mod.rs, constants.rs). Each shader edit lands in the
+  same commit step as its mirror.
+- Risk: `streaming/voxel.rs` is the largest rewrite (~1700 lines with ~30 tests). The pool,
+  readback, build queue, and MC passes are reused unchanged apart from binding/param types;
+  `BlockKey.lod` stays (always 0) so `pool.rs`/`readback.rs` tests don't churn.
+- 24576 verts/block at 1 m/32 m was the old LOD-1 tier's exact configuration — the uniform tier
+  inherits its proven budget; MAX_DESIRED_BLOCKS rises 450→768 to fill the pool.
 
-- **Claims 5, 6, 7, 8, 9, 10, 12, 14** landed as planned (see Plan B/C items). Claim 9's
-  double-specular complaint was resolved by **calibration**, not by removing the additive
-  `sky_reflection` term: with `SUN_RADIANCE_PER_LUX = 1/AMBIENT_DAYLIGHT` and the `min(…, 1)`
-  clamps, the PBR specular and the analytical glow now share one unit-scale budget.
-- **Claim 7** added `inland_bodies_carry_no_ocean_swells_but_do_carry_ripples`: lakes/river
-  materials have `fft == gerstner == 0`, the ocean does not, and a sea material carrying a
-  `RippleSet`/`WakeSet` passes both through to body materials after `sync_body_surfaces`.
+## Findings
 
-### Wakes & shallow water (claims 11–13)
+### The defect behind most of §1: the kit's noise tiles are 16 cells wide
 
-- **Claim 11**: the nearest-segment loop now keeps `best`/`second` with their own
-  `track/along/side/age/pace`, and blends after the loop with
-  `join = 0.5 + 0.5·smoothstep(0, WAKE_JOIN_BLEND, √second − √best)` — pure nearest far from a
-  join, 50/50 on the bisector. `trail_bow_ripples` stamps at `transform.transform_point(BOW_OFFSET)`;
-  `a_sailing_hull_trails_a_ripple_every_few_metres` extended to pin the ripple origin's local
-  offset (`wave.origin.y ≈ BOW_OFFSET.z`).
-- **Claim 13 (mass creation)**: `swe_face_flux` caps face speed at `1/scale` (= texel/dt) before
-  multiplying by the upwind depth, in `swe_height.wesl` and both CPU integrate paths. New test
-  `a_fast_outflow_cannot_create_mass`: a 0.01 m film drained through a 1000 m/s face conserved
-  to 1e-6 (previously gained 16× its own volume). **Deviation**: the ticket suggested
-  `min(total_outflux, depth)` per cell; rejected because neighbours would then disagree about the
-  shared face flux — the face-local cap is the conservative choice, and the CFL clamp below keeps
-  single-cell multi-face over-drain out of reach in practice.
-- **Claim 13 (friction/CFL/advection)**: GPU `swe_advect` gained implicit bed friction
-  (`SWE_BED_FRICTION = 0.2` m/s) after the wind term and a `SWE_CFL_NUMBER = 0.5` speed clamp
-  before the store; CPU `swe.rs` gained `swe_advect_velocity` (semi-Lagrangian over the staggered
-  grid, mirroring `swe_sample_u/v` offsets exactly, double-buffered via a `next_velocity`
-  scratch), `swe_apply_bed_friction`, `swe_clamp_velocity`, wired into both step functions. New
-  test `wind_driven_films_stay_bounded`: a 2 mm film under a storm stress stays finite and far
-  below the CFL limit. The mirror test gained pins for the flux cap, friction and clamp strings.
-- **Claim 13 (coast)**: `COAST_SLOPE_CEILING = 1.0` added to `render/mod.rs` (exported),
-  `coast.wesl` (`shore_coord` divides by `min(rise, ceiling)` while `dphase` keeps the
-  unit-bounded `grad/rise`), `water.wesl` (`coast_feather` uses `clamp(slope, 0.08, 1.0)`), and
-  `ocean/mod.rs::coast_phase_at` (CPU parity). The blocky-swash half of the complaint needs the
-  bilinear terrain/SDF bake — deferred with D.12.
-- **Claim 13 (LAKE_SHORE) — audit false positive**: `LAKE_SHORE` (x ∈ [−140.6, −109.4]) sits on
-  the **+2.0** step (`half = cells(46) = 143.75`), not the −3.0 step; its spill height is 2.0,
-  above `sea_level + tide + max_crest_height` at the default sea state, so `open_coast` is false
-  and the ocean clipmap discards inside the lake. Pinned by the new
-  `the_ocean_yields_to_lake_shore` regression test rather than "fixed".
-- **Waterfall test retimed**: `a_waterfall_moves_water_over_the_step` ran 1200 steps against a
-  frictionless calibration; bed friction legitimately halves the crest transfer rate (a thin
-  film now stalls instead of being sucked over), so the run is 3600 steps and the fill threshold
-  50 (measured 57.4, still climbing toward the physical asymptote ~105). The momentum and volume
-  assertions are untouched.
+`bevy_shader_kit::noise3d::sample_noise_3d_exact(volume, p, ch)` scales its coordinate by
+`textureDimensions(volume).x`, and `NOISE_VOLUME_SIZE` is 16, so **one tile of a volume holds 16
+cells per axis**. `fbm_octave(v, p, f, ch)` samples at `p·f`, so a frequency `f` produces cells of
+`1/(16f)` metres, not `1/f`. Every frequency in the crate was written as if it were cells per
+metre, so the whole field was 16× too fine:
 
-### Green
+| term | config | intended feature | actual feature |
+| --- | --- | --- | --- |
+| `density_warp` low | `warp_freq 0.008` | 125 m | 7.8 m (±20 m displacement ⇒ slope 2.6) |
+| `density_warp` medium | `×4.4` | 28 m | 1.8 m |
+| `density_cave_carve` | `cave_freq 0.025` | 40 m caverns | 1.2–2.5 m veins, strength 26 |
+| `density_detail` octave 0 | `4.03` | 0.25 m | 1.6 cm |
+| `density_detail` octave 8 | `0.015` | 67 m | 4.2 m |
 
-- `cargo test -p world_water --lib` 391 passed, `--bins` 19 passed,
-  `--test shader_validate` 5 passed (all changed .wesl transpile + naga-validate),
-  `--test blueprint_composition` 4 passed, `--test hot_reload` 3 passed,
-  `cargo build --workspace` clean.
+At `detail_amplitude 30` the nine-octave sum therefore put ±30 m of relief on 1.6 cm … 4.2 m cells:
+the density field was close to white noise, which is exactly the white "cauliflower" the screenshots
+showed, why `gradient_normal` produced scrambled facets, and why the AO view was saturated (every
+downward ray hit something within 5 m). The ticket's own numbers (`detail_amplitude 24..36`,
+`warp_freq 0.008`, `cave_freq 0.025`) only work in cells-per-metre.
+
+Fix: every noise sample in `density.wesl` goes through `density_cell(volume, p, cells_per_metre,
+channel)`, and every one in `geology_shade.wesl` through `geology_cell`, each dividing by
+`DENSITY_CELLS_PER_TILE` / `GEOLOGY_CELLS_PER_TILE` (16, mirrored against
+`bevy_shader_kit::noise3d::NOISE_VOLUME_SIZE`). `ridged_3d` now takes a frequency instead of a
+pre-scaled coordinate. Mirror tests `every_noise_sample_goes_through_the_cell_size_conversion`
+(in both `marching_cubes/density.rs` and `shading/geology_shade.rs`) fail if a body samples the kit
+directly again, so the convention cannot silently regress.
+
+Consequences that fell out of the same root cause:
+
+- `detail_octave_gain` band-limits on `1.0 / frequency`, which is the octave's cell size only after
+  the conversion. Before it, the limit was 16× too generous and passed sub-voxel octaves at full
+  weight; the temporary `DETAIL_NYQUIST_NEAR/FAR 3/6` raised during diagnosis was reverted to
+  2/3 voxels, which is the honest Nyquist band for 1.0 m voxels.
+- The book ladder now spans 0.25 m … 67 m cells, i.e. it really is a landform+detail ladder.
+
+### Other defects found while implementing
+
+- `geology_surface_shade` used the raw noise sample as a coverage: `patch_noise ∈ [-1, 1]` biased
+  `sediment` toward stone and clamped half of the silt ramp to `GEOLOGY_SILT_DARK`. It is now
+  `0.5 + 0.5 * geology_cell(...)`, matching the mirror's `[0, 1]` contract
+  (`the_patch_mask_is_a_coverage_between_zero_and_one`).
+- WESL reserves `patch`; the parameter was renamed `patch_noise`. The error appears only at
+  transpile time, i.e. in `tests/shader_compile.rs` or at runtime, never at `cargo check`.
+- `Aabb::new` does not exist in bevy 0.20 — block entities use the `Aabb { center, half_extents }`
+  literal (and `tests/voxel_draw.rs` likewise).
+- `Visibility` carries `#[require(InheritedVisibility, ViewVisibility)]`, so the test rig only had
+  to insert `Visibility` plus the real `Aabb`; the earlier assertion that entities are cullable was
+  silently vacuous until a real `VoxelMaterial` was inserted into the rig.
+
+### Tuning the plan's numbers needed
+
+- `detail_amplitude 30 → 12`. The kit's ladder weights octaves ∝ frequency (H = 1), so every
+  octave contributes equal slope; the surviving band (4 m … 67 m cells at 1 m voxels) gives a mean
+  surface slope ≈ 0.039 × amplitude. At 30 that is 1.15 (49° — every face a cliff); at 12 it is
+  0.46 (25°), which reads as rock with structure at several scales.
+- Light: `DirectionalLight 12000 → 7000` lux, `GlobalAmbientLight 1500 → 700`. Measured on the
+  terrain band of a 1280×720 frame with `signalstats`: limited-range YAVG 156 → 131, YMAX 205 →
+  183. `Tonemapping::AcesFitted` compresses hard, so halving the light moves luma only ~25 points.
+- Palette darkened twice; final linear values silt `0.33/0.23`, stone `0.28/0.11`.
+- Grain: `1.2` cells/m (0.83 m cells), `eps 0.25 m`, `gain 0.5`. A central difference with `eps`
+  near the cell size attenuates by `sinc(2π·eps/cell)`, so the earlier `eps 1.0` on 2.9 m cells
+  measured only ~38 % of the true slope; the gain is set for a ~17° normal tilt after attenuation.
+- Diagnostics that mattered: F5 (occlusion view) separated geometry/AO mottling from lighting, and
+  `ffmpeg … signalstats YAVG` turned "too pale" into a number that could be moved deliberately.
+
+### Deviations from the ticket, restated with their outcome
+
+- `collision_pass.rs` / F7 kept (the ticket's open decision): it is the surface-query API the
+  viewer's ground probes and `keep_camera_above_ground` use, stripped to `DensityProbe{params,
+  step, pad}`.
+- Uniform chunks (1.0 m voxels, 32 m blocks) instead of skirts/Transvoxel: zero LOD seams, and the
+  768-slot pool covers ~224 m radius, inside the 210 m horizon fade, so nothing pops in visibly.
+- No `GeologyPalette` uniform; the palette is shader constants.
+- Caves are not gated near the hard floor: `hard_floor_weight 40 > cave_strength 26`, so the carve
+  cannot punch through the seabed.
+- Terraces use a cosine, so the cut is C∞ across every step boundary (verified by
+  `the_terrace_cut_is_smooth_and_periodic`).
+- Crossfade and per-block arrival dither were deleted rather than reworked — with one tier they have
+  nothing to blend between.
+
+### Behaviour changes visible from the game side
+
+- `GeologyConfig` replaces `SkyrimWorldConfig`; there is no heightmap, control map, region grid,
+  climate LUT, clipmap, beach/wet material, or surface-preset registry left in the crate.
+- Viewer keys: F4 (clipmap tint) and F8 (AoBoulder) are gone; F2/F3/F5/F6/F7/F9 and Digit1–3 remain,
+  and F9 now reloads five libraries (density, ao, collision, triplanar, geology_shade) plus the six
+  surviving entry shaders. Teleport points are fixed air positions — no ground snapping to a 2D map.
+- Block entities are frustum-culled by Bevy now (real `Aabb`, no `NoFrustumCulling`/`NoAutoAabb`),
+  so panning no longer despawns and re-fades blocks.
+- One shared `VoxelMaterial` instead of up to 768; the horizon dither fade is computed in the shader
+  from world position, so it survives a material swap.
+
+### Known limits and follow-ups
+
+- `enable_shadows() -> false` stays: `DrawVoxelIndirect` registers only in Opaque3d/Transparent3d.
+- The horizon dither discards beyond 210 m XZ, so the world reads as a bowl from altitude; the
+  camera must stay within ~160 m XZ of whatever is being judged.
+- `VOXEL_HORIZON_FADE_*` and `MAX_POOL_BLOCKS` are coupled: raising the fade needs a bigger pool.
+- The grain is a normal perturbation only; there is no albedo/roughness detail layer, so very oblique
+  views of flat ground stay smooth.
+- Karst voids still saturate the voxel pool (unchanged, pre-existing).
+
+### Verification
+
+- `cargo test -p world-geology`: 200 lib tests, 9 `shader_compile`, 2 `shader_validate`, all green.
+- `cargo test -p world-geology --test voxel_draw -- --ignored`: GPU indirect draw healthy
+  (`wired 1, skipped 0, drawn ≥ 1`).
+- `cargo build -p world-geology --bin world-geology`, run under `BRP_EXTRAS_PORT=15710`: HUD,
+  telemetry, F5 occlusion view, F7 collision probes and F9 hot-reload all live; screenshots show
+  arches, overhangs, caverns and terraces with slope-driven silt/stone and no crinkle.

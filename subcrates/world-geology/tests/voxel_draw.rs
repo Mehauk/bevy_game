@@ -5,8 +5,7 @@ use bevy::{
     app::{PluginsState, TaskPoolPlugin},
     asset::AssetPlugin,
     camera::{
-        CameraPlugin, Projection, RenderTarget,
-        visibility::{NoAutoAabb, NoFrustumCulling},
+        CameraPlugin, Projection, RenderTarget, primitives::Aabb,
     },
     core_pipeline::{
         CorePipelinePlugin,
@@ -30,12 +29,12 @@ use bevy::{
 };
 use bevy_shader_kit::ShaderKitPlugin;
 use world_geology::{
-    TerrainKitPlugin, bake_surface_tiles,
     marching_cubes::{
-        BlockKey, DrawVoxelIndirect, MAIN_OPAQUE_DRAW, MAIN_TRANSPARENT_DRAW, MarchingCubesPlugin,
-        VoxelBuildQueue, VoxelDensitySource, VoxelMaterial, VoxelMaterialExt, VoxelSlotDraw,
-        create_noise_volumes, voxel_dummy_mesh,
+        BLOCK_METRES, BlockKey, DrawVoxelIndirect, MAIN_OPAQUE_DRAW, MAIN_TRANSPARENT_DRAW,
+        MarchingCubesPlugin, VoxelBuildQueue, VoxelDensitySource, VoxelMaterial, VoxelMaterialExt,
+        VoxelRenderParams, VoxelSlotDraw, create_noise_volumes, voxel_dummy_mesh,
     },
+    register_geology_shaders,
 };
 
 fn headless_app() -> App {
@@ -69,7 +68,7 @@ fn headless_app() -> App {
     app.init_resource::<Assets<bevy::gizmos::GizmoAsset>>();
     app.add_plugins(PbrPlugin::default());
     app.add_plugins(ShaderKitPlugin);
-    app.add_plugins(TerrainKitPlugin);
+    register_geology_shaders(&mut app);
     app.add_plugins(MarchingCubesPlugin);
 
     let world = app.world_mut();
@@ -85,22 +84,15 @@ fn headless_app() -> App {
         .resource_mut::<Assets<Mesh>>()
         .add(voxel_dummy_mesh());
     let noise = create_noise_volumes(7, &mut world.resource_mut::<Assets<Image>>());
-    let surfaces = bake_surface_tiles(7, &mut world.resource_mut::<Assets<Image>>());
     let material = world
         .resource_mut::<Assets<VoxelMaterial>>()
         .add(VoxelMaterial {
             extension: VoxelMaterialExt {
+                params: VoxelRenderParams::new(Vec3::ZERO),
                 noise_a: noise.textures[0].clone(),
                 noise_b: noise.textures[1].clone(),
                 noise_c: noise.textures[2].clone(),
                 noise_d: noise.textures[3].clone(),
-                surface_colour_x: surfaces.colour_x.clone(),
-                surface_colour_y: surfaces.colour_y.clone(),
-                surface_colour_z: surfaces.colour_z.clone(),
-                surface_bump_x: surfaces.bump_x.clone(),
-                surface_bump_y: surfaces.bump_y.clone(),
-                surface_bump_z: surfaces.bump_z.clone(),
-                ..default()
             },
             ..default()
         });
@@ -114,21 +106,25 @@ fn headless_app() -> App {
             aspect_ratio: 1.0,
             ..default()
         }),
-        Transform::from_translation(Vec3::new(0.0, 200.0, 0.0)),
+        Transform::from_translation(Vec3::new(0.0, 0.0, 64.0)),
     ));
     world.spawn((
         Mesh3d(mesh),
         MeshMaterial3d(material),
         VoxelSlotDraw { slot: 0 },
-        NoFrustumCulling,
+        Aabb {
+            center: Vec3A::ZERO,
+            half_extents: Vec3A::splat(BLOCK_METRES * 0.5),
+        },
         NoAutomaticBatching,
-        NoAutoAabb,
         Transform::default(),
     ));
     world.resource_mut::<VoxelDensitySource>().noise = noise
         .textures
         .try_into()
         .expect("one volume per noise slot");
+    world.resource_mut::<VoxelDensitySource>().params =
+        world_geology::GeologyConfig::default().params;
     world
         .resource_mut::<VoxelBuildQueue>()
         .publish(vec![(BlockKey::new([0, 0, 0], 0), 0)]);

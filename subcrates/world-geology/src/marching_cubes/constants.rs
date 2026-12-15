@@ -9,9 +9,8 @@ pub const MAX_POOL_BLOCKS: u32 = 768;
 pub const MAX_VERTICES_PER_BLOCK: u32 = 24_576;
 pub const MAX_INDICES_PER_BLOCK: u32 = 147_456;
 pub const MAX_TRIANGLES_PER_CELL: usize = 5;
-pub const MAX_FLAT_SPOTS: usize = 16;
-pub const LOD_BLOCK_METRES: [f32; 3] = [16.0, 32.0, 64.0];
-pub const LOD_VOXEL_METRES: [f32; 3] = [0.5, 1.0, 2.0];
+pub const BASE_VOXEL_METRES: f32 = 1.0;
+pub const BLOCK_METRES: f32 = VOXELS_PER_AXIS as f32 * BASE_VOXEL_METRES;
 pub const METHOD3_UNIQUE_EDGES: [u32; 3] = [3, 0, 8];
 
 pub const EDGE_OWNER_OFFSET: [[i32; 3]; 12] = [
@@ -105,11 +104,11 @@ pub fn vertex_id_texel(owner: [i32; 3], slot: u32) -> [u32; 3] {
 }
 
 pub fn lod_voxel_metres(lod: usize) -> f32 {
-    LOD_VOXEL_METRES[lod]
+    BASE_VOXEL_METRES * (1 << lod) as f32
 }
 
 pub fn lod_block_metres(lod: usize) -> f32 {
-    LOD_BLOCK_METRES[lod]
+    BLOCK_METRES * (1 << lod) as f32
 }
 
 #[cfg(test)]
@@ -288,10 +287,11 @@ mod tests {
 
     #[test]
     fn the_lod_tiers_keep_a_constant_block_to_voxel_ratio() {
-        assert_eq!(LOD_BLOCK_METRES.len(), LOD_VOXEL_METRES.len());
-        for lod in 0..LOD_BLOCK_METRES.len() {
+        assert_eq!(BASE_VOXEL_METRES, 1.0);
+        for lod in 0..3 {
+            assert_eq!(lod_voxel_metres(lod), BASE_VOXEL_METRES * (1 << lod) as f32);
             assert_eq!(
-                LOD_BLOCK_METRES[lod] / LOD_VOXEL_METRES[lod],
+                lod_block_metres(lod) / lod_voxel_metres(lod),
                 VOXELS_PER_AXIS as f32
             );
         }

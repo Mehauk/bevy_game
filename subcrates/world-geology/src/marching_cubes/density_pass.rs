@@ -13,32 +13,18 @@ use bevy::{
 };
 
 use bevy_shader_kit::compute::{
-    bind_group, dispatch_into, encode_uniform, groups_for, queue_compute, sampled_2d, sampled_3d,
+    bind_group, dispatch_into, encode_uniform, groups_for, queue_compute, sampled_3d,
     storage_3d, uniform, uniform_buffer,
 };
-use crate::marching_cubes::constants::{CORNERS_PADDED, MAX_FLAT_SPOTS};
+use crate::marching_cubes::constants::CORNERS_PADDED;
 use bevy_shader_kit::noise3d::NOISE_VOLUME_COUNT;
-use crate::marching_cubes::types::{DensityParams, FlatSpotZone, VoxelBlockUniform};
-use bevy_shader_kit::grid::WorldField;
+use crate::marching_cubes::types::{GeologyParams, VoxelBlockUniform};
 
 pub const BUILD_DENSITIES_SHADER_PATH: &str =
     "embedded://world_geology/shaders/voxel/build_densities.wesl";
 pub const DENSITY_WORKGROUP: u32 = 4;
 pub const DENSITY_FORMAT: TextureFormat = TextureFormat::R32Float;
 const DENSITY_BYTES_PER_TEXEL: usize = 4;
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, ShaderType, Reflect)]
-pub struct DensityFields {
-    pub control: WorldField,
-    pub height: WorldField,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, ShaderType, Reflect)]
-pub struct FlatSpotArray {
-    pub zones: [FlatSpotZone; MAX_FLAT_SPOTS],
-}
 
 pub struct CachedUniform {
     buffer: Buffer,
@@ -80,24 +66,18 @@ impl CachedUniform {
 }
 
 pub struct DensityUniformValues<'a> {
-    pub fields: &'a DensityFields,
-    pub params: &'a DensityParams,
-    pub flat_spots: &'a FlatSpotArray,
+    pub params: &'a GeologyParams,
 }
 
 pub struct BuildUniforms {
-    fields: CachedUniform,
     params: CachedUniform,
-    spots: CachedUniform,
     block: CachedUniform,
 }
 
 impl BuildUniforms {
     pub fn new(device: &RenderDevice, queue: &RenderQueue, values: &DensityUniformValues) -> Self {
         Self {
-            fields: CachedUniform::staged(device, queue, "density_fields", values.fields),
-            params: CachedUniform::staged(device, queue, "density_params", values.params),
-            spots: CachedUniform::staged(device, queue, "density_spots", values.flat_spots),
+            params: CachedUniform::staged(device, queue, "geology_params", values.params),
             block: CachedUniform::staged(
                 device,
                 queue,
@@ -108,9 +88,7 @@ impl BuildUniforms {
     }
 
     pub fn sync(&mut self, queue: &RenderQueue, values: &DensityUniformValues) {
-        self.fields.rewrite(queue, values.fields);
         self.params.rewrite(queue, values.params);
-        self.spots.rewrite(queue, values.flat_spots);
     }
 
     pub fn set_block(&mut self, queue: &RenderQueue, block: &VoxelBlockUniform) {
@@ -121,16 +99,8 @@ impl BuildUniforms {
         self.block.resource()
     }
 
-    pub fn fields(&self) -> BindingResource<'_> {
-        self.fields.resource()
-    }
-
     pub fn params(&self) -> BindingResource<'_> {
         self.params.resource()
-    }
-
-    pub fn flat_spots(&self) -> BindingResource<'_> {
-        self.spots.resource()
     }
 }
 
@@ -159,24 +129,18 @@ fn density_layout() -> BindGroupLayoutDescriptor {
     BindGroupLayoutDescriptor {
         label: "build_densities".into(),
         entries: vec![
-            sampled_2d(0),
-            sampled_2d(1),
+            sampled_3d(0, true),
+            sampled_3d(1, true),
             sampled_3d(2, true),
             sampled_3d(3, true),
-            sampled_3d(4, true),
-            sampled_3d(5, true),
-            storage_3d(6, DENSITY_FORMAT),
-            uniform(7, VoxelBlockUniform::min_size().get()),
-            uniform(8, DensityFields::min_size().get()),
-            uniform(9, DensityParams::min_size().get()),
-            uniform(10, FlatSpotArray::min_size().get()),
+            storage_3d(4, DENSITY_FORMAT),
+            uniform(5, VoxelBlockUniform::min_size().get()),
+            uniform(6, GeologyParams::min_size().get()),
         ],
     }
 }
 
 pub struct DensityInputs<'a> {
-    pub control_map: &'a TextureView,
-    pub height_map: &'a TextureView,
     pub noise_volumes: [&'a TextureView; NOISE_VOLUME_COUNT],
     pub density_out: &'a TextureView,
     pub uniforms: &'a BuildUniforms,
@@ -217,37 +181,21 @@ impl DensityPass {
         let uniforms = inputs.uniforms;
         let mut entries = vec![
             BindGroupEntry {
-                binding: 0,
-                resource: BindingResource::TextureView(inputs.control_map),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: BindingResource::TextureView(inputs.height_map),
-            },
-            BindGroupEntry {
-                binding: 6,
+                binding: 4,
                 resource: BindingResource::TextureView(inputs.density_out),
             },
             BindGroupEntry {
-                binding: 7,
+                binding: 5,
                 resource: uniforms.block(),
             },
             BindGroupEntry {
-                binding: 8,
-                resource: uniforms.fields(),
-            },
-            BindGroupEntry {
-                binding: 9,
+                binding: 6,
                 resource: uniforms.params(),
-            },
-            BindGroupEntry {
-                binding: 10,
-                resource: uniforms.flat_spots(),
             },
         ];
         for (slot, volume) in inputs.noise_volumes.iter().enumerate() {
             entries.push(BindGroupEntry {
-                binding: 2 + slot as u32,
+                binding: slot as u32,
                 resource: BindingResource::TextureView(volume),
             });
         }
@@ -298,23 +246,19 @@ mod tests {
 
     #[test]
     fn the_bind_layout_matches_the_shader_bindings() {
-        assert_eq!(bindings(BUILD_DENSITIES), (0..=10).collect::<Vec<u32>>());
+        assert_eq!(bindings(BUILD_DENSITIES), (0..=6).collect::<Vec<u32>>());
         let layout = density_layout();
         let declared: Vec<u32> = layout.entries.iter().map(|entry| entry.binding).collect();
         assert_eq!(declared, bindings(BUILD_DENSITIES));
     }
 
     #[test]
-    fn the_density_uniforms_are_the_size_the_shader_expects() {
-        assert_eq!(DensityFields::min_size().get(), 32);
-        assert_eq!(FlatSpotArray::min_size().get(), 16 * 32);
-        assert_eq!(struct_fields(MC_TYPES, "DensityFields"), ["control", "height"]);
-    }
-
-    #[test]
-    fn an_empty_flat_spot_array_blends_nothing() {
-        let spots = FlatSpotArray::default();
-        assert_eq!(spots.zones.len(), MAX_FLAT_SPOTS);
-        assert!(spots.zones.iter().all(|zone| zone.outer_radius == 0.0));
+    fn the_density_uniform_is_the_size_the_shader_expects() {
+        assert_eq!(GeologyParams::min_size().get(), 64);
+        assert_eq!(
+            struct_fields(MC_TYPES, "GeologyParams").len(),
+            15,
+            "the shader uniform must carry every geology field plus padding"
+        );
     }
 }

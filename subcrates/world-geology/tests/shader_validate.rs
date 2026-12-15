@@ -24,15 +24,12 @@ fn every_self_contained_entry_point_validates_as_wgsl() {
     let (resolver, files) = shader_tree();
     let report = validate_shader_tree(&resolver, PACKAGE, "shaders", &files);
     for expected in [
-        "clipmap/clipmap_normals",
-        "clipmap/clipmap_upsample",
         "voxel/build_densities",
         "voxel/mc_cells",
         "voxel/mc_prep_indirect",
         "voxel/mc_vertices",
         "voxel/mc_indices",
         "voxel/collision_pass",
-        "voxel/foreign_ao",
     ] {
         assert!(
             report.entry_points.iter().any(|name| name == expected),
@@ -48,7 +45,7 @@ fn every_self_contained_library_validates_as_wgsl() {
     let (resolver, files) = shader_tree();
     let report = validate_shader_tree(&resolver, PACKAGE, "shaders", &files);
     assert!(
-        report.libraries.len() > 40,
+        report.libraries.len() >= 6,
         "only {} libraries were checked",
         report.libraries.len()
     );
@@ -56,11 +53,10 @@ fn every_self_contained_library_validates_as_wgsl() {
         "voxel/density",
         "voxel/ao",
         "voxel/collision",
-        "shading/terrain_shade",
+        "voxel/mc_types",
+        "voxel/mc_tables",
         "shading/triplanar",
-        "surface/cliff/cliff_granite",
-        "surface/soil/soil_loamy",
-        "clipmap/clipmap_types",
+        "shading/geology_shade",
     ] {
         assert!(
             report.libraries.iter().any(|name| name == expected),

@@ -12,13 +12,12 @@ use bevy::{
         renderer::{RenderDevice, RenderQueue},
         texture::GpuImage,
     },
-    transform::TransformSystems,
 };
 
 use crate::marching_cubes::constants::{CELLS_PER_AXIS, DENSITY_TEXELS, lod_voxel_metres};
 use crate::marching_cubes::density_pass::{
-    BUILD_DENSITIES_SHADER_PATH, BuildUniforms, DensityFields, DensityInputs,
-    DensityUniformValues, FlatSpotArray, density_scratch_image,
+    BUILD_DENSITIES_SHADER_PATH, BuildUniforms, DensityInputs, DensityUniformValues,
+    density_scratch_image,
 };
 use crate::marching_cubes::collision_pass::{
     COLLISION_SHADER_PATH, CollisionProbeQueue, CollisionProbeState, extract_collision_probes,
@@ -32,17 +31,13 @@ use crate::marching_cubes::extract_pass::{
     BlockBuild, MC_CELLS_SHADER_PATH, MC_INDICES_SHADER_PATH, MC_PREP_INDIRECT_SHADER_PATH,
     MC_VERTICES_SHADER_PATH, VoxelExtract, VoxelShaders,
 };
-use crate::marching_cubes::foreign_ao::{
-    FOREIGN_AO_SHADER_PATH, ForeignAoQueue, ForeignAoState, collect_foreign_object_ao,
-    extract_foreign_ao, publish_foreign_object_probes, run_foreign_ao,
-};
 use bevy_shader_kit::noise3d::NOISE_VOLUME_COUNT;
 use crate::marching_cubes::pool::{
     BlockKey, MAX_BLOCKS_BUILT_PER_FRAME, VoxelScratch, VoxelSlotBuffers, vertex_id_scratch_image,
 };
 use crate::marching_cubes::readback::IndexCountReadbacks;
 use crate::marching_cubes::render::VoxelMaterial;
-use crate::marching_cubes::types::{DensityParams, VoxelBlockUniform};
+use crate::marching_cubes::types::{GeologyParams, VoxelBlockUniform};
 
 pub type IndexCountReport = (BlockKey, usize, u32, u64);
 
@@ -59,12 +54,8 @@ pub struct VoxelBuildHealth {
 
 #[derive(Resource, Clone, Default)]
 pub struct VoxelDensitySource {
-    pub control: Handle<Image>,
-    pub height: Handle<Image>,
     pub noise: [Handle<Image>; NOISE_VOLUME_COUNT],
-    pub fields: DensityFields,
-    pub params: DensityParams,
-    pub flat_spots: FlatSpotArray,
+    pub params: GeologyParams,
 }
 
 #[derive(Resource, Clone)]
@@ -314,9 +305,7 @@ fn build_pending(
     if !health.pipelines_ready {
         return health;
     }
-    let (Some(control_map), Some(height_map), Some(density_out), Some(vertex_ids)) = (
-        gpu_view(images, &source.control),
-        gpu_view(images, &source.height),
+    let (Some(density_out), Some(vertex_ids)) = (
         gpu_view(images, &scratch_images.density),
         gpu_view(images, &scratch_images.vertex_ids),
     ) else {
@@ -334,9 +323,7 @@ fn build_pending(
     };
     health.views_ready = true;
     let values = DensityUniformValues {
-        fields: &source.fields,
         params: &source.params,
-        flat_spots: &source.flat_spots,
     };
     if uniforms.is_none() {
         *uniforms = Some(BuildUniforms::new(device, queue, &values));
@@ -360,8 +347,6 @@ fn build_pending(
             vertex_ids,
             slot: slot_buffers,
             density: DensityInputs {
-                control_map,
-                height_map,
                 noise_volumes,
                 density_out,
                 uniforms: &*uniforms,
@@ -393,7 +378,6 @@ impl Plugin for MarchingCubesPlugin {
                 vertices: assets.load(MC_VERTICES_SHADER_PATH),
                 indices: assets.load(MC_INDICES_SHADER_PATH),
                 collision: assets.load(COLLISION_SHADER_PATH),
-                foreign_ao: assets.load(FOREIGN_AO_SHADER_PATH),
             }
         };
         let scratch_images = {
@@ -407,16 +391,8 @@ impl Plugin for MarchingCubesPlugin {
             .init_resource::<VoxelDensitySource>()
             .init_resource::<VoxelBuildQueue>()
             .init_resource::<CollisionProbeQueue>()
-            .init_resource::<ForeignAoQueue>()
             .insert_resource(scratch_images)
-            .insert_resource(shaders)
-            .add_systems(
-                PostUpdate,
-                (
-                    publish_foreign_object_probes.after(TransformSystems::Propagate),
-                    collect_foreign_object_ao,
-                ),
-            );
+            .insert_resource(shaders);
     }
 
     fn finish(&self, app: &mut App) {
@@ -426,7 +402,6 @@ impl Plugin for MarchingCubesPlugin {
         render_app
             .init_resource::<VoxelBuildState>()
             .init_resource::<CollisionProbeState>()
-            .init_resource::<ForeignAoState>()
             .init_resource::<VoxelShaders>()
             .init_resource::<VoxelSlotTable>()
             .init_resource::<VoxelSlotGpus>()
@@ -439,12 +414,11 @@ impl Plugin for MarchingCubesPlugin {
                     extract_voxel_builds,
                     extract_voxel_slots,
                     extract_collision_probes,
-                    extract_foreign_ao,
                 ),
             )
             .add_systems(
                 Render,
-                (run_voxel_builds, run_collision_probes, run_foreign_ao)
+                (run_voxel_builds, run_collision_probes)
                     .in_set(RenderSystems::PrepareResources),
             )
             .add_systems(

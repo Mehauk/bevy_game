@@ -18,45 +18,23 @@ pub struct VoxelBlockUniform {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, ShaderType, Reflect)]
-pub struct DensityParams {
-    pub world_origin: Vec2,
-    pub control_texels: f32,
-    pub sea_level: f32,
-    pub elevation_min: f32,
-    pub elevation_max: f32,
-    pub warp_gain: f32,
-    pub cave_threshold: f32,
+#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
+pub struct GeologyParams {
     pub seed: u32,
-    pub flat_spot_count: u32,
+    pub surface_level: f32,
+    pub hard_floor_y: f32,
+    pub hard_floor_weight: f32,
+    pub ceiling_y: f32,
+    pub ceiling_fade: f32,
+    pub warp_freq: f32,
+    pub warp_strength: f32,
+    pub detail_amplitude: f32,
+    pub terrace_step: f32,
+    pub terrace_strength: f32,
+    pub cave_freq: f32,
+    pub cave_threshold: f32,
+    pub cave_strength: f32,
     pub pad: Vec2,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, ShaderType, Reflect)]
-pub struct FlatSpotZone {
-    pub center: Vec2,
-    pub inner_radius: f32,
-    pub outer_radius: f32,
-    pub height: f32,
-    pub pad: Vec2,
-}
-
-impl FlatSpotZone {
-    pub const fn new(
-        center: Vec2,
-        inner_radius: f32,
-        outer_radius: f32,
-        height: f32,
-    ) -> Self {
-        Self {
-            center,
-            inner_radius,
-            outer_radius,
-            height,
-            pad: Vec2::ZERO,
-        }
-    }
 }
 
 #[repr(C)]
@@ -95,8 +73,7 @@ mod tests {
     fn every_uniform_struct_is_a_multiple_of_sixteen_bytes() {
         for size in [
             VoxelBlockUniform::min_size().get(),
-            DensityParams::min_size().get(),
-            FlatSpotZone::min_size().get(),
+            GeologyParams::min_size().get(),
         ] {
             assert_eq!(size % 16, 0, "{size} is not 16-byte aligned");
         }
@@ -111,22 +88,8 @@ mod tests {
     }
 
     #[test]
-    fn a_flat_spot_zone_carries_only_what_the_density_field_blends() {
-        assert_eq!(FlatSpotZone::min_size().get(), 32);
-        let zone = FlatSpotZone {
-            center: Vec2::new(120.0, -40.0),
-            inner_radius: 60.0,
-            outer_radius: 140.0,
-            height: 210.0,
-            pad: Vec2::ZERO,
-        };
-        assert!(zone.inner_radius < zone.outer_radius);
-    }
-
-    #[test]
-    fn the_density_shader_declares_the_same_flat_spot_fields() {
-        let fields = struct_fields(crate::wesl_probe::DENSITY, "FlatSpotZone");
-        assert_eq!(fields, ["center", "inner_radius", "outer_radius", "height", "pad"]);
+    fn the_geology_params_uniform_is_sixty_four_bytes() {
+        assert_eq!(GeologyParams::min_size().get(), 64);
     }
 
     #[test]
@@ -144,17 +107,22 @@ mod tests {
             ]
         );
         assert_eq!(
-            struct_fields(MC_TYPES, "DensityParams"),
+            struct_fields(MC_TYPES, "GeologyParams"),
             [
-                "world_origin",
-                "control_texels",
-                "sea_level",
-                "elevation_min",
-                "elevation_max",
-                "warp_gain",
-                "cave_threshold",
                 "seed",
-                "flat_spot_count",
+                "surface_level",
+                "hard_floor_y",
+                "hard_floor_weight",
+                "ceiling_y",
+                "ceiling_fade",
+                "warp_freq",
+                "warp_strength",
+                "detail_amplitude",
+                "terrace_step",
+                "terrace_strength",
+                "cave_freq",
+                "cave_threshold",
+                "cave_strength",
                 "pad"
             ]
         );

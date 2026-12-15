@@ -12,19 +12,12 @@ use bevy::{
 };
 
 use crate::marching_cubes::pool::TERRAIN_VERTEX_BYTES;
-use crate::shading::ClimateLut;
-use crate::surface::SurfacePalette;
 
 pub const VOXEL_RENDER_SHADER_PATH: &str =
     "embedded://world_geology/shaders/voxel/voxel_render.wesl";
 
 pub const PARAMS_BINDING: u32 = 100;
-pub const CLIMATE_BINDING: u32 = 101;
-pub const CLIMATE_LUT_BINDING: u32 = 102;
-pub const CLIMATE_SAMPLER_BINDING: u32 = 103;
-pub const NOISE_BINDING_FIRST: u32 = 104;
-pub const LAND_PALETTE_BINDING: u32 = 108;
-pub const ROCK_PALETTE_BINDING: u32 = 109;
+pub const NOISE_BINDING_FIRST: u32 = 101;
 
 pub const COORD_OFFSET: u64 = 0;
 pub const NORMAL_OFFSET: u64 = 16;
@@ -39,16 +32,14 @@ pub const VOXEL_NORMAL_ATTRIBUTE: MeshVertexAttribute =
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
 pub struct VoxelRenderParams {
-    pub viewer_position_and_fade: Vec4,
-    pub block_center_and_lod: Vec4,
+    pub viewer_position_and_pad: Vec4,
     pub occlusion_view: Vec4,
 }
 
 impl VoxelRenderParams {
-    pub fn for_block(viewer: Vec3, center: Vec3, lod: u32, fade: f32) -> Self {
+    pub fn new(viewer: Vec3) -> Self {
         Self {
-            viewer_position_and_fade: Vec4::new(viewer.x, viewer.y, viewer.z, fade),
-            block_center_and_lod: Vec4::new(center.x, center.y, center.z, lod as f32),
+            viewer_position_and_pad: Vec4::new(viewer.x, viewer.y, viewer.z, 0.0),
             occlusion_view: Vec4::ZERO,
         }
     }
@@ -57,46 +48,20 @@ impl VoxelRenderParams {
         self.occlusion_view.x = if enabled { 1.0 } else { 0.0 };
         self
     }
-
-    pub fn fade(&self) -> f32 {
-        self.viewer_position_and_fade.w
-    }
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
 pub struct VoxelMaterialExt {
     #[uniform(100)]
     pub params: VoxelRenderParams,
-    #[uniform(101)]
-    pub climate: ClimateLut,
-    #[texture(102)]
-    #[sampler(103)]
-    pub climate_lut: Handle<Image>,
-    #[texture(104, dimension = "3d")]
+    #[texture(101, dimension = "3d")]
     pub noise_a: Handle<Image>,
-    #[texture(105, dimension = "3d")]
+    #[texture(102, dimension = "3d")]
     pub noise_b: Handle<Image>,
-    #[texture(106, dimension = "3d")]
+    #[texture(103, dimension = "3d")]
     pub noise_c: Handle<Image>,
-    #[texture(107, dimension = "3d")]
+    #[texture(104, dimension = "3d")]
     pub noise_d: Handle<Image>,
-    #[uniform(108)]
-    pub land_palette: SurfacePalette,
-    #[uniform(109)]
-    pub rock_palette: SurfacePalette,
-    #[texture(121)]
-    #[sampler(127)]
-    pub surface_colour_x: Handle<Image>,
-    #[texture(122)]
-    pub surface_colour_y: Handle<Image>,
-    #[texture(123)]
-    pub surface_colour_z: Handle<Image>,
-    #[texture(124)]
-    pub surface_bump_x: Handle<Image>,
-    #[texture(125)]
-    pub surface_bump_y: Handle<Image>,
-    #[texture(126)]
-    pub surface_bump_z: Handle<Image>,
 }
 
 impl MaterialExtension for VoxelMaterialExt {
@@ -183,12 +148,8 @@ pub fn voxel_dummy_mesh() -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::marching_cubes::constants::LOD_VOXEL_METRES;
+    use crate::marching_cubes::constants::{BASE_VOXEL_METRES, lod_voxel_metres};
     use crate::marching_cubes::types::TerrainVertex;
-    use crate::shading::surface_bake::{
-        BAKED_BUMP_X_BINDING, BAKED_BUMP_Z_BINDING, BAKED_COLOUR_X_BINDING, BAKED_COLOUR_Z_BINDING,
-        BAKED_SAMPLER_BINDING,
-    };
     use crate::wesl_probe::{MC_TYPES, VOXEL_RENDER, bindings, struct_fields};
     use bevy::mesh::MeshVertexBufferLayouts;
 
@@ -216,34 +177,19 @@ mod tests {
     #[test]
     fn the_material_binds_every_slot_the_shader_declares() {
         let declared = bindings(VOXEL_RENDER);
-        let mut expected: Vec<u32> = (PARAMS_BINDING..=ROCK_PALETTE_BINDING).collect();
-        expected.extend(BAKED_COLOUR_X_BINDING..=BAKED_SAMPLER_BINDING);
+        let expected: Vec<u32> = (PARAMS_BINDING..=NOISE_BINDING_FIRST + 3).collect();
         assert_eq!(declared, expected);
         assert_eq!(binding_of("var<uniform> params"), PARAMS_BINDING);
-        assert_eq!(binding_of("var<uniform> climate:"), CLIMATE_BINDING);
-        assert_eq!(binding_of("var climate_lut"), CLIMATE_LUT_BINDING);
-        assert_eq!(binding_of("var climate_sampler"), CLIMATE_SAMPLER_BINDING);
         assert_eq!(binding_of("var noise_volume_a"), NOISE_BINDING_FIRST);
         assert_eq!(binding_of("var noise_volume_d"), NOISE_BINDING_FIRST + 3);
-        assert_eq!(binding_of("var<uniform> land_palette"), LAND_PALETTE_BINDING);
-        assert_eq!(binding_of("var<uniform> rock_palette"), ROCK_PALETTE_BINDING);
-        assert_eq!(binding_of("var surface_colour_x"), BAKED_COLOUR_X_BINDING);
-        assert_eq!(binding_of("var surface_colour_z"), BAKED_COLOUR_Z_BINDING);
-        assert_eq!(binding_of("var surface_bump_x"), BAKED_BUMP_X_BINDING);
-        assert_eq!(binding_of("var surface_bump_z"), BAKED_BUMP_Z_BINDING);
-        assert_eq!(binding_of("var surface_sampler"), BAKED_SAMPLER_BINDING);
     }
 
     #[test]
-    fn the_render_uniform_is_the_three_vec4s_the_shader_declares() {
-        assert_eq!(VoxelRenderParams::min_size().get(), 3 * 16);
+    fn the_render_uniform_is_the_two_vec4s_the_shader_declares() {
+        assert_eq!(VoxelRenderParams::min_size().get(), 2 * 16);
         assert_eq!(
             struct_fields(VOXEL_RENDER, "VoxelRenderParams"),
-            [
-                "viewer_position_and_fade",
-                "block_center_and_lod",
-                "occlusion_view"
-            ]
+            ["viewer_position_and_pad", "occlusion_view"]
         );
     }
 
@@ -313,8 +259,9 @@ mod tests {
             .trim_end_matches(';')
             .parse()
             .expect("a numeric base voxel size");
-        for lod in 0..LOD_VOXEL_METRES.len() {
-            assert_eq!(base * 2f32.powi(lod as i32), LOD_VOXEL_METRES[lod]);
+        assert_eq!(base, BASE_VOXEL_METRES);
+        for lod in 0..3 {
+            assert_eq!(base * 2f32.powi(lod as i32), lod_voxel_metres(lod));
         }
         assert!(
             VOXEL_RENDER.contains("DITHER_BAYER16"),
@@ -323,10 +270,11 @@ mod tests {
     }
 
     #[test]
-    fn a_block_param_carries_its_fade_and_lod() {
-        let params = VoxelRenderParams::for_block(Vec3::X, Vec3::Y, 2, 0.25);
-        assert_eq!(params.fade(), 0.25);
-        assert_eq!(params.block_center_and_lod.w, 2.0);
-        assert_eq!(params.block_center_and_lod.y, 1.0);
+    fn the_viewer_param_carries_the_camera_and_the_debug_flag() {
+        let params = VoxelRenderParams::new(Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(params.viewer_position_and_pad, Vec4::new(1.0, 2.0, 3.0, 0.0));
+        assert_eq!(params.occlusion_view, Vec4::ZERO);
+        let debug = params.with_occlusion_view(true);
+        assert_eq!(debug.occlusion_view.x, 1.0);
     }
 }

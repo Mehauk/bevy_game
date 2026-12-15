@@ -13,19 +13,16 @@ use bevy::{
 
 use bevy_shader_kit::compute::{
     begin_encoder, begin_pass, bind_group, dispatch_indirect_into, dispatch_into, groups_for,
-    queue_compute, sampled_2d, sampled_3d, storage, storage_3d, storage_3d_read, storage_read,
-    uniform,
+    queue_compute, sampled_3d, storage, storage_3d, storage_3d_read, storage_read, uniform,
 };
 use crate::marching_cubes::constants::CELLS_PER_AXIS;
-use crate::marching_cubes::density_pass::{
-    BuildUniforms, DensityFields, DensityInputs, DensityPass, FlatSpotArray,
-};
+use crate::marching_cubes::density_pass::{BuildUniforms, DensityInputs, DensityPass};
 use crate::marching_cubes::pool::{
     DISPATCH_CELLS_BYTES, DISPATCH_VERTS_BYTES, NONEMPTY_CELLS_BYTES, SLOT_INDEX_BUFFER_BYTES,
     SLOT_VERTEX_BUFFER_BYTES, SlotBuffers, VERT_REQUEST_BYTES, VoxelScratch, COUNTER_BYTES,
     VERTEX_ID_FORMAT,
 };
-use crate::marching_cubes::types::{DensityParams, IndirectArgs, VoxelBlockUniform};
+use crate::marching_cubes::types::{GeologyParams, IndirectArgs, VoxelBlockUniform};
 
 pub const MC_CELLS_SHADER_PATH: &str = "embedded://world_geology/shaders/voxel/mc_cells.wesl";
 pub const MC_PREP_INDIRECT_SHADER_PATH: &str =
@@ -74,15 +71,11 @@ fn vertices_layout() -> BindGroupLayoutDescriptor {
             storage(2, SLOT_VERTEX_BUFFER_BYTES),
             uniform(3, VoxelBlockUniform::min_size().get()),
             storage_read(4, COUNTER_BYTES),
-            sampled_2d(5),
-            sampled_2d(6),
+            sampled_3d(5, true),
+            sampled_3d(6, true),
             sampled_3d(7, true),
             sampled_3d(8, true),
-            sampled_3d(9, true),
-            sampled_3d(10, true),
-            uniform(11, DensityFields::min_size().get()),
-            uniform(12, DensityParams::min_size().get()),
-            uniform(13, FlatSpotArray::min_size().get()),
+            uniform(9, GeologyParams::min_size().get()),
         ],
     }
 }
@@ -305,29 +298,13 @@ impl VerticesPass {
                 resource: inputs.scratch.counters.as_entire_binding(),
             },
             BindGroupEntry {
-                binding: 5,
-                resource: BindingResource::TextureView(density.control_map),
-            },
-            BindGroupEntry {
-                binding: 6,
-                resource: BindingResource::TextureView(density.height_map),
-            },
-            BindGroupEntry {
-                binding: 11,
-                resource: uniforms.fields(),
-            },
-            BindGroupEntry {
-                binding: 12,
+                binding: 9,
                 resource: uniforms.params(),
-            },
-            BindGroupEntry {
-                binding: 13,
-                resource: uniforms.flat_spots(),
             },
         ];
         for (slot, volume) in density.noise_volumes.iter().enumerate() {
             entries.push(BindGroupEntry {
-                binding: 7 + slot as u32,
+                binding: 5 + slot as u32,
                 resource: BindingResource::TextureView(volume),
             });
         }
@@ -345,7 +322,6 @@ pub struct VoxelShaders {
     pub vertices: Handle<Shader>,
     pub indices: Handle<Shader>,
     pub collision: Handle<Shader>,
-    pub foreign_ao: Handle<Shader>,
 }
 
 pub struct BlockBuild<'a> {
@@ -555,7 +531,7 @@ mod tests {
 
     #[test]
     fn the_vertex_layout_matches_the_shader_bindings() {
-        assert_eq!(bindings(MC_VERTICES), (0..=13).collect::<Vec<u32>>());
+        assert_eq!(bindings(MC_VERTICES), (0..=9).collect::<Vec<u32>>());
         let declared: Vec<u32> = vertices_layout()
             .entries
             .iter()
@@ -644,8 +620,8 @@ mod tests {
     #[test]
     fn the_ambient_occlusion_casts_thirty_two_unbiased_rays() {
         assert!(AO.contains("const AO_RAYS: u32 = 32u;"));
-        assert!(AO.contains("const AO_NEAR_SAMPLES: u32 = 16u;"));
-        assert!(AO.contains("const AO_FAR_SAMPLES: u32 = 5u;"));
+        assert!(AO.contains("const AO_NEAR_SAMPLES: u32 = 14u;"));
+        assert!(AO.contains("const AO_FAR_SAMPLES: u32 = 3u;"));
         assert!(AO.contains("const AO_NEAR_MIN_STEP_METRES: f32 = 0.4;"));
         assert!(AO.contains("const AO_SOFT_METRES: f32 = 0.5;"));
         assert!(AO.contains("const AO_ORIGIN_BIAS_METRES: f32 = 0.5;"));
@@ -666,8 +642,8 @@ mod tests {
 
     #[test]
     fn a_ray_is_blocked_by_the_nearest_solid_sample() {
-        assert!(AO.contains("saturate(1.0 + density * relief / AO_SOFT_METRES)"));
-        assert!(AO.contains("blocked = max(blocked, sample_blockage(d, relief));"));
+        assert!(AO.contains("saturate(1.0 + density / AO_SOFT_METRES)"));
+        assert!(AO.contains("blocked = max(blocked, sample_blockage(d));"));
         assert!(AO.contains("return 1.0 - blocked;"));
         assert!(AO.contains("normal * (AO_ORIGIN_BIAS_METRES / voxel_metres)"));
         assert!(AO.contains("return clamp(1.0 - lit / facing_total, 0.0, 1.0);"));
@@ -675,9 +651,7 @@ mod tests {
 
     #[test]
     fn the_long_range_samples_come_from_the_light_density_function() {
-        assert!(AO.contains("fn density_beyond_block("));
         assert!(AO.contains("density_light("));
-        assert!(AO.contains("density_flattened("));
         assert!(
             !AO.contains("erosion"),
             "the far field must sample the same isosurface as the block it leaves"
@@ -696,10 +670,11 @@ mod tests {
             .iter()
             .map(|entry| entry.binding)
             .collect();
-        assert!(declared.contains(&5) && declared.contains(&6));
-        assert!(declared.contains(&7));
-        assert!(declared.contains(&13));
-        assert!(MC_VERTICES.contains("var control_map: texture_2d<f32>;"));
-        assert!(MC_VERTICES.contains("var<uniform> flat_spots: array<FlatSpotZone, MAX_FLAT_SPOTS>;"));
+        assert!(declared.contains(&5));
+        assert!(declared.contains(&8));
+        assert!(declared.contains(&9));
+        assert!(MC_VERTICES.contains("var volume0: texture_3d<f32>;"));
+        assert!(MC_VERTICES.contains("var volume3: texture_3d<f32>;"));
+        assert!(MC_VERTICES.contains("var<uniform> params: GeologyParams;"));
     }
 }

@@ -14,7 +14,7 @@ use bevy::{
         },
         prelude::Msaa,
         render_resource::{
-            BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
+            BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
             CachedRenderPipelineId, Canonical, ColorTargetState, ColorWrites, FragmentState,
             Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor,
             RenderPipeline, RenderPipelineDescriptor, Sampler, SamplerBindingType,
@@ -47,6 +47,25 @@ pub trait PostProcessEffect:
 
     fn override_shader(&self) -> Option<Handle<Shader>> {
         None
+    }
+
+    fn extra_layout() -> Option<BindGroupLayoutDescriptor> {
+        None
+    }
+}
+
+#[derive(Component)]
+pub struct PostProcessExtraBindGroup<T: PostProcessEffect> {
+    pub bind_group: BindGroup,
+    _marker: PhantomData<T>,
+}
+
+impl<T: PostProcessEffect> PostProcessExtraBindGroup<T> {
+    pub fn new(bind_group: BindGroup) -> Self {
+        Self {
+            bind_group,
+            _marker: PhantomData,
+        }
     }
 }
 
@@ -91,6 +110,7 @@ struct PostProcessPipeline<T: PostProcessEffect> {
     _marker: PhantomData<T>,
 }
 
+
 fn settings_layout<T: ShaderType>(
     label: &'static str,
     multisampled: bool,
@@ -116,6 +136,7 @@ fn settings_layout<T: ShaderType>(
 
 struct PostProcessSpecializer {
     layouts: [BindGroupLayoutDescriptor; 2],
+    extra: Option<BindGroupLayoutDescriptor>,
 }
 
 #[derive(PartialEq, Eq, Hash, Clone, Copy, SpecializerKey)]
@@ -134,6 +155,7 @@ impl Specializer<RenderPipeline> for PostProcessSpecializer {
         descriptor: &mut RenderPipelineDescriptor,
     ) -> Result<Canonical<Self::Key>, BevyError> {
         descriptor.layout = vec![self.layouts[key.multisampled as usize].clone()];
+        descriptor.layout.extend(self.extra.clone());
         let fragment = descriptor.fragment_mut()?;
         fragment
             .shader_defs
@@ -193,7 +215,13 @@ fn init_post_process_pipeline<T: PostProcessEffect>(
     commands.insert_resource(PostProcessPipeline::<T> {
         layouts: layouts.clone(),
         sampler,
-        variants: Variants::new(PostProcessSpecializer { layouts }, descriptor),
+        variants: Variants::new(
+            PostProcessSpecializer {
+                layouts,
+                extra: T::extra_layout(),
+            },
+            descriptor,
+        ),
         _marker: PhantomData,
     });
 }
@@ -255,6 +283,7 @@ fn post_process_pass<T: PostProcessEffect>(
         &DynamicUniformIndex<T>,
         &PostProcessPipelineId<T>,
         Option<&ViewPrepassTextures>,
+        Option<&PostProcessExtraBindGroup<T>>,
     )>,
     pipeline_cache: Res<PipelineCache>,
     pipeline: Res<PostProcessPipeline<T>>,
@@ -263,8 +292,14 @@ fn post_process_pass<T: PostProcessEffect>(
     mut ctx: RenderContext,
     mut label: Local<String>,
 ) {
-    let (view_target, view_uniform_offset, settings_index, pipeline_id, prepass_textures) =
-        view.into_inner();
+    let (
+        view_target,
+        view_uniform_offset,
+        settings_index,
+        pipeline_id,
+        prepass_textures,
+        extra_bind_group,
+    ) = view.into_inner();
 
     let Some(depth_view) = prepass_textures.and_then(|textures| textures.depth_only_view()) else {
         return;
@@ -275,6 +310,9 @@ fn post_process_pass<T: PostProcessEffect>(
     if view_uniforms.uniforms.binding().is_none()
         || settings_uniforms.uniforms().binding().is_none()
     {
+        return;
+    }
+    if T::extra_layout().is_some() && extra_bind_group.is_none() {
         return;
     }
 
@@ -315,5 +353,8 @@ fn post_process_pass<T: PostProcessEffect>(
         &bind_group,
         &[view_uniform_offset.offset, settings_index.index()],
     );
+    if let Some(extra) = extra_bind_group {
+        render_pass.set_bind_group(1, &extra.bind_group, &[]);
+    }
     render_pass.draw(0..3, 0..1);
 }

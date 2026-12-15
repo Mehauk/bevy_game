@@ -9,7 +9,13 @@ import bevy_render::view::{View, position_ndc_to_world, uv_to_ndc};
 @group(0) @binding(3) var<uniform> view: View;
 
 fn sample_scene_depth(frag_coord: vec2<f32>) -> f32 {
-    return textureLoad(depth_texture, vec2<i32>(frag_coord), 0);
+    let extent = vec2<f32>(textureDimensions(depth_texture));
+    let clamped = clamp(frag_coord, vec2<f32>(0.0), extent - vec2<f32>(1.0));
+    return textureLoad(depth_texture, vec2<i32>(clamped), 0);
+}
+
+fn sample_scene_depth_uv(uv: vec2<f32>) -> f32 {
+    return sample_scene_depth(uv * view.viewport.zw);
 }
 
 fn near_plane_world(uv: vec2<f32>) -> vec3<f32> {

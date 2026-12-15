@@ -47,7 +47,7 @@ pub use math::{f16_bits, f16_value, height_blend_factor, lerp, smoothstep};
 pub use params::{
     DynamicParamBuffer, DynamicParamSchema, MAX_PARAM_SLOTS, ParamError, ParamType, ParamValue,
 };
-pub use post_process::{PostProcessEffect, PostProcessPlugin};
+pub use post_process::{PostProcessEffect, PostProcessExtraBindGroup, PostProcessPlugin};
 pub use shader_override::{install_shader_override, shader_override_uuid};
 pub use sky::{SkyAtmosphere, SkyExt, SkyMaterial};
 

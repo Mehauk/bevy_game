@@ -213,11 +213,12 @@ fn perspective_camera_near(clip_from_view: mat4x4<f32>) -> f32 {
 }
 
 fn uv_to_ndc(uv: vec2<f32>) -> vec2<f32> {
-    return uv * 2.0 - 1.0;
+    return vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
 }
 
 fn position_ndc_to_world(position_ndc: vec3<f32>, world_from_clip: mat4x4<f32>) -> vec3<f32> {
-    return (world_from_clip * vec4<f32>(position_ndc, 1.0)).xyz;
+    let w = world_from_clip * vec4<f32>(position_ndc, 1.0);
+    return w.xyz / w.w;
 }
 ";
 

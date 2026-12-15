@@ -12,6 +12,8 @@ pub const GEOLOGY_STRATA_SHARPNESS: f32 = 3.0;
 pub const GEOLOGY_STRATA_WARP_FREQUENCY: f32 = 0.02;
 pub const GEOLOGY_STRATA_WARP_GAIN: f32 = 1.4;
 pub const GEOLOGY_STRATA_SLOPE_BEND: f32 = 1.8;
+pub const GEOLOGY_STRATA_PINCH_FREQUENCY: f32 = 0.006;
+pub const GEOLOGY_STRATA_PINCH_GAIN: f32 = 0.55;
 pub const GEOLOGY_GRAIN_FREQUENCY: f32 = 2.0;
 pub const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
 pub const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 1.0;
@@ -121,6 +123,14 @@ mod tests {
         assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_SLOPE_BEND"),
             GEOLOGY_STRATA_SLOPE_BEND
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_PINCH_FREQUENCY"),
+            GEOLOGY_STRATA_PINCH_FREQUENCY
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_PINCH_GAIN"),
+            GEOLOGY_STRATA_PINCH_GAIN
         ));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_GRAIN_FREQUENCY"), GEOLOGY_GRAIN_FREQUENCY));
         assert!(same(
@@ -277,6 +287,27 @@ mod tests {
         assert!(
             GEOLOGY_STRATA_SLOPE_BEND < bed_metres,
             "a bend past a whole bed period folds the strata back on itself"
+        );
+    }
+
+    #[test]
+    fn the_beds_vary_in_thickness_across_a_region() {
+        let body = function_body(GEOLOGY_SHADE, "geology_strata");
+        assert!(
+            body.contains("pinch"),
+            "the bed coordinate must be scaled, not only shifted, or every bed is the same width"
+        );
+        assert!(
+            GEOLOGY_STRATA_PINCH_FREQUENCY < GEOLOGY_STRATA_WARP_FREQUENCY,
+            "bed thickness must vary over a broader scale than the fold, or it is just more wiggle"
+        );
+        assert!(
+            GEOLOGY_STRATA_PINCH_GAIN > 0.2,
+            "a pinch this small leaves every bed identically spaced, which reads as a machine pattern"
+        );
+        assert!(
+            GEOLOGY_STRATA_PINCH_GAIN < 1.0,
+            "a pinch of one reaches zero and folds the bed order back on itself"
         );
     }
 

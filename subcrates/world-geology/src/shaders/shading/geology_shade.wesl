@@ -16,6 +16,8 @@ const GEOLOGY_STRATA_SHARPNESS: f32 = 3.0;
 const GEOLOGY_STRATA_WARP_FREQUENCY: f32 = 0.02;
 const GEOLOGY_STRATA_WARP_GAIN: f32 = 1.4;
 const GEOLOGY_STRATA_SLOPE_BEND: f32 = 1.8;
+const GEOLOGY_STRATA_PINCH_FREQUENCY: f32 = 0.006;
+const GEOLOGY_STRATA_PINCH_GAIN: f32 = 0.55;
 const GEOLOGY_GRAIN_FREQUENCY: f32 = 2.0;
 const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
 const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 1.0;
@@ -106,7 +108,8 @@ fn geology_grain_gradient(
 
 fn geology_strata(v1: texture_3d<f32>, world: vec3<f32>, normal_up: f32) -> f32 {
     let warp = geology_cell(v1, world, GEOLOGY_STRATA_WARP_FREQUENCY, 0) * GEOLOGY_STRATA_WARP_GAIN;
-    let bed = world.y + normal_up * GEOLOGY_STRATA_SLOPE_BEND;
+    let pinch = 1.0 + geology_cell(v1, world, GEOLOGY_STRATA_PINCH_FREQUENCY, 1) * GEOLOGY_STRATA_PINCH_GAIN;
+    let bed = (world.y + normal_up * GEOLOGY_STRATA_SLOPE_BEND) * pinch;
     let band = saturate(sin(bed * GEOLOGY_STRATA_FREQUENCY + warp) * GEOLOGY_STRATA_PEAK);
     return pow(band, GEOLOGY_STRATA_SHARPNESS);
 }

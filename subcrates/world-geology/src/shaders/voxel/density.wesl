@@ -25,6 +25,7 @@ const DENSITY_RELIEF_RATIO: f32 = 2.0666667;
 const DENSITY_RELIEF_BROAD_WEIGHT: f32 = 0.6;
 const DENSITY_RELIEF_MIDDLE_WEIGHT: f32 = 0.4;
 const DENSITY_RELIEF_PLANE_Y: f32 = 0.0;
+const DENSITY_RELIEF_SHARPNESS: f32 = 1.5;
 
 fn density_cell(
     volume: texture_3d<f32>,
@@ -180,6 +181,11 @@ fn density_relief(
         * DENSITY_RELIEF_AMPLITUDE;
 }
 
+fn density_relief_sharp(raw: f32) -> f32 {
+    let unit = clamp(raw / DENSITY_RELIEF_AMPLITUDE, -1.0, 1.0);
+    return sign(unit) * pow(abs(unit), DENSITY_RELIEF_SHARPNESS) * DENSITY_RELIEF_AMPLITUDE;
+}
+
 fn density_compose(
     detail: f32,
     ws: vec3<f32>,
@@ -193,7 +199,7 @@ fn density_compose(
 ) -> f32 {
     let fade = density_ceiling_fade(ws.y, params);
     var density = params.surface_level - ws.y;
-    density += density_relief(v3, v0, warped) * fade;
+    density += density_relief_sharp(density_relief(v3, v0, warped)) * fade;
     density += detail * params.detail_amplitude * fade;
     density += density_ridges(v1, v2, warped, voxel_size) * params.detail_amplitude * DENSITY_RIDGE_WEIGHT * fade;
     density -= density_terraces(ws.y, params) * fade;

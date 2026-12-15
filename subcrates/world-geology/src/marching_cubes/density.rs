@@ -23,6 +23,7 @@ pub const RELIEF_FREQUENCY: f32 = 0.015;
 pub const RELIEF_RATIO: f32 = 2.0666667;
 pub const RELIEF_MIX: [f32; 2] = [0.6, 0.4];
 pub const RELIEF_PLANE_Y: f32 = 0.0;
+pub const RELIEF_SHARPNESS: f32 = 1.5;
 
 pub fn detail_octave_gain(frequency: f32, voxel_size: f32) -> f32 {
     smoothstep(
@@ -66,6 +67,11 @@ pub fn ridge_offset(vein: f32) -> f32 {
 
 pub fn relief_height(broad: f32, middle: f32) -> f32 {
     (broad * RELIEF_MIX[0] + middle * RELIEF_MIX[1]) * RELIEF_AMPLITUDE
+}
+
+pub fn relief_sharpness(height: f32) -> f32 {
+    let unit = (height / RELIEF_AMPLITUDE).clamp(-1.0, 1.0);
+    unit.signum() * unit.abs().powf(RELIEF_SHARPNESS) * RELIEF_AMPLITUDE
 }
 
 pub fn warp_offset(low: Vec3A, medium: Vec3A, strength: f32) -> Vec3A {
@@ -219,6 +225,7 @@ mod tests {
             ("DENSITY_RELIEF_BROAD_WEIGHT", RELIEF_MIX[0]),
             ("DENSITY_RELIEF_MIDDLE_WEIGHT", RELIEF_MIX[1]),
             ("DENSITY_RELIEF_PLANE_Y", RELIEF_PLANE_Y),
+            ("DENSITY_RELIEF_SHARPNESS", RELIEF_SHARPNESS),
         ];
         for (name, value) in pairs {
             let declared = constant(DENSITY, name);
@@ -447,6 +454,29 @@ mod tests {
         assert!(
             function_body(DENSITY, "density_compose").contains("density_relief("),
             "both density variants must carry the base shape"
+        );
+    }
+
+    #[test]
+    fn the_relief_sharpens_toward_its_summits_instead_of_bulging() {
+        assert!(same(relief_sharpness(0.0), 0.0));
+        assert!(same(relief_sharpness(RELIEF_AMPLITUDE), RELIEF_AMPLITUDE));
+        assert!(same(relief_sharpness(-RELIEF_AMPLITUDE), -RELIEF_AMPLITUDE));
+        assert!(
+            relief_sharpness(RELIEF_AMPLITUDE * 0.5) < RELIEF_AMPLITUDE * 0.5,
+            "an exponent at or below one leaves every summit a rounded cushion"
+        );
+        let flank = relief_sharpness(RELIEF_AMPLITUDE * 0.4)
+            - relief_sharpness(RELIEF_AMPLITUDE * 0.4 - 1.0);
+        let summit = relief_sharpness(RELIEF_AMPLITUDE * 0.9)
+            - relief_sharpness(RELIEF_AMPLITUDE * 0.9 - 1.0);
+        assert!(
+            summit > flank,
+            "the slope must keep building toward the crest or the hills stay domes"
+        );
+        assert!(
+            function_body(DENSITY, "density_compose").contains("density_relief_sharp("),
+            "the shaping belongs where the base shape enters the field, not inside the octaves"
         );
     }
 

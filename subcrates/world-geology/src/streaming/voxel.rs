@@ -15,7 +15,7 @@ use crate::marching_cubes::{
 use super::GeologyViewer;
 
 pub const MAX_DESIRED_BLOCKS: usize = MAX_POOL_BLOCKS as usize;
-pub const STREAM_RADIUS_METRES: f32 = 224.0;
+pub const STREAM_RADIUS_METRES: f32 = 288.0;
 pub const POOL_PRUNE_INTERVAL: u64 = 32;
 
 pub fn key_at(world: Vec3) -> BlockKey {
@@ -391,10 +391,27 @@ pub fn sync_voxel_blocks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wesl_probe::{constant, VOXEL_RENDER};
     use bevy::camera::visibility::{NoAutoAabb, NoFrustumCulling};
 
     fn band(limit: usize) -> Vec<Candidate> {
         candidates_in_band(Vec3::ZERO, -64.0, 80.0, limit)
+    }
+
+    #[test]
+    fn the_horizon_fade_dissolves_exactly_at_the_stream_edge() {
+        let inner = constant(VOXEL_RENDER, "VOXEL_HORIZON_FADE_INNER");
+        let outer = constant(VOXEL_RENDER, "VOXEL_HORIZON_FADE_OUTER");
+        assert!(
+            outer <= STREAM_RADIUS_METRES + BLOCK_METRES,
+            "geometry that has not faded out cannot exist past the stream edge"
+        );
+        assert!(inner < outer);
+        assert!(
+            outer - inner >= BLOCK_METRES,
+            "the fade needs a whole block of width or the edge pops"
+        );
+        assert!(inner > STREAM_RADIUS_METRES / 2.0);
     }
 
     fn block_contains(key: BlockKey, point: Vec3) -> bool {

@@ -10,13 +10,17 @@ import world_geology::shaders::shading::geology_shade::{
 };
 import world_geology::shaders::voxel::mc_types::ao_light;
 
-const VOXEL_HORIZON_FADE_INNER: f32 = 160.0;
-const VOXEL_HORIZON_FADE_OUTER: f32 = 210.0;
-const DITHER_BAYER16: array<f32, 16> = array<f32, 16>(
-    0.03125, 0.53125, 0.15625, 0.65625,
-    0.78125, 0.28125, 0.90625, 0.40625,
-    0.21875, 0.71875, 0.09375, 0.59375,
-    0.96875, 0.46875, 0.84375, 0.34375,
+const VOXEL_HORIZON_FADE_INNER: f32 = 232.0;
+const VOXEL_HORIZON_FADE_OUTER: f32 = 288.0;
+const DITHER_BAYER64: array<u32, 64> = array<u32, 64>(
+     0u, 32u,  8u, 40u,  2u, 34u, 10u, 42u,
+    48u, 16u, 56u, 24u, 50u, 18u, 58u, 26u,
+    12u, 44u,  4u, 36u, 14u, 46u,  6u, 38u,
+    60u, 28u, 52u, 20u, 62u, 30u, 54u, 22u,
+     3u, 35u, 11u, 43u,  1u, 33u,  9u, 41u,
+    51u, 19u, 59u, 27u, 49u, 17u, 57u, 25u,
+    15u, 47u,  7u, 39u, 13u, 45u,  5u, 37u,
+    63u, 31u, 55u, 23u, 61u, 29u, 53u, 21u,
 );
 
 fn dither_keep(coord: vec2<f32>, keep: f32) -> bool {
@@ -26,9 +30,9 @@ fn dither_keep(coord: vec2<f32>, keep: f32) -> bool {
     if (keep <= 0.0) {
         return false;
     }
-    let x = u32(coord.x) % 4u;
-    let y = u32(coord.y) % 4u;
-    return DITHER_BAYER16[x + y * 4u] < keep;
+    let x = u32(coord.x) % 8u;
+    let y = u32(coord.y) % 8u;
+    return f32(DITHER_BAYER64[x + y * 8u]) + 0.5 < keep * 64.0;
 }
 
 struct VoxelRenderParams {

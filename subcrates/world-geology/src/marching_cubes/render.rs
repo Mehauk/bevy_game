@@ -264,8 +264,12 @@ mod tests {
             assert_eq!(base * 2f32.powi(lod as i32), lod_voxel_metres(lod));
         }
         assert!(
-            VOXEL_RENDER.contains("DITHER_BAYER16"),
+            VOXEL_RENDER.contains("DITHER_BAYER64"),
             "fading blocks must dither, not blend"
+        );
+        assert!(
+            !VOXEL_RENDER.contains("DITHER_BAYER16"),
+            "a 4x4 matrix leaves visible dots in the fade band"
         );
     }
 

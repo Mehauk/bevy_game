@@ -14,6 +14,9 @@ const DENSITY_RIDGE_NARROW_WEIGHT: f32 = 0.3333333;
 const DENSITY_TERRACE_TAU: f32 = 6.28318530718;
 const DENSITY_DETAIL_NYQUIST_NEAR: f32 = 2.0;
 const DENSITY_DETAIL_NYQUIST_FAR: f32 = 3.0;
+const DENSITY_RIDGE_FREQUENCY: f32 = 0.061;
+const DENSITY_RIDGE_BIAS: f32 = 0.5;
+const DENSITY_RIDGE_WEIGHT: f32 = 0.5;
 
 fn density_cell(
     volume: texture_3d<f32>,
@@ -132,10 +135,21 @@ fn density_detail_light(
     return sum / FBM_NINE_WEIGHT_SUM;
 }
 
+fn density_ridges(
+    v1: texture_3d<f32>,
+    v2: texture_3d<f32>,
+    warped: vec3<f32>,
+    voxel_size: f32,
+) -> f32 {
+    let vein = ridged_3d(v1, v2, warped, DENSITY_RIDGE_FREQUENCY);
+    return (vein - DENSITY_RIDGE_BIAS) * detail_octave_gain(DENSITY_RIDGE_FREQUENCY, voxel_size);
+}
+
 fn density_compose(
     detail: f32,
     ws: vec3<f32>,
     warped: vec3<f32>,
+    voxel_size: f32,
     params: GeologyParams,
     v0: texture_3d<f32>,
     v1: texture_3d<f32>,
@@ -145,6 +159,7 @@ fn density_compose(
     let fade = density_ceiling_fade(ws.y, params);
     var density = params.surface_level - ws.y;
     density += detail * params.detail_amplitude * fade;
+    density += density_ridges(v1, v2, warped, voxel_size) * params.detail_amplitude * DENSITY_RIDGE_WEIGHT * fade;
     density -= density_terraces(ws.y, params) * fade;
     density -= density_cave_carve(v0, v1, v2, v3, warped, params);
     density += density_floor(ws.y, params);
@@ -162,7 +177,7 @@ fn density_full(
 ) -> f32 {
     let warped = ws + density_warp(v0, v1, v2, v3, ws, params);
     let detail = density_detail(v0, v1, v2, v3, warped, voxel_size);
-    return density_compose(detail, ws, warped, params, v0, v1, v2, v3);
+    return density_compose(detail, ws, warped, voxel_size, params, v0, v1, v2, v3);
 }
 
 fn density_light(
@@ -176,5 +191,5 @@ fn density_light(
 ) -> f32 {
     let warped = ws + density_warp(v0, v1, v2, v3, ws, params);
     let detail = density_detail_light(v0, v1, v2, v3, warped, voxel_size);
-    return density_compose(detail, ws, warped, params, v0, v1, v2, v3);
+    return density_compose(detail, ws, warped, voxel_size, params, v0, v1, v2, v3);
 }

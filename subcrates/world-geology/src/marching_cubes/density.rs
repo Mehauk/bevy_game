@@ -12,6 +12,9 @@ pub const RIDGE_MIX: [f32; 2] = [2.0 / 3.0, 1.0 / 3.0];
 pub const TERRACE_TAU: f32 = std::f32::consts::TAU;
 pub const DETAIL_NYQUIST_NEAR: f32 = 2.0;
 pub const DETAIL_NYQUIST_FAR: f32 = 3.0;
+pub const RIDGE_FREQUENCY: f32 = 0.061;
+pub const RIDGE_BIAS: f32 = 0.5;
+pub const RIDGE_WEIGHT: f32 = 0.5;
 
 pub fn detail_octave_gain(frequency: f32, voxel_size: f32) -> f32 {
     smoothstep(
@@ -39,6 +42,10 @@ pub fn ridged_vein(broad: f32, narrow: f32) -> f32 {
 
 pub fn cave_carve(vein: f32, threshold: f32, strength: f32) -> f32 {
     smoothstep(threshold, threshold + CAVE_WIDTH, vein) * strength
+}
+
+pub fn ridge_offset(vein: f32) -> f32 {
+    vein - RIDGE_BIAS
 }
 
 pub fn warp_offset(low: Vec3A, medium: Vec3A, strength: f32) -> Vec3A {
@@ -180,6 +187,9 @@ mod tests {
             ("DENSITY_TERRACE_TAU", TERRACE_TAU),
             ("DENSITY_DETAIL_NYQUIST_NEAR", DETAIL_NYQUIST_NEAR),
             ("DENSITY_DETAIL_NYQUIST_FAR", DETAIL_NYQUIST_FAR),
+            ("DENSITY_RIDGE_FREQUENCY", RIDGE_FREQUENCY),
+            ("DENSITY_RIDGE_BIAS", RIDGE_BIAS),
+            ("DENSITY_RIDGE_WEIGHT", RIDGE_WEIGHT),
         ];
         for (name, value) in pairs {
             let declared = constant(DENSITY, name);
@@ -279,6 +289,46 @@ mod tests {
             strong > 5.0,
             "a full-strength vein must be able to open a several-metre tunnel, got {strong}"
         );
+    }
+
+    #[test]
+    fn ridges_build_as_much_as_they_carve() {
+        assert!(
+            same(ridge_offset(0.5), 0.0),
+            "the bias centres the ridge so the whole field does not sink"
+        );
+        assert!(ridge_offset(1.0) > 0.0, "a vein crest must push the surface up");
+        assert!(ridge_offset(0.0) < 0.0, "between veins the surface must drop");
+        assert!(same(ridge_offset(1.0), -ridge_offset(0.0)));
+    }
+
+    #[test]
+    fn the_ridge_band_is_representable_and_shared() {
+        assert_eq!(
+            detail_octave_gain(RIDGE_FREQUENCY, 1.0),
+            1.0,
+            "a ridge octave the voxel grid cannot carry would vanish from the mesh"
+        );
+        assert!(
+            RIDGE_WEIGHT > 0.0 && RIDGE_WEIGHT < 1.0,
+            "the ridges season the detail amplitude, they are not a second terrain"
+        );
+        let body = function_body(DENSITY, "density_ridges");
+        assert!(body.contains("ridged_3d("), "the creases must come from the ridged vein");
+        assert!(
+            body.contains("detail_octave_gain("),
+            "the ridges must be band-limited like every other octave"
+        );
+        assert!(
+            function_body(DENSITY, "density_compose").contains("density_ridges("),
+            "both density variants must carry the same creases"
+        );
+        for name in ["density_full", "density_light"] {
+            assert!(
+                function_body(DENSITY, name).contains("voxel_size, params"),
+                "{name} must hand its voxel size to the composer"
+            );
+        }
     }
 
     #[test]

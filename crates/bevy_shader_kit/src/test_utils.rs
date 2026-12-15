@@ -406,9 +406,15 @@ impl MultiRootResolver {
         if !is_entry_point(source) && source.contains("fn ") && module.functions.is_empty() {
             return Err("the transpiled module kept no functions".to_string());
         }
-        validator
-            .validate(&module)
-            .map_err(|error| format!("{error}"))?;
+        validator.validate(&module).map_err(|error| {
+            let mut message = format!("{error}");
+            let mut cause = std::error::Error::source(&error);
+            while let Some(inner) = cause {
+                message.push_str(&format!("\ncaused by: {inner}"));
+                cause = std::error::Error::source(inner);
+            }
+            message
+        })?;
         Ok(())
     }
 }

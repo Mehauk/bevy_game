@@ -4,6 +4,7 @@ pub const GEOLOGY_ROCK_ROUGHNESS: f32 = 0.72;
 pub const GEOLOGY_SLOPE_LOW: f32 = 0.65;
 pub const GEOLOGY_SLOPE_HIGH: f32 = 0.85;
 pub const GEOLOGY_SLOPE_NOISE: f32 = 0.25;
+pub const GEOLOGY_SILT_COVERAGE: f32 = 0.56;
 pub const GEOLOGY_PATCH_FREQUENCY: f32 = 0.04;
 pub const GEOLOGY_CLIMATE_FREQUENCY: f32 = 0.0016;
 pub const GEOLOGY_STRATA_FREQUENCY: f32 = 0.55;
@@ -131,6 +132,10 @@ mod tests {
         assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_PINCH_GAIN"),
             GEOLOGY_STRATA_PINCH_GAIN
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_SILT_COVERAGE"),
+            GEOLOGY_SILT_COVERAGE
         ));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_GRAIN_FREQUENCY"), GEOLOGY_GRAIN_FREQUENCY));
         assert!(same(
@@ -308,6 +313,22 @@ mod tests {
         assert!(
             GEOLOGY_STRATA_PINCH_GAIN < 1.0,
             "a pinch of one reaches zero and folds the bed order back on itself"
+        );
+    }
+
+    #[test]
+    fn soil_leaves_the_bedding_visible_through_it() {
+        assert!(
+            GEOLOGY_SILT_COVERAGE < 1.0,
+            "soil that fully replaces the rock erases every bed on a flat"
+        );
+        assert!(
+            GEOLOGY_SILT_COVERAGE > 0.4,
+            "soil this thin leaves the flats looking like bare rock"
+        );
+        assert!(
+            function_body(GEOLOGY_SHADE, "geology_surface_shade").contains("GEOLOGY_SILT_COVERAGE"),
+            "the sediment mask must be scaled where the albedo is composed"
         );
     }
 

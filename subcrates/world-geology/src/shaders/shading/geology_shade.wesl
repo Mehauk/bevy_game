@@ -9,6 +9,7 @@ const GEOLOGY_ROCK_ROUGHNESS: f32 = 0.72;
 const GEOLOGY_SLOPE_LOW: f32 = 0.65;
 const GEOLOGY_SLOPE_HIGH: f32 = 0.85;
 const GEOLOGY_SLOPE_NOISE: f32 = 0.25;
+const GEOLOGY_SILT_COVERAGE: f32 = 0.56;
 const GEOLOGY_PATCH_FREQUENCY: f32 = 0.04;
 const GEOLOGY_STRATA_FREQUENCY: f32 = 0.55;
 const GEOLOGY_STRATA_PEAK: f32 = 1.15;
@@ -152,7 +153,7 @@ fn geology_surface_shade(
     );
     let silt = mix(GEOLOGY_SILT_DARK, GEOLOGY_SILT_LIGHT, patch_noise);
     return GeologyShade(
-        mix(stone, silt, sediment),
+        mix(stone, silt, sediment * GEOLOGY_SILT_COVERAGE),
         bumped,
         mix(GEOLOGY_ROCK_ROUGHNESS, GEOLOGY_SAND_ROUGHNESS, sediment),
         occlusion,

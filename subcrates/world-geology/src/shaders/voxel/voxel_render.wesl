@@ -10,8 +10,8 @@ import world_geology::shaders::shading::geology_shade::{
 };
 import world_geology::shaders::voxel::mc_types::ao_light;
 
-const VOXEL_HORIZON_FADE_INNER: f32 = 232.0;
-const VOXEL_HORIZON_FADE_OUTER: f32 = 288.0;
+const VOXEL_HORIZON_FADE_INNER: f32 = 300.0;
+const VOXEL_HORIZON_FADE_OUTER: f32 = 340.0;
 const DITHER_BAYER64: array<u32, 64> = array<u32, 64>(
      0u, 32u,  8u, 40u,  2u, 34u, 10u, 42u,
     48u, 16u, 56u, 24u, 50u, 18u, 58u, 26u,

@@ -399,19 +399,18 @@ mod tests {
     }
 
     #[test]
-    fn the_horizon_fade_dissolves_exactly_at_the_stream_edge() {
+    fn the_far_dither_only_discards_geometry_we_are_losing() {
         let inner = constant(VOXEL_RENDER, "VOXEL_HORIZON_FADE_INNER");
         let outer = constant(VOXEL_RENDER, "VOXEL_HORIZON_FADE_OUTER");
         assert!(
-            outer <= STREAM_RADIUS_METRES + BLOCK_METRES,
-            "geometry that has not faded out cannot exist past the stream edge"
+            inner >= STREAM_RADIUS_METRES,
+            "the dither may not cut geometry the streamer still intends to keep"
         );
         assert!(inner < outer);
         assert!(
             outer - inner >= BLOCK_METRES,
             "the fade needs a whole block of width or the edge pops"
         );
-        assert!(inner > STREAM_RADIUS_METRES / 2.0);
     }
 
     fn block_contains(key: BlockKey, point: Vec3) -> bool {

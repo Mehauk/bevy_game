@@ -12,7 +12,7 @@ pub const GEOLOGY_STRATA_WARP_FREQUENCY: f32 = 0.02;
 pub const GEOLOGY_STRATA_WARP_GAIN: f32 = 1.0;
 pub const GEOLOGY_GRAIN_FREQUENCY: f32 = 2.0;
 pub const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
-pub const GEOLOGY_GRAIN_EPS_METRES: f32 = 0.25;
+pub const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 1.0;
 pub const GEOLOGY_GRAIN_GAIN: f32 = 0.4;
 pub const GEOLOGY_MIP_NEAR_RATIO: f32 = 0.25;
 pub const GEOLOGY_MIP_FAR_RATIO: f32 = 0.5;
@@ -98,8 +98,8 @@ mod tests {
             GEOLOGY_GRAIN_OCTAVE_RATIO
         ));
         assert!(same(
-            constant(GEOLOGY_SHADE, "GEOLOGY_GRAIN_EPS_METRES"),
-            GEOLOGY_GRAIN_EPS_METRES
+            constant(GEOLOGY_SHADE, "GEOLOGY_GRAIN_SLOPE_CELLS"),
+            GEOLOGY_GRAIN_SLOPE_CELLS
         ));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_GRAIN_GAIN"), GEOLOGY_GRAIN_GAIN));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_MIP_NEAR_RATIO"), GEOLOGY_MIP_NEAR_RATIO));
@@ -121,7 +121,11 @@ mod tests {
             NOISE_VOLUME_SIZE as i32,
             "a noise tile holds a fixed number of cells, so frequencies are cells per metre"
         );
-        for name in ["geology_grain_height", "geology_strata", "geology_surface_shade"] {
+        for name in [
+            "geology_grain_octave_slope",
+            "geology_strata",
+            "geology_surface_shade",
+        ] {
             let body = function_body(GEOLOGY_SHADE, name);
             assert!(
                 body.contains("geology_cell("),
@@ -200,16 +204,29 @@ mod tests {
 
     #[test]
     fn the_grain_uses_four_octaves() {
-        let body = function_body(GEOLOGY_SHADE, "geology_grain_height");
-        assert_eq!(body.matches("geology_cell(").count(), 4);
-        assert_eq!(body.matches("geology_mip_cut(").count(), 4);
-        assert!(body.contains("swell_gain * geology_cell("));
-        assert!(body.contains("middle_gain * geology_cell("));
-        assert!(body.contains("narrow_gain * geology_cell("));
+        let body = function_body(GEOLOGY_SHADE, "geology_grain_gradient");
+        assert_eq!(body.matches("geology_grain_octave_slope(").count(), 4);
+        assert!(body.contains("1.0 / step, footprint)"));
+        assert!(body.contains("1.0 / (step * step), footprint)"));
         assert!(
             !body.contains("0.5 * geology_cell("),
             "amplitudes that halve as the frequency doubles make the narrowest octave dominate the normal"
         );
+    }
+
+    #[test]
+    fn the_slope_stencil_widens_with_the_octave() {
+        assert!(
+            GEOLOGY_GRAIN_SLOPE_CELLS >= 1.0,
+            "a stencil inside one noise cell reads that cell's local slope, which prints the texel lattice as squares"
+        );
+        let body = function_body(GEOLOGY_SHADE, "geology_grain_octave_slope");
+        assert!(
+            body.contains("GEOLOGY_GRAIN_SLOPE_CELLS / cells_per_metre"),
+            "a cell is one over the frequency, so the stencil has to widen with the octave"
+        );
+        assert_eq!(body.matches("geology_cell(").count(), 6);
+        assert_eq!(body.matches("geology_mip_cut(").count(), 1);
     }
 
     #[test]

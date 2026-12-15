@@ -55,6 +55,7 @@ impl GeologyConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::marching_cubes::TERRACE_MAX_STRENGTH;
     use bevy::render::render_resource::ShaderType;
 
     #[test]
@@ -67,6 +68,15 @@ mod tests {
         assert!(params.ceiling_fade > 0.0);
         assert!(params.terrace_step > 0.0);
         assert!(params.cave_threshold > 0.0 && params.cave_threshold < 1.0);
+    }
+
+    #[test]
+    fn the_default_terraces_never_fold_the_field() {
+        let params = &GeologyConfig::default().params;
+        assert!(
+            params.terrace_strength < TERRACE_MAX_STRENGTH,
+            "the terraces must stay a heightfield, not fold into overhangs"
+        );
     }
 
     #[test]

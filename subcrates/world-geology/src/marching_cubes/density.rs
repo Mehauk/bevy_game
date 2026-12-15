@@ -10,6 +10,7 @@ pub const FLOOR_RAMP: f32 = 0.25;
 pub const CAVE_WIDTH: f32 = 0.35;
 pub const RIDGE_MIX: [f32; 2] = [2.0 / 3.0, 1.0 / 3.0];
 pub const TERRACE_TAU: f32 = std::f32::consts::TAU;
+pub const TERRACE_MAX_STRENGTH: f32 = 1.0 / std::f32::consts::PI;
 pub const DETAIL_NYQUIST_NEAR: f32 = 2.0;
 pub const DETAIL_NYQUIST_FAR: f32 = 3.0;
 pub const RIDGE_FREQUENCY: f32 = 0.061;
@@ -31,6 +32,10 @@ pub fn detail_octave_gain(frequency: f32, voxel_size: f32) -> f32 {
 
 pub fn terrace_cut(y: f32, step: f32, strength: f32) -> f32 {
     (0.5 - 0.5 * (TERRACE_TAU * y / step).cos()) * strength * step
+}
+
+pub fn terrace_slope(strength: f32) -> f32 {
+    TERRACE_TAU * 0.5 * strength
 }
 
 pub fn floor_fill(hard_floor_y: f32, y: f32, weight: f32) -> f32 {
@@ -251,6 +256,34 @@ mod tests {
                 "y {y} cut {cut}, outside its amplitude"
             );
         }
+    }
+
+    #[test]
+    fn the_terrace_cut_keeps_the_field_rising_with_height() {
+        let step = 14.0;
+        for strength in [0.05, 0.125, 0.3] {
+            let mut previous = f32::NEG_INFINITY;
+            for tenth in -600..=600 {
+                let y = tenth as f32 * 0.1;
+                let profile = y + terrace_cut(y, step, strength);
+                assert!(
+                    profile > previous,
+                    "the surface folded at y {y} with strength {strength}"
+                );
+                previous = profile;
+            }
+        }
+        let mut previous = f32::NEG_INFINITY;
+        let mut folded = false;
+        for tenth in -600..=600 {
+            let y = tenth as f32 * 0.1;
+            let profile = y + terrace_cut(y, step, 0.4);
+            folded |= profile <= previous;
+            previous = profile;
+        }
+        assert!(folded, "a strength past the limit must be able to fold the field");
+        assert!(terrace_slope(TERRACE_MAX_STRENGTH) > 1.0 - 1.0e-6);
+        assert!(terrace_slope(TERRACE_MAX_STRENGTH) < 1.0 + 1.0e-6);
     }
 
     #[test]

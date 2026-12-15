@@ -19,6 +19,8 @@ const DENSITY_DETAIL_NYQUIST_FAR: f32 = 3.0;
 const DENSITY_RIDGE_FREQUENCY: f32 = 0.061;
 const DENSITY_RIDGE_BIAS: f32 = 0.5;
 const DENSITY_RIDGE_WEIGHT: f32 = 0.7;
+const DENSITY_RIDGE_COARSE_FREQUENCY: f32 = 0.03;
+const DENSITY_RIDGE_COARSE_GAIN: f32 = 0.4;
 const DENSITY_RELIEF_AMPLITUDE: f32 = 36.0;
 const DENSITY_RELIEF_FREQUENCY: f32 = 0.015;
 const DENSITY_RELIEF_RATIO: f32 = 2.0666667;
@@ -154,8 +156,10 @@ fn density_ridges(
     warped: vec3<f32>,
     voxel_size: f32,
 ) -> f32 {
-    let vein = ridged_3d(v1, v2, warped, DENSITY_RIDGE_FREQUENCY);
-    return (vein - DENSITY_RIDGE_BIAS) * detail_octave_gain(DENSITY_RIDGE_FREQUENCY, voxel_size);
+    let fine = ridged_3d(v1, v2, warped, DENSITY_RIDGE_FREQUENCY) - DENSITY_RIDGE_BIAS;
+    let coarse = ridged_3d(v2, v1, warped, DENSITY_RIDGE_COARSE_FREQUENCY) - DENSITY_RIDGE_BIAS;
+    return (fine + coarse * DENSITY_RIDGE_COARSE_GAIN)
+        * detail_octave_gain(DENSITY_RIDGE_FREQUENCY, voxel_size);
 }
 
 fn density_relief(

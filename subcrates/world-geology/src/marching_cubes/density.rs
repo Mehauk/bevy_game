@@ -18,6 +18,8 @@ pub const DETAIL_NYQUIST_FAR: f32 = 3.0;
 pub const RIDGE_FREQUENCY: f32 = 0.061;
 pub const RIDGE_BIAS: f32 = 0.5;
 pub const RIDGE_WEIGHT: f32 = 0.7;
+pub const RIDGE_COARSE_FREQUENCY: f32 = 0.03;
+pub const RIDGE_COARSE_GAIN: f32 = 0.4;
 pub const RELIEF_AMPLITUDE: f32 = 36.0;
 pub const RELIEF_FREQUENCY: f32 = 0.015;
 pub const RELIEF_RATIO: f32 = 2.0666667;
@@ -219,6 +221,8 @@ mod tests {
             ("DENSITY_RIDGE_FREQUENCY", RIDGE_FREQUENCY),
             ("DENSITY_RIDGE_BIAS", RIDGE_BIAS),
             ("DENSITY_RIDGE_WEIGHT", RIDGE_WEIGHT),
+            ("DENSITY_RIDGE_COARSE_FREQUENCY", RIDGE_COARSE_FREQUENCY),
+            ("DENSITY_RIDGE_COARSE_GAIN", RIDGE_COARSE_GAIN),
             ("DENSITY_RELIEF_AMPLITUDE", RELIEF_AMPLITUDE),
             ("DENSITY_RELIEF_FREQUENCY", RELIEF_FREQUENCY),
             ("DENSITY_RELIEF_RATIO", RELIEF_RATIO),
@@ -458,6 +462,27 @@ mod tests {
         assert!(
             function_body(DENSITY, "density_compose").contains("density_relief("),
             "both density variants must carry the base shape"
+        );
+    }
+
+    #[test]
+    fn the_creases_carry_two_scales_of_ridge() {
+        assert!(
+            RIDGE_COARSE_FREQUENCY > RELIEF_FREQUENCY && RIDGE_COARSE_FREQUENCY < RIDGE_FREQUENCY,
+            "the coarse vein must fill the gap between the base shape and the fine crests, not repeat either"
+        );
+        assert!(
+            RIDGE_COARSE_GAIN > 0.0 && RIDGE_COARSE_GAIN < 1.0,
+            "the coarse vein rides alongside the fine one, so a gain of one would let it drown the crests"
+        );
+        let body = function_body(DENSITY, "density_ridges");
+        assert!(
+            body.matches("ridged_3d(").count() >= 2,
+            "one ridged vein serrates the near crests but leaves the far skyline smooth"
+        );
+        assert!(
+            !body.contains("vein"),
+            "the two scales must stay centred separately, not be averaged into one vein"
         );
     }
 

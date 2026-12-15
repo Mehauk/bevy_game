@@ -5,6 +5,7 @@ pub const GEOLOGY_SLOPE_LOW: f32 = 0.65;
 pub const GEOLOGY_SLOPE_HIGH: f32 = 0.85;
 pub const GEOLOGY_SLOPE_NOISE: f32 = 0.25;
 pub const GEOLOGY_PATCH_FREQUENCY: f32 = 0.04;
+pub const GEOLOGY_CLIMATE_FREQUENCY: f32 = 0.0016;
 pub const GEOLOGY_STRATA_FREQUENCY: f32 = 0.55;
 pub const GEOLOGY_STRATA_PEAK: f32 = 1.15;
 pub const GEOLOGY_STRATA_SHARPNESS: f32 = 3.0;
@@ -72,6 +73,23 @@ mod tests {
         (a - b).abs() < 1.0e-4
     }
 
+    fn rgb(name: &str) -> [f32; 3] {
+        let marker = format!("const {name}: vec3<f32> = vec3<f32>(");
+        let at = GEOLOGY_SHADE
+            .find(&marker)
+            .unwrap_or_else(|| panic!("{name} must declare a vec3<f32> colour"));
+        let tail = &GEOLOGY_SHADE[at + marker.len()..];
+        let body = &tail[..tail.find(')').expect("a closed colour literal")];
+        let channels: Vec<f32> = body
+            .split(',')
+            .map(|token| token.trim().parse().expect("a colour channel"))
+            .collect();
+        let [red, green, blue] = channels.as_slice() else {
+            panic!("{name} must hold three channels");
+        };
+        [*red, *green, *blue]
+    }
+
     #[test]
     fn the_shader_constants_match_the_rust_table() {
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_CELLS_PER_TILE"), GEOLOGY_CELLS_PER_TILE));
@@ -81,6 +99,10 @@ mod tests {
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_SLOPE_HIGH"), GEOLOGY_SLOPE_HIGH));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_SLOPE_NOISE"), GEOLOGY_SLOPE_NOISE));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_PATCH_FREQUENCY"), GEOLOGY_PATCH_FREQUENCY));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_CLIMATE_FREQUENCY"),
+            GEOLOGY_CLIMATE_FREQUENCY
+        ));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_FREQUENCY"), GEOLOGY_STRATA_FREQUENCY));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_PEAK"), GEOLOGY_STRATA_PEAK));
         assert!(same(
@@ -124,6 +146,7 @@ mod tests {
         for name in [
             "geology_grain_octave_slope",
             "geology_strata",
+            "geology_climate",
             "geology_surface_shade",
         ] {
             let body = function_body(GEOLOGY_SHADE, name);
@@ -155,6 +178,45 @@ mod tests {
         );
         let body = function_body(GEOLOGY_SHADE, "geology_strata");
         assert!(body.contains("pow("), "the beds need the sharpening power");
+    }
+
+    #[test]
+    fn the_rock_ramp_spans_hue_and_not_only_lightness() {
+        let deep = rgb("GEOLOGY_ROCK_DEEP");
+        let umber = rgb("GEOLOGY_ROCK_UMBER");
+        let slab = rgb("GEOLOGY_ROCK_SLAB");
+        let bed = rgb("GEOLOGY_ROCK_BED");
+        for colour in [deep, umber, bed] {
+            let high = colour.iter().fold(0.0f32, |best, c| best.max(*c));
+            let low = colour.iter().fold(f32::MAX, |best, c| best.min(*c));
+            assert!(high - low > 0.03, "{colour:?} is grey, so its beds can only change brightness");
+        }
+        assert!(
+            umber[0] > umber[2] && deep[2] > deep[0],
+            "the climate must rotate the dark rock between umber and slate, or every region shares one hue"
+        );
+        assert!(
+            bed[0] > bed[2] && slab[0] <= slab[2],
+            "the bright beds must rotate between pale grey and cream"
+        );
+        let foot = (deep[0] + deep[1] + deep[2]) / 3.0;
+        let crest = (bed[0] + bed[1] + bed[2]) / 3.0;
+        assert!(
+            crest / foot < 3.5,
+            "a {crest:.3} over {foot:.3} swing is what prints the beds as bright hairlines"
+        );
+    }
+
+    #[test]
+    fn the_climate_varies_far_broader_than_the_patch_mottling() {
+        assert!(
+            GEOLOGY_CLIMATE_FREQUENCY * 10.0 < GEOLOGY_PATCH_FREQUENCY,
+            "climate zones must be regions, not another speckle"
+        );
+        assert!(
+            function_body(GEOLOGY_SHADE, "geology_surface_shade").contains("geology_climate("),
+            "the rock colour must be tinted by the climate, not fixed for the whole world"
+        );
     }
 
     #[test]

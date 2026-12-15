@@ -24,10 +24,13 @@ const GEOLOGY_MIP_FAR_RATIO: f32 = 0.5;
 const GEOLOGY_DETAIL_NEAR_METRES: f32 = 60.0;
 const GEOLOGY_DETAIL_FAR_METRES: f32 = 180.0;
 
-const GEOLOGY_SILT_LIGHT: vec3<f32> = vec3<f32>(0.30, 0.28, 0.25);
-const GEOLOGY_SILT_DARK: vec3<f32> = vec3<f32>(0.21, 0.20, 0.18);
-const GEOLOGY_STONE_LIGHT: vec3<f32> = vec3<f32>(0.42, 0.40, 0.37);
-const GEOLOGY_STONE_DARK: vec3<f32> = vec3<f32>(0.10, 0.10, 0.12);
+const GEOLOGY_CLIMATE_FREQUENCY: f32 = 0.0016;
+const GEOLOGY_SILT_LIGHT: vec3<f32> = vec3<f32>(0.295, 0.240, 0.160);
+const GEOLOGY_SILT_DARK: vec3<f32> = vec3<f32>(0.150, 0.118, 0.082);
+const GEOLOGY_ROCK_DEEP: vec3<f32> = vec3<f32>(0.095, 0.108, 0.150);
+const GEOLOGY_ROCK_UMBER: vec3<f32> = vec3<f32>(0.160, 0.122, 0.086);
+const GEOLOGY_ROCK_SLAB: vec3<f32> = vec3<f32>(0.380, 0.385, 0.385);
+const GEOLOGY_ROCK_BED: vec3<f32> = vec3<f32>(0.470, 0.408, 0.300);
 
 struct GeologyShade {
     albedo: vec3<f32>,
@@ -106,6 +109,10 @@ fn geology_strata(v1: texture_3d<f32>, world: vec3<f32>) -> f32 {
     return pow(band, GEOLOGY_STRATA_SHARPNESS);
 }
 
+fn geology_climate(v0: texture_3d<f32>, world: vec3<f32>) -> f32 {
+    return 0.5 + 0.5 * geology_cell(v0, world, GEOLOGY_CLIMATE_FREQUENCY, 3);
+}
+
 fn geology_surface_shade(
     v0: texture_3d<f32>,
     v1: texture_3d<f32>,
@@ -132,7 +139,12 @@ fn geology_surface_shade(
         GEOLOGY_SLOPE_HIGH,
         normal.y + (patch_noise - 0.5) * GEOLOGY_SLOPE_NOISE,
     );
-    let stone = mix(GEOLOGY_STONE_DARK, GEOLOGY_STONE_LIGHT, geology_strata(v1, world));
+    let climate = geology_climate(v0, world);
+    let stone = mix(
+        mix(GEOLOGY_ROCK_DEEP, GEOLOGY_ROCK_UMBER, climate),
+        mix(GEOLOGY_ROCK_SLAB, GEOLOGY_ROCK_BED, climate),
+        geology_strata(v1, world),
+    );
     let silt = mix(GEOLOGY_SILT_DARK, GEOLOGY_SILT_LIGHT, patch_noise);
     return GeologyShade(
         mix(stone, silt, sediment),

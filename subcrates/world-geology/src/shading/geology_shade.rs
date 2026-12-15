@@ -10,7 +10,8 @@ pub const GEOLOGY_STRATA_FREQUENCY: f32 = 0.55;
 pub const GEOLOGY_STRATA_PEAK: f32 = 1.15;
 pub const GEOLOGY_STRATA_SHARPNESS: f32 = 3.0;
 pub const GEOLOGY_STRATA_WARP_FREQUENCY: f32 = 0.02;
-pub const GEOLOGY_STRATA_WARP_GAIN: f32 = 1.0;
+pub const GEOLOGY_STRATA_WARP_GAIN: f32 = 1.4;
+pub const GEOLOGY_STRATA_SLOPE_BEND: f32 = 1.8;
 pub const GEOLOGY_GRAIN_FREQUENCY: f32 = 2.0;
 pub const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
 pub const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 1.0;
@@ -113,7 +114,14 @@ mod tests {
             constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_WARP_FREQUENCY"),
             GEOLOGY_STRATA_WARP_FREQUENCY
         ));
-        assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_WARP_GAIN"), GEOLOGY_STRATA_WARP_GAIN));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_WARP_GAIN"),
+            GEOLOGY_STRATA_WARP_GAIN
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_SLOPE_BEND"),
+            GEOLOGY_STRATA_SLOPE_BEND
+        ));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_GRAIN_FREQUENCY"), GEOLOGY_GRAIN_FREQUENCY));
         assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_GRAIN_OCTAVE_RATIO"),
@@ -226,6 +234,45 @@ mod tests {
         assert!(
             fold_radians < carrier_radians / 4.0,
             "a fold of more than a quarter period smears the beds into mush"
+        );
+    }
+
+    #[test]
+    fn the_shader_declares_each_constant_once() {
+        let mut names: Vec<&str> = GEOLOGY_SHADE
+            .lines()
+            .filter_map(|line| line.strip_prefix("const "))
+            .filter_map(|rest| rest.split(':').next())
+            .collect();
+        let declared = names.len();
+        assert!(
+            declared > 20,
+            "the scan found {declared} constants, so it is not reading the shader at all"
+        );
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(
+            names.len(),
+            declared,
+            "a repeated const compiles on the cpu and only dies at transpile"
+        );
+    }
+
+    #[test]
+    fn the_beds_bend_over_edges_instead_of_outlining_them() {
+        let body = function_body(GEOLOGY_SHADE, "geology_strata");
+        assert!(
+            body.contains("normal_up"),
+            "the bed coordinate must move with slope, or every flat at one elevation lights up as a stripe"
+        );
+        let bed_metres = std::f32::consts::TAU / GEOLOGY_STRATA_FREQUENCY;
+        assert!(
+            GEOLOGY_STRATA_SLOPE_BEND * 2.0 > bed_metres / 4.0,
+            "a bend under a quarter bed period still prints each tread as an outline"
+        );
+        assert!(
+            GEOLOGY_STRATA_SLOPE_BEND < bed_metres,
+            "a bend past a whole bed period folds the strata back on itself"
         );
     }
 

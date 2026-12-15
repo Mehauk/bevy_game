@@ -14,7 +14,8 @@ const GEOLOGY_STRATA_FREQUENCY: f32 = 0.55;
 const GEOLOGY_STRATA_PEAK: f32 = 1.15;
 const GEOLOGY_STRATA_SHARPNESS: f32 = 3.0;
 const GEOLOGY_STRATA_WARP_FREQUENCY: f32 = 0.02;
-const GEOLOGY_STRATA_WARP_GAIN: f32 = 1.0;
+const GEOLOGY_STRATA_WARP_GAIN: f32 = 1.4;
+const GEOLOGY_STRATA_SLOPE_BEND: f32 = 1.8;
 const GEOLOGY_GRAIN_FREQUENCY: f32 = 2.0;
 const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
 const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 1.0;
@@ -29,8 +30,8 @@ const GEOLOGY_SILT_LIGHT: vec3<f32> = vec3<f32>(0.295, 0.240, 0.160);
 const GEOLOGY_SILT_DARK: vec3<f32> = vec3<f32>(0.150, 0.118, 0.082);
 const GEOLOGY_ROCK_DEEP: vec3<f32> = vec3<f32>(0.095, 0.108, 0.150);
 const GEOLOGY_ROCK_UMBER: vec3<f32> = vec3<f32>(0.160, 0.122, 0.086);
-const GEOLOGY_ROCK_SLAB: vec3<f32> = vec3<f32>(0.380, 0.385, 0.385);
-const GEOLOGY_ROCK_BED: vec3<f32> = vec3<f32>(0.470, 0.408, 0.300);
+const GEOLOGY_ROCK_SLAB: vec3<f32> = vec3<f32>(0.320, 0.326, 0.330);
+const GEOLOGY_ROCK_BED: vec3<f32> = vec3<f32>(0.400, 0.350, 0.262);
 
 struct GeologyShade {
     albedo: vec3<f32>,
@@ -103,9 +104,10 @@ fn geology_grain_gradient(
         geology_grain_octave_slope(v3, world, narrow, 2, 1.0 / (step * step), footprint);
 }
 
-fn geology_strata(v1: texture_3d<f32>, world: vec3<f32>) -> f32 {
+fn geology_strata(v1: texture_3d<f32>, world: vec3<f32>, normal_up: f32) -> f32 {
     let warp = geology_cell(v1, world, GEOLOGY_STRATA_WARP_FREQUENCY, 0) * GEOLOGY_STRATA_WARP_GAIN;
-    let band = saturate(sin(world.y * GEOLOGY_STRATA_FREQUENCY + warp) * GEOLOGY_STRATA_PEAK);
+    let bed = world.y + normal_up * GEOLOGY_STRATA_SLOPE_BEND;
+    let band = saturate(sin(bed * GEOLOGY_STRATA_FREQUENCY + warp) * GEOLOGY_STRATA_PEAK);
     return pow(band, GEOLOGY_STRATA_SHARPNESS);
 }
 
@@ -143,7 +145,7 @@ fn geology_surface_shade(
     let stone = mix(
         mix(GEOLOGY_ROCK_DEEP, GEOLOGY_ROCK_UMBER, climate),
         mix(GEOLOGY_ROCK_SLAB, GEOLOGY_ROCK_BED, climate),
-        geology_strata(v1, world),
+        geology_strata(v1, world, normal.y),
     );
     let silt = mix(GEOLOGY_SILT_DARK, GEOLOGY_SILT_LIGHT, patch_noise);
     return GeologyShade(

@@ -210,8 +210,12 @@ mod tests {
         let foot = (deep[0] + deep[1] + deep[2]) / 3.0;
         let crest = (bed[0] + bed[1] + bed[2]) / 3.0;
         assert!(
-            crest / foot < 3.5,
+            crest / foot < 2.6,
             "a {crest:.3} over {foot:.3} swing is what prints the beds as bright hairlines"
+        );
+        assert!(
+            crest / foot > 1.6,
+            "a {crest:.3} over {foot:.3} swing hides the beds entirely and the rock reads as moulded clay"
         );
     }
 

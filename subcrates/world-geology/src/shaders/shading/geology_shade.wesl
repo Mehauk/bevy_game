@@ -30,8 +30,8 @@ const GEOLOGY_SILT_LIGHT: vec3<f32> = vec3<f32>(0.295, 0.240, 0.160);
 const GEOLOGY_SILT_DARK: vec3<f32> = vec3<f32>(0.150, 0.118, 0.082);
 const GEOLOGY_ROCK_DEEP: vec3<f32> = vec3<f32>(0.095, 0.108, 0.150);
 const GEOLOGY_ROCK_UMBER: vec3<f32> = vec3<f32>(0.160, 0.122, 0.086);
-const GEOLOGY_ROCK_SLAB: vec3<f32> = vec3<f32>(0.320, 0.326, 0.330);
-const GEOLOGY_ROCK_BED: vec3<f32> = vec3<f32>(0.400, 0.350, 0.262);
+const GEOLOGY_ROCK_SLAB: vec3<f32> = vec3<f32>(0.248, 0.253, 0.258);
+const GEOLOGY_ROCK_BED: vec3<f32> = vec3<f32>(0.302, 0.264, 0.198);
 
 struct GeologyShade {
     albedo: vec3<f32>,

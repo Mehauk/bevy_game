@@ -28,6 +28,7 @@ const DENSITY_RELIEF_BROAD_WEIGHT: f32 = 0.6;
 const DENSITY_RELIEF_MIDDLE_WEIGHT: f32 = 0.4;
 const DENSITY_RELIEF_PLANE_Y: f32 = 0.0;
 const DENSITY_RELIEF_SHARPNESS: f32 = 1.5;
+const DENSITY_RELIEF_CREASE: f32 = 0.5;
 
 fn density_cell(
     volume: texture_3d<f32>,
@@ -162,6 +163,10 @@ fn density_ridges(
         * detail_octave_gain(DENSITY_RIDGE_FREQUENCY, voxel_size);
 }
 
+fn density_middle_crease(value: f32) -> f32 {
+    return value * (1.0 + DENSITY_RELIEF_CREASE - DENSITY_RELIEF_CREASE * value * value);
+}
+
 fn density_relief(
     v3: texture_3d<f32>,
     v0: texture_3d<f32>,
@@ -181,7 +186,8 @@ fn density_relief(
         DENSITY_RELIEF_FREQUENCY * DENSITY_RELIEF_RATIO,
         1,
     );
-    return (broad * DENSITY_RELIEF_BROAD_WEIGHT + middle * DENSITY_RELIEF_MIDDLE_WEIGHT)
+    return (density_middle_crease(broad) * DENSITY_RELIEF_BROAD_WEIGHT
+        + middle * DENSITY_RELIEF_MIDDLE_WEIGHT)
         * DENSITY_RELIEF_AMPLITUDE;
 }
 

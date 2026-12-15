@@ -26,6 +26,7 @@ pub const RELIEF_RATIO: f32 = 2.0666667;
 pub const RELIEF_MIX: [f32; 2] = [0.6, 0.4];
 pub const RELIEF_PLANE_Y: f32 = 0.0;
 pub const RELIEF_SHARPNESS: f32 = 1.5;
+pub const RELIEF_CREASE: f32 = 0.5;
 
 pub fn detail_octave_gain(frequency: f32, voxel_size: f32) -> f32 {
     smoothstep(
@@ -67,8 +68,12 @@ pub fn ridge_offset(vein: f32) -> f32 {
     vein - RIDGE_BIAS
 }
 
+pub fn relief_crease(value: f32) -> f32 {
+    value * (1.0 + RELIEF_CREASE - RELIEF_CREASE * value * value)
+}
+
 pub fn relief_height(broad: f32, middle: f32) -> f32 {
-    (broad * RELIEF_MIX[0] + middle * RELIEF_MIX[1]) * RELIEF_AMPLITUDE
+    (relief_crease(broad) * RELIEF_MIX[0] + middle * RELIEF_MIX[1]) * RELIEF_AMPLITUDE
 }
 
 pub fn relief_sharpness(height: f32) -> f32 {
@@ -230,6 +235,7 @@ mod tests {
             ("DENSITY_RELIEF_MIDDLE_WEIGHT", RELIEF_MIX[1]),
             ("DENSITY_RELIEF_PLANE_Y", RELIEF_PLANE_Y),
             ("DENSITY_RELIEF_SHARPNESS", RELIEF_SHARPNESS),
+            ("DENSITY_RELIEF_CREASE", RELIEF_CREASE),
         ];
         for (name, value) in pairs {
             let declared = constant(DENSITY, name);
@@ -462,6 +468,41 @@ mod tests {
         assert!(
             function_body(DENSITY, "density_compose").contains("density_relief("),
             "both density variants must carry the base shape"
+        );
+    }
+
+    #[test]
+    fn the_broad_octave_creases_instead_of_rounding_off() {
+        assert!(
+            RELIEF_CREASE > 0.0 && RELIEF_CREASE <= 0.5,
+            "a crease past a half overshoots one and folds the base shape back on itself"
+        );
+        assert!(same(relief_crease(0.0), 0.0));
+        assert!(same(relief_crease(1.0), 1.0));
+        assert!(same(relief_crease(-1.0), -1.0));
+        assert!(
+            relief_crease(0.5) > 0.5,
+            "the crease must push mid-slope values away from the shoulder they round into"
+        );
+        let mut previous = f32::NEG_INFINITY;
+        for hundredth in -100..=100 {
+            let value = hundredth as f32 / 100.0;
+            let creased = relief_crease(value);
+            assert!(
+                creased >= previous,
+                "the crease must stay monotone over the whole noise range, value {value}"
+            );
+            previous = creased;
+        }
+        let flank = relief_crease(0.5) - relief_crease(0.4);
+        let shoulder = relief_crease(1.0) - relief_crease(0.9);
+        assert!(
+            flank > shoulder,
+            "the crease has to steepen the flank where the noise crosses over, not its extremes"
+        );
+        assert!(
+            function_body(DENSITY, "density_relief").contains("density_middle_crease(broad)"),
+            "the crease belongs on the broad octave, which is the scale that domes over"
         );
     }
 

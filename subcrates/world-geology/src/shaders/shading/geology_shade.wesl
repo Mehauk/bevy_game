@@ -62,21 +62,29 @@ fn geology_mip_cut(cell_metres: f32, footprint: f32) -> f32 {
 }
 
 fn geology_grain_height(
+    v1: texture_3d<f32>,
     v0: texture_3d<f32>,
     v2: texture_3d<f32>,
     v3: texture_3d<f32>,
     p: vec3<f32>,
     footprint: f32,
 ) -> f32 {
+    let step = GEOLOGY_GRAIN_OCTAVE_RATIO;
     let broad = GEOLOGY_GRAIN_FREQUENCY;
-    let middle = broad * GEOLOGY_GRAIN_OCTAVE_RATIO;
-    let narrow = middle * GEOLOGY_GRAIN_OCTAVE_RATIO;
-    return geology_cell(v0, p, broad, 0) * geology_mip_cut(1.0 / broad, footprint) +
-        0.5 * geology_cell(v2, p, middle, 1) * geology_mip_cut(1.0 / middle, footprint) +
-        0.25 * geology_cell(v3, p, narrow, 2) * geology_mip_cut(1.0 / narrow, footprint);
+    let swell = broad / (step * step);
+    let middle = broad * step;
+    let narrow = middle * step;
+    let swell_gain = 1.0;
+    let middle_gain = 1.0 / step;
+    let narrow_gain = 1.0 / (step * step);
+    return swell_gain * geology_cell(v1, p, swell, 3) * geology_mip_cut(1.0 / swell, footprint) +
+        geology_cell(v0, p, broad, 0) * geology_mip_cut(1.0 / broad, footprint) +
+        middle_gain * geology_cell(v2, p, middle, 1) * geology_mip_cut(1.0 / middle, footprint) +
+        narrow_gain * geology_cell(v3, p, narrow, 2) * geology_mip_cut(1.0 / narrow, footprint);
 }
 
 fn geology_grain_gradient(
+    v1: texture_3d<f32>,
     v0: texture_3d<f32>,
     v2: texture_3d<f32>,
     v3: texture_3d<f32>,
@@ -85,12 +93,12 @@ fn geology_grain_gradient(
 ) -> vec3<f32> {
     let eps = GEOLOGY_GRAIN_EPS_METRES;
     return vec3<f32>(
-        geology_grain_height(v0, v2, v3, world + vec3<f32>(eps, 0.0, 0.0), footprint) -
-            geology_grain_height(v0, v2, v3, world - vec3<f32>(eps, 0.0, 0.0), footprint),
-        geology_grain_height(v0, v2, v3, world + vec3<f32>(0.0, eps, 0.0), footprint) -
-            geology_grain_height(v0, v2, v3, world - vec3<f32>(0.0, eps, 0.0), footprint),
-        geology_grain_height(v0, v2, v3, world + vec3<f32>(0.0, 0.0, eps), footprint) -
-            geology_grain_height(v0, v2, v3, world - vec3<f32>(0.0, 0.0, eps), footprint),
+        geology_grain_height(v1, v0, v2, v3, world + vec3<f32>(eps, 0.0, 0.0), footprint) -
+            geology_grain_height(v1, v0, v2, v3, world - vec3<f32>(eps, 0.0, 0.0), footprint),
+        geology_grain_height(v1, v0, v2, v3, world + vec3<f32>(0.0, eps, 0.0), footprint) -
+            geology_grain_height(v1, v0, v2, v3, world - vec3<f32>(0.0, eps, 0.0), footprint),
+        geology_grain_height(v1, v0, v2, v3, world + vec3<f32>(0.0, 0.0, eps), footprint) -
+            geology_grain_height(v1, v0, v2, v3, world - vec3<f32>(0.0, 0.0, eps), footprint),
     ) / (2.0 * eps);
 }
 
@@ -111,7 +119,7 @@ fn geology_surface_shade(
     occlusion: f32,
 ) -> GeologyShade {
     let footprint = length(vec3<f32>(fwidth(world.x), fwidth(world.y), fwidth(world.z)));
-    let grain = geology_grain_gradient(v0, v2, v3, world, footprint) * (GEOLOGY_GRAIN_GAIN * detail_fade);
+    let grain = geology_grain_gradient(v1, v0, v2, v3, world, footprint) * (GEOLOGY_GRAIN_GAIN * detail_fade);
     let bumped = triplanar_tangent_bump(
         TriplanarBump(
             vec2<f32>(grain.y, grain.z),

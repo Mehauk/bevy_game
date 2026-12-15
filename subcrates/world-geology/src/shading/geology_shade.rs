@@ -46,6 +46,10 @@ pub fn geology_mip_cut(cell_metres: f32, footprint: f32) -> f32 {
     )
 }
 
+pub fn geology_grain_octave_gains(ratio: f32) -> [f32; 4] {
+    [1.0, 1.0, 1.0 / ratio, 1.0 / (ratio * ratio)]
+}
+
 pub fn geology_sediment(up: f32, patch: f32) -> f32 {
     smoothstep(
         GEOLOGY_SLOPE_LOW,
@@ -182,12 +186,30 @@ mod tests {
     }
 
     #[test]
-    fn the_grain_uses_three_octaves_of_halving_amplitude() {
+    fn the_swell_octave_stays_under_the_stipple_octave() {
+        let gains = geology_grain_octave_gains(GEOLOGY_GRAIN_OCTAVE_RATIO);
+        assert!(
+            gains[0] <= 1.0,
+            "a coarse octave louder than the stipple octave prints its texel lattice as squares"
+        );
+        assert!(
+            gains[1] >= gains[2] && gains[2] >= gains[3],
+            "the ladder may not get louder as the octaves get narrower"
+        );
+    }
+
+    #[test]
+    fn the_grain_uses_four_octaves() {
         let body = function_body(GEOLOGY_SHADE, "geology_grain_height");
-        assert_eq!(body.matches("geology_cell(").count(), 3);
-        assert_eq!(body.matches("geology_mip_cut(").count(), 3);
-        assert!(body.contains("0.5 * geology_cell("));
-        assert!(body.contains("0.25 * geology_cell("));
+        assert_eq!(body.matches("geology_cell(").count(), 4);
+        assert_eq!(body.matches("geology_mip_cut(").count(), 4);
+        assert!(body.contains("swell_gain * geology_cell("));
+        assert!(body.contains("middle_gain * geology_cell("));
+        assert!(body.contains("narrow_gain * geology_cell("));
+        assert!(
+            !body.contains("0.5 * geology_cell("),
+            "amplitudes that halve as the frequency doubles make the narrowest octave dominate the normal"
+        );
     }
 
     #[test]

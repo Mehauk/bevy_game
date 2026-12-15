@@ -483,6 +483,32 @@ mod tests {
     }
 
     #[test]
+    fn the_silt_veils_flats_instead_of_staining_them() {
+        let dark = rgb("GEOLOGY_SILT_DARK");
+        let light = rgb("GEOLOGY_SILT_LIGHT");
+        let deep = rgb("GEOLOGY_ROCK_DEEP");
+        let mean = |colour: [f32; 3]| (colour[0] + colour[1] + colour[2]) / 3.0;
+        assert!(
+            mean(dark) > mean(deep),
+            "talus lies lighter than the fresh rock it covers, so a darker silt reads as soot"
+        );
+        assert!(
+            mean(light) / mean(dark) < 1.8,
+            "a {:.2}x patch swing prints the flats as blotches",
+            mean(light) / mean(dark)
+        );
+        for colour in [dark, light] {
+            let high = colour.iter().fold(0.0f32, |best, c| best.max(*c));
+            let low = colour.iter().fold(f32::MAX, |best, c| best.min(*c));
+            assert!(high - low > 0.03, "{colour:?} must stay a warm dust, not a grey");
+            assert!(
+                colour[0] >= colour[1] && colour[1] >= colour[2],
+                "{colour:?} must fall from warm to cool like the rock it veils"
+            );
+        }
+    }
+
+    #[test]
     fn the_patch_noise_blurs_the_sediment_boundary() {
         let sheer = 0.55f32;
         assert!(same(geology_sediment(sheer, 0.5), 0.0));

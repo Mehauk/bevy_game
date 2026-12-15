@@ -30,8 +30,8 @@ const GEOLOGY_DETAIL_NEAR_METRES: f32 = 60.0;
 const GEOLOGY_DETAIL_FAR_METRES: f32 = 180.0;
 
 const GEOLOGY_CLIMATE_FREQUENCY: f32 = 0.0016;
-const GEOLOGY_SILT_LIGHT: vec3<f32> = vec3<f32>(0.295, 0.240, 0.160);
-const GEOLOGY_SILT_DARK: vec3<f32> = vec3<f32>(0.150, 0.118, 0.082);
+const GEOLOGY_SILT_LIGHT: vec3<f32> = vec3<f32>(0.300, 0.262, 0.200);
+const GEOLOGY_SILT_DARK: vec3<f32> = vec3<f32>(0.190, 0.165, 0.128);
 const GEOLOGY_ROCK_DEEP: vec3<f32> = vec3<f32>(0.095, 0.108, 0.150);
 const GEOLOGY_ROCK_UMBER: vec3<f32> = vec3<f32>(0.160, 0.122, 0.086);
 const GEOLOGY_ROCK_SLAB: vec3<f32> = vec3<f32>(0.248, 0.253, 0.258);

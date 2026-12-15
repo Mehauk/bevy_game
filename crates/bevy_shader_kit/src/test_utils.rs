@@ -122,6 +122,30 @@ fn position_world_to_clip(world_position: vec3<f32>) -> vec4<f32> {
 fn depth_ndc_to_view_z(depth_ndc: f32) -> f32 {
     return depth_ndc;
 }
+
+fn position_ndc_to_world(ndc_pos: vec3<f32>) -> vec3<f32> {
+    return ndc_pos;
+}
+
+fn position_world_to_view(world_pos: vec3<f32>) -> vec3<f32> {
+    return world_pos;
+}
+
+fn direction_world_to_view(world_dir: vec3<f32>) -> vec3<f32> {
+    return world_dir;
+}
+
+fn position_view_to_ndc(view_pos: vec3<f32>) -> vec3<f32> {
+    return view_pos;
+}
+
+fn ndc_to_uv(ndc: vec2<f32>) -> vec2<f32> {
+    return ndc * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
+}
+
+fn frag_coord_to_uv(frag_coord: vec2<f32>) -> vec2<f32> {
+    return frag_coord;
+}
 ";
 
 pub const PBR_FRAGMENT_STUB: &str = "\
@@ -136,6 +160,7 @@ struct StandardMaterial {
     reflectance: vec3<f32>,
     ior: f32,
     thickness: f32,
+    specular_transmission: f32,
 }
 
 struct PbrInput {
@@ -148,7 +173,7 @@ struct PbrInput {
 
 fn pbr_input_from_standard_material(vertex: VertexOutput, front: bool) -> PbrInput {
     var input: PbrInput;
-    input.material = StandardMaterial(vec4<f32>(1.0), 0.5, 0u, 0.5, 0.0, vec3<f32>(0.5), 1.5, 0.0);
+    input.material = StandardMaterial(vec4<f32>(1.0), 0.5, 0u, 0.5, 0.0, vec3<f32>(0.5), 1.5, 0.0, 0.0);
     input.N = vec3<f32>(0.0, 1.0, 0.0);
     input.V = vec3<f32>(0.0, 0.0, 1.0);
     input.world_position = vec4<f32>(vertex.position.xyz, 1.0);
@@ -182,6 +207,12 @@ import bevy_render::view::View;
 
 @group(0) @binding(0)
 var<uniform> view: View;
+
+@group(0) @binding(24)
+var view_transmission_texture: texture_2d<f32>;
+
+@group(0) @binding(25)
+var view_transmission_sampler: sampler;
 ";
 
 pub const PREPASS_UTILS_STUB: &str = "\

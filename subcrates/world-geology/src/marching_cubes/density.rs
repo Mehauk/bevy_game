@@ -25,7 +25,7 @@ pub const RELIEF_FREQUENCY: f32 = 0.015;
 pub const RELIEF_RATIO: f32 = 2.0666667;
 pub const RELIEF_MIX: [f32; 2] = [0.6, 0.4];
 pub const RELIEF_PLANE_Y: f32 = 0.0;
-pub const RELIEF_SHARPNESS: f32 = 1.5;
+pub const RELIEF_SHARPNESS: f32 = 2.0;
 pub const RELIEF_CREASE: f32 = 0.5;
 
 pub fn detail_octave_gain(frequency: f32, voxel_size: f32) -> f32 {
@@ -535,6 +535,10 @@ mod tests {
         assert!(
             relief_sharpness(RELIEF_AMPLITUDE * 0.5) < RELIEF_AMPLITUDE * 0.5,
             "an exponent at or below one leaves every summit a rounded cushion"
+        );
+        assert!(
+            relief_sharpness(RELIEF_AMPLITUDE * 0.5) <= RELIEF_AMPLITUDE * 0.25 + 1.0e-3,
+            "half relief must sink to a quarter, or the lowlands stay as broad as the summits"
         );
         let flank = relief_sharpness(RELIEF_AMPLITUDE * 0.4)
             - relief_sharpness(RELIEF_AMPLITUDE * 0.4 - 1.0);

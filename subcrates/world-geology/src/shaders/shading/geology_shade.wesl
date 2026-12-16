@@ -22,6 +22,10 @@ const GEOLOGY_STRATA_PINCH_GAIN: f32 = 0.55;
 const GEOLOGY_STRATA_FINE_RATIO: f32 = 3.0;
 const GEOLOGY_STRATA_FINE_GAIN: f32 = 0.85;
 const GEOLOGY_STRATA_FINE_METRES: f32 = 2.8;
+const GEOLOGY_CRUST_FREQUENCY: f32 = 0.03;
+const GEOLOGY_CRUST_LEVEL: f32 = 0.42;
+const GEOLOGY_CRUST_EDGE: f32 = 0.12;
+const GEOLOGY_CRUST_COVERAGE: f32 = 0.55;
 const GEOLOGY_GRAIN_FREQUENCY: f32 = 2.0;
 const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
 const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 2.0;
@@ -51,6 +55,11 @@ const GRAIN_ROT_3: mat3x3<f32> = mat3x3<f32>(
      0.1980154,  -0.3942545,   0.8974148,
     -0.2431673,  -0.9066818,  -0.3446706,
 );
+const CRUST_ROT: mat3x3<f32> = mat3x3<f32>(
+     0.3369902,  -0.3284625,   0.8823548,
+     0.7193971,   0.6944088,  -0.0162549,
+    -0.6073758,   0.6402412,   0.4703039,
+);
 const GEOLOGY_MIP_NEAR_RATIO: f32 = 0.25;
 const GEOLOGY_MIP_FAR_RATIO: f32 = 2.0;
 
@@ -67,6 +76,8 @@ const GEOLOGY_ROCK_DEEP: vec3<f32> = vec3<f32>(0.128, 0.140, 0.172);
 const GEOLOGY_ROCK_UMBER: vec3<f32> = vec3<f32>(0.160, 0.122, 0.086);
 const GEOLOGY_ROCK_SLAB: vec3<f32> = vec3<f32>(0.248, 0.253, 0.258);
 const GEOLOGY_ROCK_BED: vec3<f32> = vec3<f32>(0.302, 0.264, 0.198);
+const GEOLOGY_ROCK_LICHEN: vec3<f32> = vec3<f32>(0.104, 0.138, 0.116);
+const GEOLOGY_ROCK_SAGE: vec3<f32> = vec3<f32>(0.262, 0.292, 0.208);
 const GEOLOGY_SOIL_MOSS: vec3<f32> = vec3<f32>(0.132, 0.166, 0.104);
 const GEOLOGY_ROCK_FROST: vec3<f32> = vec3<f32>(0.336, 0.356, 0.402);
 
@@ -160,6 +171,16 @@ fn geology_strata(
     return saturate(coarse - parting * GEOLOGY_STRATA_FINE_GAIN);
 }
 
+fn geology_crust(v3: texture_3d<f32>, world: vec3<f32>) -> f32 {
+    let spot = CRUST_ROT * world;
+    let crust = 0.5 + 0.5 * geology_cell(v3, spot, GEOLOGY_CRUST_FREQUENCY, 0);
+    return smoothstep(
+        GEOLOGY_CRUST_LEVEL,
+        GEOLOGY_CRUST_LEVEL + GEOLOGY_CRUST_EDGE,
+        crust,
+    ) * GEOLOGY_CRUST_COVERAGE;
+}
+
 fn geology_climate(v0: texture_3d<f32>, world: vec3<f32>) -> f32 {
     return 0.5 + 0.5 * geology_cell(v0, world, GEOLOGY_CLIMATE_FREQUENCY, 3);
 }
@@ -191,9 +212,18 @@ fn geology_surface_shade(
         normal,
     );
     let climate = geology_climate(v0, world);
+    let crust = geology_crust(v3, world);
     let stone = mix(
-        mix(GEOLOGY_ROCK_DEEP, GEOLOGY_ROCK_UMBER, climate),
-        mix(GEOLOGY_ROCK_SLAB, GEOLOGY_ROCK_BED, climate),
+        mix(
+            mix(GEOLOGY_ROCK_DEEP, GEOLOGY_ROCK_UMBER, climate),
+            GEOLOGY_ROCK_LICHEN,
+            crust,
+        ),
+        mix(
+            mix(GEOLOGY_ROCK_SLAB, GEOLOGY_ROCK_BED, climate),
+            GEOLOGY_ROCK_SAGE,
+            crust,
+        ),
         geology_strata(v1, world, normal.y, footprint),
     );
     let silt = mix(GEOLOGY_SILT_DARK, GEOLOGY_SILT_LIGHT, patch_noise);

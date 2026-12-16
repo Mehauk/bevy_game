@@ -24,6 +24,10 @@ pub const GEOLOGY_STRATA_PINCH_GAIN: f32 = 0.55;
 pub const GEOLOGY_STRATA_FINE_RATIO: f32 = 3.0;
 pub const GEOLOGY_STRATA_FINE_GAIN: f32 = 0.85;
 pub const GEOLOGY_STRATA_FINE_METRES: f32 = 2.8;
+pub const GEOLOGY_CRUST_FREQUENCY: f32 = 0.03;
+pub const GEOLOGY_CRUST_LEVEL: f32 = 0.42;
+pub const GEOLOGY_CRUST_EDGE: f32 = 0.12;
+pub const GEOLOGY_CRUST_COVERAGE: f32 = 0.55;
 pub const GEOLOGY_GRAIN_FREQUENCY: f32 = 2.0;
 pub const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
 pub const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 2.0;
@@ -47,6 +51,14 @@ pub fn strata_lamination(phase: f32, footprint: f32) -> f32 {
     geology_strata_band((phase * GEOLOGY_STRATA_FINE_RATIO).sin())
         * geology_mip_cut(GEOLOGY_STRATA_FINE_METRES, footprint)
         * GEOLOGY_STRATA_FINE_GAIN
+}
+
+pub fn geology_crust_coverage(noise: f32) -> f32 {
+    smoothstep(
+        GEOLOGY_CRUST_LEVEL,
+        GEOLOGY_CRUST_LEVEL + GEOLOGY_CRUST_EDGE,
+        0.5 + 0.5 * noise,
+    ) * GEOLOGY_CRUST_COVERAGE
 }
 
 pub fn geology_mip_cut(cell_metres: f32, footprint: f32) -> f32 {
@@ -202,6 +214,22 @@ mod tests {
         assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_FINE_METRES"),
             GEOLOGY_STRATA_FINE_METRES
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_CRUST_FREQUENCY"),
+            GEOLOGY_CRUST_FREQUENCY
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_CRUST_LEVEL"),
+            GEOLOGY_CRUST_LEVEL
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_CRUST_EDGE"),
+            GEOLOGY_CRUST_EDGE
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_CRUST_COVERAGE"),
+            GEOLOGY_CRUST_COVERAGE
         ));
         assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_SILT_COVERAGE"),
@@ -525,6 +553,74 @@ mod tests {
         assert!(
             shade.contains("geology_strata(v1, world, normal.y, footprint)"),
             "the strata need the real footprint, or the laminae never drop out"
+        );
+    }
+
+    #[test]
+    fn the_lichen_crust_is_a_scheme_of_its_own_on_the_green_axis() {
+        let lichen = rgb("GEOLOGY_ROCK_LICHEN");
+        let sage = rgb("GEOLOGY_ROCK_SAGE");
+        let bed = rgb("GEOLOGY_ROCK_BED");
+        let umber = rgb("GEOLOGY_ROCK_UMBER");
+        let mean = |colour: [f32; 3]| (colour[0] + colour[1] + colour[2]) / 3.0;
+        assert!(
+            lichen[1] > lichen[0] && lichen[1] > lichen[2],
+            "the crust's dark end must be green, or it is just another shadow"
+        );
+        assert!(
+            sage[1] > sage[0] && sage[1] > sage[2],
+            "the crust's bright end must stay on the green axis, or the crust only darkens"
+        );
+        assert!(
+            lichen[1] - lichen[0] > umber[1] - umber[0],
+            "the crust must cross to the green side of the warm rock, not sit beside it"
+        );
+        assert!(
+            mean(sage) < mean(bed),
+            "crusted beds must weather darker than fresh ones"
+        );
+        assert!(
+            mean(lichen) < mean(sage),
+            "the crust's two ends are inverted"
+        );
+        assert!(
+            GEOLOGY_CRUST_COVERAGE > 0.0 && GEOLOGY_CRUST_COVERAGE < 1.0,
+            "a crust that fully replaces the scheme erases the strata under it"
+        );
+        assert!(same(geology_crust_coverage(-1.0), 0.0));
+        assert!(same(geology_crust_coverage(1.0), GEOLOGY_CRUST_COVERAGE));
+        let mid = geology_crust_coverage(0.0);
+        assert!(
+            mid > 0.05 && mid < 0.95 * GEOLOGY_CRUST_COVERAGE,
+            "the threshold must sit inside the noise's own range, or the crust floods or vanishes"
+        );
+        let mut previous = -1.0;
+        for step in 0..=40 {
+            let noise = step as f32 / 20.0 - 1.0;
+            let crust = geology_crust_coverage(noise);
+            assert!(crust >= previous, "the crust must grow with its noise");
+            previous = crust;
+        }
+        assert!(
+            GEOLOGY_CRUST_FREQUENCY > GEOLOGY_CLIMATE_FREQUENCY * 4.0,
+            "a crust as broad as the climate is a second climate, not a crust"
+        );
+        assert!(
+            GEOLOGY_CRUST_FREQUENCY * 4.0 < GEOLOGY_GRAIN_FREQUENCY,
+            "a crust near the grain frequency is stipple, not a colour scheme"
+        );
+        let body = function_body(GEOLOGY_SHADE, "geology_surface_shade");
+        assert!(
+            body.contains("geology_crust("),
+            "the crust must tint the stone where the albedo is composed"
+        );
+        assert!(
+            body.find("geology_crust(") < body.find("GEOLOGY_SILT_COVERAGE"),
+            "lichen crusts rock, so it must be composed before the silt veils the flats"
+        );
+        assert!(
+            function_body(GEOLOGY_SHADE, "geology_crust").contains("CRUST_ROT *"),
+            "a crust sampled straight off the lattice prints the volume's own grid"
         );
     }
 

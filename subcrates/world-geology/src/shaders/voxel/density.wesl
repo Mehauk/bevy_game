@@ -50,6 +50,24 @@ const DETAIL_ROT_2: mat3x3<f32> = mat3x3<f32>(
      0.9426254,  -0.1998826,   0.2674030,
 );
 
+const RIDGE_ROT_FINE: mat3x3<f32> = mat3x3<f32>(
+    -0.2524637,   0.8731502,   0.4169781,
+    -0.9675460,  -0.2326169,  -0.0987120,
+    -0.0108058,   0.4283667,  -0.9035404,
+);
+
+const RIDGE_ROT_COARSE: mat3x3<f32> = mat3x3<f32>(
+     0.4140097,  -0.0975464,   0.9050307,
+    -0.0558433,  -0.9950906,  -0.0817075,
+     0.9085579,  -0.0167122,  -0.4174245,
+);
+
+const CAVE_ROT: mat3x3<f32> = mat3x3<f32>(
+     0.1671123,  -0.7008533,  -0.6934538,
+     0.5560698,   0.6478022,  -0.5207098,
+     0.8141621,  -0.2985917,   0.4979790,
+);
+
 fn density_cell(
     volume: texture_3d<f32>,
     p: vec3<f32>,
@@ -118,7 +136,7 @@ fn density_cave_carve(
     warped: vec3<f32>,
     params: GeologyParams,
 ) -> f32 {
-    let vein = ridged_3d(v3, v0, warped, params.cave_freq);
+    let vein = ridged_3d(v3, v0, CAVE_ROT * warped, params.cave_freq);
     let carved = smoothstep(params.cave_threshold, params.cave_threshold + DENSITY_CAVE_WIDTH, vein);
     return carved * params.cave_strength;
 }
@@ -183,8 +201,8 @@ fn density_ridges(
     warped: vec3<f32>,
     voxel_size: f32,
 ) -> f32 {
-    let fine = ridged_3d(v1, v2, warped, DENSITY_RIDGE_FREQUENCY) - DENSITY_RIDGE_BIAS;
-    let coarse = ridged_3d(v2, v1, warped, DENSITY_RIDGE_COARSE_FREQUENCY) - DENSITY_RIDGE_BIAS;
+    let fine = ridged_3d(v1, v2, RIDGE_ROT_FINE * warped, DENSITY_RIDGE_FREQUENCY) - DENSITY_RIDGE_BIAS;
+    let coarse = ridged_3d(v2, v1, RIDGE_ROT_COARSE * warped, DENSITY_RIDGE_COARSE_FREQUENCY) - DENSITY_RIDGE_BIAS;
     return (fine + coarse * DENSITY_RIDGE_COARSE_GAIN)
         * detail_octave_gain(DENSITY_RIDGE_FREQUENCY, voxel_size);
 }

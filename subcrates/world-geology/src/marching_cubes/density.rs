@@ -8,8 +8,9 @@ pub const WARP_LOW_OFFSET: f32 = 20.0;
 pub const WARP_MED_OFFSET: f32 = 2.5;
 pub const FLOOR_RAMP: f32 = 0.25;
 pub const CAVE_WIDTH: f32 = 0.35;
-pub const CAVE_DEPTH: f32 = 14.0;
+pub const CAVE_DEPTH: f32 = 26.0;
 pub const CAVE_LIP: f32 = 1.0;
+pub const CAVE_ROOF: f32 = 6.0;
 pub const RIDGE_MIX: [f32; 2] = [2.0 / 3.0, 1.0 / 3.0];
 pub const TERRACE_TAU: f32 = std::f32::consts::TAU;
 pub const TERRACE_MAX_STRENGTH: f32 = 1.0 / std::f32::consts::PI;
@@ -62,7 +63,9 @@ pub fn cave_carve(vein: f32, threshold: f32, strength: f32) -> f32 {
 }
 
 pub fn cave_gate(rock: f32) -> f32 {
-    smoothstep(-CAVE_LIP, 0.0, rock) - smoothstep(0.0, CAVE_DEPTH, rock)
+    let ceiling = smoothstep(CAVE_ROOF - CAVE_LIP, CAVE_ROOF + CAVE_LIP, rock);
+    let floor = 1.0 - smoothstep(CAVE_ROOF, CAVE_DEPTH, rock);
+    ceiling * floor
 }
 
 pub fn ridge_offset(vein: f32) -> f32 {
@@ -219,6 +222,7 @@ mod tests {
             ("DENSITY_CAVE_WIDTH", CAVE_WIDTH),
             ("DENSITY_CAVE_DEPTH", CAVE_DEPTH),
             ("DENSITY_CAVE_LIP", CAVE_LIP),
+            ("DENSITY_CAVE_ROOF", CAVE_ROOF),
             ("DENSITY_RIDGE_BROAD_WEIGHT", RIDGE_MIX[0]),
             ("DENSITY_RIDGE_NARROW_WEIGHT", RIDGE_MIX[1]),
             ("DENSITY_TERRACE_TAU", TERRACE_TAU),
@@ -373,28 +377,37 @@ mod tests {
 
     #[test]
     fn caves_never_cut_a_landforms_base() {
-        assert!(same(cave_gate(0.0), 1.0), "the carve must open at the surface");
         assert!(
-            same(cave_gate(-CAVE_LIP), 0.0),
-            "a carve that reaches into the air makes the field rise with height and re-solidify into crusts"
+            same(cave_gate(CAVE_ROOF - CAVE_LIP), 0.0),
+            "the skin left above a cave is what stops a carve opening a hole through a fin"
         );
+        assert!(same(cave_gate(0.0), 0.0), "the surface itself must not be carved");
         assert!(same(cave_gate(-4.0), 0.0), "air carves nothing");
         assert!(
             same(cave_gate(CAVE_DEPTH), 0.0),
             "below the band the field must be untouched, or a vein severs a fin and it floats"
         );
         let mut previous = 0.0;
-        for tenth in (-CAVE_LIP * 10.0) as i32..=0 {
+        for tenth in 0..=((CAVE_ROOF + CAVE_LIP) * 10.0) as i32 {
             let gate = cave_gate(tenth as f32 * 0.1);
-            assert!(gate >= previous, "the gate must close over the lip above the surface");
+            assert!(
+                gate >= previous - 1.0e-4,
+                "the gate must open as the carve drops below the roof"
+            );
             previous = gate;
         }
-        for depth in 0..=CAVE_DEPTH as i32 {
+        for depth in (CAVE_ROOF + CAVE_LIP) as i32..=CAVE_DEPTH as i32 {
             let gate = cave_gate(depth as f32);
-            assert!(gate <= previous, "the gate must fall with depth below the surface");
+            assert!(
+                gate <= previous + 1.0e-4,
+                "the gate must fall with depth below the roof"
+            );
             previous = gate;
         }
-        assert!(cave_gate(CAVE_DEPTH * 0.5) < 1.0);
+        assert!(
+            cave_gate(CAVE_ROOF + CAVE_LIP) > 0.9,
+            "the carve needs a full strength core, or it only scuffs the rock"
+        );
         assert!(
             function_body(DENSITY, "density_compose").contains("density_cave_gate("),
             "the carve must be gated by the depth below the surface"

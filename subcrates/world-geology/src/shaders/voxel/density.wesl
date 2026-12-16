@@ -9,8 +9,9 @@ const DENSITY_WARP_LOW_OFFSET: f32 = 20.0;
 const DENSITY_WARP_MED_OFFSET: f32 = 2.5;
 const DENSITY_FLOOR_RAMP: f32 = 0.25;
 const DENSITY_CAVE_WIDTH: f32 = 0.35;
-const DENSITY_CAVE_DEPTH: f32 = 14.0;
+const DENSITY_CAVE_DEPTH: f32 = 26.0;
 const DENSITY_CAVE_LIP: f32 = 1.0;
+const DENSITY_CAVE_ROOF: f32 = 6.0;
 const DENSITY_RIDGE_BROAD_WEIGHT: f32 = 0.6666667;
 const DENSITY_RIDGE_NARROW_WEIGHT: f32 = 0.3333333;
 const DENSITY_TERRACE_TAU: f32 = 6.28318530718;
@@ -105,7 +106,13 @@ fn density_cave_carve(
 }
 
 fn density_cave_gate(rock: f32) -> f32 {
-    return smoothstep(-DENSITY_CAVE_LIP, 0.0, rock) - smoothstep(0.0, DENSITY_CAVE_DEPTH, rock);
+    let ceiling = smoothstep(
+        DENSITY_CAVE_ROOF - DENSITY_CAVE_LIP,
+        DENSITY_CAVE_ROOF + DENSITY_CAVE_LIP,
+        rock,
+    );
+    let floor = 1.0 - smoothstep(DENSITY_CAVE_ROOF, DENSITY_CAVE_DEPTH, rock);
+    return ceiling * floor;
 }
 
 fn detail_octave_gain(frequency: f32, voxel_size: f32) -> f32 {

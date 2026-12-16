@@ -26,7 +26,7 @@ impl Default for GeologyConfig {
                 terrace_strength: 0.125,
                 cave_freq: 0.025,
                 cave_threshold: 0.65,
-                cave_strength: 9.0,
+                cave_strength: 6.0,
                 pad: Vec2::ZERO,
             },
         }
@@ -55,7 +55,9 @@ impl GeologyConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::marching_cubes::{CAVE_DEPTH, RELIEF_AMPLITUDE, RIDGE_WEIGHT, TERRACE_MAX_STRENGTH};
+    use crate::marching_cubes::{
+        CAVE_DEPTH, CAVE_LIP, CAVE_ROOF, RELIEF_AMPLITUDE, RIDGE_WEIGHT, TERRACE_MAX_STRENGTH,
+    };
     use bevy::render::render_resource::ShaderType;
 
     #[test]
@@ -95,11 +97,17 @@ mod tests {
     }
 
     #[test]
-    fn the_cave_carve_cannot_cut_deeper_than_its_own_band() {
+    fn the_cave_carve_cannot_punch_through_its_own_roof() {
         let params = &GeologyConfig::default().params;
         assert!(
-            params.cave_strength <= CAVE_DEPTH,
-            "a carve of {} m reaches past the {} m band it is gated to, so a thin ridge comes off as a shell",
+            params.cave_strength <= CAVE_ROOF + CAVE_LIP,
+            "a bite of {} m reaches up through the {} m of rock left above a cave, which is what opens a thin fin into an arch",
+            params.cave_strength,
+            CAVE_ROOF,
+        );
+        assert!(
+            params.cave_strength <= CAVE_DEPTH - CAVE_ROOF,
+            "a bite of {} m reaches down past the {} m band it is gated to, so a thin ridge comes off as a shell",
             params.cave_strength,
             CAVE_DEPTH,
         );

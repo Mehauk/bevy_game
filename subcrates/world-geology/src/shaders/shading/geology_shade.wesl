@@ -24,6 +24,30 @@ const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
 const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 2.0;
 const GEOLOGY_GRAIN_GAIN: f32 = 0.55;
 const GEOLOGY_GRAIN_FLAT_KEEP: f32 = 0.65;
+
+const GRAIN_ROT_0: mat3x3<f32> = mat3x3<f32>(
+    -0.6252788,   0.7732005,  -0.1057708,
+     0.7730391,   0.5950916,  -0.2197194,
+     0.1069438,   0.2191508,   0.9698123,
+);
+
+const GRAIN_ROT_1: mat3x3<f32> = mat3x3<f32>(
+     0.7731943,   0.0815666,   0.6289018,
+    -0.3086038,   0.9147478,   0.2607685,
+     0.5540165,   0.3957063,  -0.7324495,
+);
+
+const GRAIN_ROT_2: mat3x3<f32> = mat3x3<f32>(
+     0.0694362,   0.2927615,  -0.9536610,
+    -0.9518300,   0.3056439,   0.0245258,
+    -0.2986608,  -0.9060202,  -0.2998819,
+);
+
+const GRAIN_ROT_3: mat3x3<f32> = mat3x3<f32>(
+    -0.9495576,   0.1499719,   0.2754068,
+     0.1980154,  -0.3942545,   0.8974148,
+    -0.2431673,  -0.9066818,  -0.3446706,
+);
 const GEOLOGY_MIP_NEAR_RATIO: f32 = 0.25;
 const GEOLOGY_MIP_FAR_RATIO: f32 = 2.0;
 
@@ -74,6 +98,7 @@ fn geology_mip_cut(cell_metres: f32, footprint: f32) -> f32 {
 fn geology_grain_octave_slope(
     volume: texture_3d<f32>,
     world: vec3<f32>,
+    rot: mat3x3<f32>,
     cells_per_metre: f32,
     channel: i32,
     gain: f32,
@@ -81,13 +106,17 @@ fn geology_grain_octave_slope(
 ) -> vec3<f32> {
     let eps = GEOLOGY_GRAIN_SLOPE_CELLS / cells_per_metre;
     let scale = gain * geology_mip_cut(1.0 / cells_per_metre, footprint) / (2.0 * eps);
+    let spot = rot * world;
+    let dx = rot * vec3<f32>(eps, 0.0, 0.0);
+    let dy = rot * vec3<f32>(0.0, eps, 0.0);
+    let dz = rot * vec3<f32>(0.0, 0.0, eps);
     return vec3<f32>(
-        geology_cell(volume, world + vec3<f32>(eps, 0.0, 0.0), cells_per_metre, channel) -
-            geology_cell(volume, world - vec3<f32>(eps, 0.0, 0.0), cells_per_metre, channel),
-        geology_cell(volume, world + vec3<f32>(0.0, eps, 0.0), cells_per_metre, channel) -
-            geology_cell(volume, world - vec3<f32>(0.0, eps, 0.0), cells_per_metre, channel),
-        geology_cell(volume, world + vec3<f32>(0.0, 0.0, eps), cells_per_metre, channel) -
-            geology_cell(volume, world - vec3<f32>(0.0, 0.0, eps), cells_per_metre, channel),
+        geology_cell(volume, spot + dx, cells_per_metre, channel) -
+            geology_cell(volume, spot - dx, cells_per_metre, channel),
+        geology_cell(volume, spot + dy, cells_per_metre, channel) -
+            geology_cell(volume, spot - dy, cells_per_metre, channel),
+        geology_cell(volume, spot + dz, cells_per_metre, channel) -
+            geology_cell(volume, spot - dz, cells_per_metre, channel),
     ) * scale;
 }
 
@@ -104,10 +133,10 @@ fn geology_grain_gradient(
     let swell = broad / (step * step);
     let middle = broad * step;
     let narrow = middle * step;
-    return geology_grain_octave_slope(v1, world, swell, 3, 1.0, footprint) +
-        geology_grain_octave_slope(v0, world, broad, 0, 1.0, footprint) +
-        geology_grain_octave_slope(v2, world, middle, 1, 1.0 / step, footprint) +
-        geology_grain_octave_slope(v3, world, narrow, 2, 1.0 / (step * step), footprint);
+    return geology_grain_octave_slope(v1, world, GRAIN_ROT_0, swell, 3, 1.0, footprint) +
+        geology_grain_octave_slope(v0, world, GRAIN_ROT_1, broad, 0, 1.0, footprint) +
+        geology_grain_octave_slope(v2, world, GRAIN_ROT_2, middle, 1, 1.0 / step, footprint) +
+        geology_grain_octave_slope(v3, world, GRAIN_ROT_3, narrow, 2, 1.0 / (step * step), footprint);
 }
 
 fn geology_strata(v1: texture_3d<f32>, world: vec3<f32>, normal_up: f32) -> f32 {

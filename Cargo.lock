@@ -8213,6 +8213,7 @@ dependencies = [
  "bevy_shader_kit",
  "bevy_shader_kit_build",
  "bevy_splines",
+ "half",
 ]
 
 [[package]]

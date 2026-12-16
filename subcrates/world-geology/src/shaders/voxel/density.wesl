@@ -68,6 +68,17 @@ const CAVE_ROT: mat3x3<f32> = mat3x3<f32>(
      0.8141621,  -0.2985917,   0.4979790,
 );
 
+const DENSITY_RUGGED_FREQUENCY: f32 = 0.055;
+const DENSITY_RUGGED_SPAN: f32 = 0.62;
+const DENSITY_RUGGED_SHARPNESS: f32 = 0.6;
+const DENSITY_RUGGED_DETAIL: f32 = 0.5;
+
+const RUGGED_ROT: mat3x3<f32> = mat3x3<f32>(
+    -0.6146127,   0.0693708,  -0.7857728,
+    -0.7767407,   0.1204990,   0.6181860,
+    -0.1375689,  -0.9902867,   0.0201771,
+);
+
 fn density_cell(
     volume: texture_3d<f32>,
     p: vec3<f32>,
@@ -240,6 +251,13 @@ fn density_relief_sharp(raw: f32) -> f32 {
     return sign(unit) * pow(abs(unit), DENSITY_RELIEF_SHARPNESS) * DENSITY_RELIEF_AMPLITUDE;
 }
 
+fn density_ruggedness(v0: texture_3d<f32>, warped: vec3<f32>) -> f32 {
+    let spot = RUGGED_ROT * warped;
+    let planar = vec3<f32>(spot.x, DENSITY_RELIEF_PLANE_Y, spot.z);
+    let bias = density_cell(v0, planar, DENSITY_RUGGED_FREQUENCY, 0);
+    return 1.0 + DENSITY_RUGGED_SPAN * sign(bias) * pow(abs(bias), DENSITY_RUGGED_SHARPNESS);
+}
+
 fn density_compose(
     detail: f32,
     ws: vec3<f32>,
@@ -252,10 +270,12 @@ fn density_compose(
     v3: texture_3d<f32>,
 ) -> f32 {
     let fade = density_ceiling_fade(ws.y, params);
+    let rugged = density_ruggedness(v0, warped);
     var density = params.surface_level - ws.y;
-    density += density_relief_sharp(density_relief(v3, v0, warped)) * fade;
-    density += detail * params.detail_amplitude * fade;
-    density += density_ridges(v1, v2, warped, voxel_size) * params.detail_amplitude * DENSITY_RIDGE_WEIGHT * fade;
+    density += density_relief_sharp(density_relief(v3, v0, warped)) * rugged * fade;
+    density += detail * params.detail_amplitude
+        * mix(DENSITY_RUGGED_DETAIL, 1.0, clamp(rugged, 0.0, 1.0)) * fade;
+    density += density_ridges(v1, v2, warped, voxel_size) * params.detail_amplitude * DENSITY_RIDGE_WEIGHT * rugged * fade;
     density -= density_terraces(ws.y, params) * fade;
     density -= density_cave_carve(v0, v1, v2, v3, warped, params) * density_cave_gate(density);
     density += density_floor(ws.y, params);

@@ -29,6 +29,10 @@ pub const RELIEF_PLANE_Y: f32 = 0.0;
 pub const RELIEF_SHARPNESS: f32 = 2.0;
 pub const RELIEF_CREASE: f32 = 0.5;
 pub const RELIEF_RIDGE_GAIN: f32 = 2.0;
+pub const RUGGED_FREQUENCY: f32 = 0.055;
+pub const RUGGED_SPAN: f32 = 0.62;
+pub const RUGGED_SHARPNESS: f32 = 0.6;
+pub const RUGGED_DETAIL: f32 = 0.5;
 
 pub fn detail_octave_gain(frequency: f32, voxel_size: f32) -> f32 {
     smoothstep(
@@ -83,6 +87,10 @@ pub fn relief_height(broad: f32, middle: f32) -> f32 {
 pub fn relief_sharpness(height: f32) -> f32 {
     let unit = (height / RELIEF_AMPLITUDE).clamp(-1.0, 1.0);
     unit.signum() * unit.abs().powf(RELIEF_SHARPNESS) * RELIEF_AMPLITUDE
+}
+
+pub fn ruggedness(bias: f32) -> f32 {
+    1.0 + RUGGED_SPAN * bias.signum() * bias.abs().powf(RUGGED_SHARPNESS)
 }
 
 pub fn warp_offset(low: Vec3A, medium: Vec3A, strength: f32) -> Vec3A {
@@ -242,6 +250,10 @@ mod tests {
             ("DENSITY_RELIEF_SHARPNESS", RELIEF_SHARPNESS),
             ("DENSITY_RELIEF_CREASE", RELIEF_CREASE),
             ("DENSITY_RELIEF_RIDGE_GAIN", RELIEF_RIDGE_GAIN),
+            ("DENSITY_RUGGED_FREQUENCY", RUGGED_FREQUENCY),
+            ("DENSITY_RUGGED_SPAN", RUGGED_SPAN),
+            ("DENSITY_RUGGED_SHARPNESS", RUGGED_SHARPNESS),
+            ("DENSITY_RUGGED_DETAIL", RUGGED_DETAIL),
         ];
         for (name, value) in pairs {
             let declared = constant(DENSITY, name);
@@ -566,6 +578,43 @@ mod tests {
         assert!(
             function_body(DENSITY, "density_compose").contains("density_relief_sharp("),
             "the shaping belongs where the base shape enters the field, not inside the octaves"
+        );
+    }
+
+    #[test]
+    fn the_relief_amplitude_varies_by_region() {
+        assert!(
+            RUGGED_SPAN > 0.0 && RUGGED_SPAN < 1.0,
+            "a span of zero leaves every region alike, and one of one or more inverts the ground"
+        );
+        assert!(
+            RUGGED_SHARPNESS > 0.0 && RUGGED_SHARPNESS < 1.0,
+            "an exponent at or above one collapses the mask onto its mean, so no region stands out"
+        );
+        assert!(same(ruggedness(0.0), 1.0));
+        assert!(same(ruggedness(1.0), 1.0 + RUGGED_SPAN));
+        assert!(same(ruggedness(-1.0), 1.0 - RUGGED_SPAN));
+        assert!(
+            same(ruggedness(0.63) + ruggedness(-0.63), 2.0),
+            "the mask must be symmetric about one, or it deflates the whole world instead of sorting it"
+        );
+        assert!(
+            RUGGED_FREQUENCY > RELIEF_FREQUENCY && RUGGED_FREQUENCY < RIDGE_FREQUENCY,
+            "the mask must be finer than the base shape it scales and coarser than the creases"
+        );
+        assert!(
+            RUGGED_DETAIL > 0.0 && RUGGED_DETAIL < 1.0,
+            "a gentle region still carries surface texture, so its detail cannot vanish"
+        );
+        let body = function_body(DENSITY, "density_compose");
+        assert!(
+            body.contains("density_ruggedness("),
+            "the base shape and the creases must be modulated together, or a gentle region keeps its creases"
+        );
+        let mask = function_body(DENSITY, "density_ruggedness");
+        assert!(
+            mask.contains("DENSITY_RELIEF_PLANE_Y"),
+            "the mask must be a heightfield, or its regions change with altitude"
         );
     }
 

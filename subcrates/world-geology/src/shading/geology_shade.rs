@@ -23,7 +23,7 @@ pub const GEOLOGY_STRATA_PINCH_FREQUENCY: f32 = 0.006;
 pub const GEOLOGY_STRATA_PINCH_GAIN: f32 = 0.55;
 pub const GEOLOGY_GRAIN_FREQUENCY: f32 = 2.0;
 pub const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
-pub const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 1.0;
+pub const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 2.0;
 pub const GEOLOGY_GRAIN_GAIN: f32 = 0.55;
 pub const GEOLOGY_GRAIN_FLAT_KEEP: f32 = 0.5;
 pub const GEOLOGY_MIP_NEAR_RATIO: f32 = 0.25;
@@ -563,8 +563,8 @@ mod tests {
     #[test]
     fn the_slope_stencil_widens_with_the_octave() {
         assert!(
-            GEOLOGY_GRAIN_SLOPE_CELLS >= 1.0,
-            "a stencil inside one noise cell reads that cell's local slope, which prints the texel lattice as squares"
+            GEOLOGY_GRAIN_SLOPE_CELLS >= 2.0,
+            "a one-cell stencil differences two adjacent lattice nodes, which draws dashes along the noise's contour lines"
         );
         let body = function_body(GEOLOGY_SHADE, "geology_grain_octave_slope");
         assert!(

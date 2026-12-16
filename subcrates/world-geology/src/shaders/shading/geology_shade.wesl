@@ -26,6 +26,9 @@ const GEOLOGY_CRUST_FREQUENCY: f32 = 0.03;
 const GEOLOGY_CRUST_LEVEL: f32 = 0.42;
 const GEOLOGY_CRUST_EDGE: f32 = 0.12;
 const GEOLOGY_CRUST_COVERAGE: f32 = 0.55;
+const GEOLOGY_CRUST_RAGGED_FREQUENCY: f32 = 0.25;
+const GEOLOGY_CRUST_RAGGED_METRES: f32 = 4.0;
+const GEOLOGY_CRUST_RAGGED_GAIN: f32 = 0.40;
 const GEOLOGY_GRAIN_FREQUENCY: f32 = 2.0;
 const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
 const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 2.0;
@@ -171,14 +174,13 @@ fn geology_strata(
     return saturate(coarse - parting * GEOLOGY_STRATA_FINE_GAIN);
 }
 
-fn geology_crust(v3: texture_3d<f32>, world: vec3<f32>) -> f32 {
+fn geology_crust(v3: texture_3d<f32>, world: vec3<f32>, footprint: f32) -> f32 {
     let spot = CRUST_ROT * world;
     let crust = 0.5 + 0.5 * geology_cell(v3, spot, GEOLOGY_CRUST_FREQUENCY, 0);
-    return smoothstep(
-        GEOLOGY_CRUST_LEVEL,
-        GEOLOGY_CRUST_LEVEL + GEOLOGY_CRUST_EDGE,
-        crust,
-    ) * GEOLOGY_CRUST_COVERAGE;
+    let ragged = geology_cell(v3, spot, GEOLOGY_CRUST_RAGGED_FREQUENCY, 2)
+        * geology_mip_cut(GEOLOGY_CRUST_RAGGED_METRES, footprint);
+    let level = GEOLOGY_CRUST_LEVEL + ragged * GEOLOGY_CRUST_RAGGED_GAIN;
+    return smoothstep(level, level + GEOLOGY_CRUST_EDGE, crust) * GEOLOGY_CRUST_COVERAGE;
 }
 
 fn geology_climate(v0: texture_3d<f32>, world: vec3<f32>) -> f32 {
@@ -212,7 +214,7 @@ fn geology_surface_shade(
         normal,
     );
     let climate = geology_climate(v0, world);
-    let crust = geology_crust(v3, world);
+    let crust = geology_crust(v3, world, footprint);
     let stone = mix(
         mix(
             mix(GEOLOGY_ROCK_DEEP, GEOLOGY_ROCK_UMBER, climate),

@@ -28,6 +28,9 @@ pub const GEOLOGY_CRUST_FREQUENCY: f32 = 0.03;
 pub const GEOLOGY_CRUST_LEVEL: f32 = 0.42;
 pub const GEOLOGY_CRUST_EDGE: f32 = 0.12;
 pub const GEOLOGY_CRUST_COVERAGE: f32 = 0.55;
+pub const GEOLOGY_CRUST_RAGGED_FREQUENCY: f32 = 0.25;
+pub const GEOLOGY_CRUST_RAGGED_METRES: f32 = 4.0;
+pub const GEOLOGY_CRUST_RAGGED_GAIN: f32 = 0.40;
 pub const GEOLOGY_GRAIN_FREQUENCY: f32 = 2.0;
 pub const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
 pub const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 2.0;
@@ -53,12 +56,17 @@ pub fn strata_lamination(phase: f32, footprint: f32) -> f32 {
         * GEOLOGY_STRATA_FINE_GAIN
 }
 
+pub fn crust_threshold(ragged: f32) -> f32 {
+    GEOLOGY_CRUST_LEVEL + ragged * GEOLOGY_CRUST_RAGGED_GAIN
+}
+
 pub fn geology_crust_coverage(noise: f32) -> f32 {
-    smoothstep(
-        GEOLOGY_CRUST_LEVEL,
-        GEOLOGY_CRUST_LEVEL + GEOLOGY_CRUST_EDGE,
-        0.5 + 0.5 * noise,
-    ) * GEOLOGY_CRUST_COVERAGE
+    geology_crust_coverage_at(noise, 0.0)
+}
+
+pub fn geology_crust_coverage_at(noise: f32, ragged: f32) -> f32 {
+    let level = crust_threshold(ragged);
+    smoothstep(level, level + GEOLOGY_CRUST_EDGE, 0.5 + 0.5 * noise) * GEOLOGY_CRUST_COVERAGE
 }
 
 pub fn geology_mip_cut(cell_metres: f32, footprint: f32) -> f32 {
@@ -230,6 +238,18 @@ mod tests {
         assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_CRUST_COVERAGE"),
             GEOLOGY_CRUST_COVERAGE
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_CRUST_RAGGED_FREQUENCY"),
+            GEOLOGY_CRUST_RAGGED_FREQUENCY
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_CRUST_RAGGED_METRES"),
+            GEOLOGY_CRUST_RAGGED_METRES
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_CRUST_RAGGED_GAIN"),
+            GEOLOGY_CRUST_RAGGED_GAIN
         ));
         assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_SILT_COVERAGE"),
@@ -622,6 +642,49 @@ mod tests {
             function_body(GEOLOGY_SHADE, "geology_crust").contains("CRUST_ROT *"),
             "a crust sampled straight off the lattice prints the volume's own grid"
         );
+    }
+
+    #[test]
+    fn the_crust_edge_is_ragged_at_metre_scale() {
+        assert!(
+            GEOLOGY_CRUST_RAGGED_GAIN > GEOLOGY_CRUST_EDGE,
+            "a ragged shift inside the crust's own soft edge is invisible, so it must out-reach it"
+        );
+        assert!(
+            GEOLOGY_CRUST_LEVEL + GEOLOGY_CRUST_RAGGED_GAIN + GEOLOGY_CRUST_EDGE < 1.0
+                && GEOLOGY_CRUST_LEVEL - GEOLOGY_CRUST_RAGGED_GAIN > 0.0,
+            "the shifted threshold must stay inside the crust noise's own range, or patches invert"
+        );
+        assert!(
+            GEOLOGY_CRUST_RAGGED_FREQUENCY > GEOLOGY_CRUST_FREQUENCY,
+            "raggedness at or below the crust frequency just moves the patches, not their edges"
+        );
+        assert!(
+            GEOLOGY_CRUST_RAGGED_FREQUENCY * 4.0 < GEOLOGY_GRAIN_FREQUENCY,
+            "raggedness near the grain frequency is stipple on the crust, not a ragged edge"
+        );
+        assert!(
+            (1.0 / GEOLOGY_CRUST_RAGGED_FREQUENCY - GEOLOGY_CRUST_RAGGED_METRES).abs() < 0.1,
+            "the mip gate must cut the ragged octave at its own period, or it aliases at distance"
+        );
+        assert!(
+            function_body(GEOLOGY_SHADE, "geology_crust").contains("geology_mip_cut("),
+            "an ungated metre-scale octave prints moire across the whole landscape"
+        );
+        let plain = geology_crust_coverage(0.0);
+        assert!(
+            geology_crust_coverage_at(0.0, 1.0) < plain,
+            "a raised threshold must thin the crust, or the ragged octave is inert"
+        );
+        assert!(
+            geology_crust_coverage_at(0.0, -1.0) > plain,
+            "a lowered threshold must thicken the crust, or the ragged octave is one-sided"
+        );
+        assert!(same(
+            geology_crust_coverage_at(1.0, 1.0),
+            GEOLOGY_CRUST_COVERAGE
+        ));
+        assert!(same(geology_crust_coverage_at(-1.0, -1.0), 0.0));
     }
 
     #[test]

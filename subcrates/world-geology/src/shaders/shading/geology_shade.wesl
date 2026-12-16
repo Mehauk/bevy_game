@@ -29,6 +29,15 @@ const GEOLOGY_CRUST_COVERAGE: f32 = 0.55;
 const GEOLOGY_CRUST_RAGGED_FREQUENCY: f32 = 0.25;
 const GEOLOGY_CRUST_RAGGED_METRES: f32 = 4.0;
 const GEOLOGY_CRUST_RAGGED_GAIN: f32 = 0.40;
+const GEOLOGY_BAND_FREQUENCY: f32 = 0.165;
+const GEOLOGY_BAND_METRES: f32 = 38.0;
+const GEOLOGY_BAND_WARP_FREQUENCY: f32 = 0.006;
+const GEOLOGY_BAND_WARP_GAIN: f32 = 2.6;
+const GEOLOGY_BAND_WIGGLE_FREQUENCY: f32 = 0.02;
+const GEOLOGY_BAND_WIGGLE_GAIN: f32 = 0.8;
+const GEOLOGY_BAND_PEAK: f32 = 1.15;
+const GEOLOGY_BAND_SHARPNESS: f32 = 3.0;
+const GEOLOGY_BAND_GAIN: f32 = 0.70;
 const GEOLOGY_GRAIN_FREQUENCY: f32 = 2.0;
 const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
 const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 2.0;
@@ -75,6 +84,8 @@ const GEOLOGY_MOSS_COVERAGE: f32 = 0.42;
 const GEOLOGY_FROST_COVERAGE: f32 = 0.75;
 const GEOLOGY_SILT_LIGHT: vec3<f32> = vec3<f32>(0.300, 0.262, 0.200);
 const GEOLOGY_SILT_DARK: vec3<f32> = vec3<f32>(0.190, 0.165, 0.128);
+const GEOLOGY_SILT_BAND: vec3<f32> = vec3<f32>(0.242, 0.176, 0.118);
+const GEOLOGY_BAND_AXIS: vec2<f32> = vec2<f32>(0.8321, 0.5546);
 const GEOLOGY_ROCK_DEEP: vec3<f32> = vec3<f32>(0.128, 0.140, 0.172);
 const GEOLOGY_ROCK_UMBER: vec3<f32> = vec3<f32>(0.160, 0.122, 0.086);
 const GEOLOGY_ROCK_SLAB: vec3<f32> = vec3<f32>(0.248, 0.253, 0.258);
@@ -183,6 +194,15 @@ fn geology_crust(v3: texture_3d<f32>, world: vec3<f32>, footprint: f32) -> f32 {
     return smoothstep(level, level + GEOLOGY_CRUST_EDGE, crust) * GEOLOGY_CRUST_COVERAGE;
 }
 
+fn geology_band(v2: texture_3d<f32>, world: vec3<f32>, footprint: f32) -> f32 {
+    let flat = vec3<f32>(world.x, 0.0, world.z);
+    let meander = geology_cell(v2, flat, GEOLOGY_BAND_WARP_FREQUENCY, 1) * GEOLOGY_BAND_WARP_GAIN;
+    let wiggle = geology_cell(v2, flat, GEOLOGY_BAND_WIGGLE_FREQUENCY, 3) * GEOLOGY_BAND_WIGGLE_GAIN;
+    let phase = dot(world.xz, GEOLOGY_BAND_AXIS) * GEOLOGY_BAND_FREQUENCY + meander + wiggle;
+    let band = pow(saturate(sin(phase) * GEOLOGY_BAND_PEAK), GEOLOGY_BAND_SHARPNESS);
+    return band * geology_mip_cut(GEOLOGY_BAND_METRES, footprint);
+}
+
 fn geology_climate(v0: texture_3d<f32>, world: vec3<f32>) -> f32 {
     return 0.5 + 0.5 * geology_cell(v0, world, GEOLOGY_CLIMATE_FREQUENCY, 3);
 }
@@ -229,7 +249,9 @@ fn geology_surface_shade(
         geology_strata(v1, world, normal.y, footprint),
     );
     let silt = mix(GEOLOGY_SILT_DARK, GEOLOGY_SILT_LIGHT, patch_noise);
-    let ground = mix(stone, silt, sediment * GEOLOGY_SILT_COVERAGE);
+    let drift = geology_band(v2, world, footprint) * sediment * GEOLOGY_BAND_GAIN;
+    let banded = mix(silt, GEOLOGY_SILT_BAND, drift);
+    let ground = mix(stone, banded, sediment * GEOLOGY_SILT_COVERAGE);
     let shift = (climate - 0.5) * GEOLOGY_ZONE_CLIMATE_SWING;
     let lowland = 1.0 - smoothstep(
         GEOLOGY_ZONE_LOW_Y + shift - GEOLOGY_ZONE_SPAN,

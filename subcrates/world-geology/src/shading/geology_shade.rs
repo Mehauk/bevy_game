@@ -31,6 +31,15 @@ pub const GEOLOGY_CRUST_COVERAGE: f32 = 0.55;
 pub const GEOLOGY_CRUST_RAGGED_FREQUENCY: f32 = 0.25;
 pub const GEOLOGY_CRUST_RAGGED_METRES: f32 = 4.0;
 pub const GEOLOGY_CRUST_RAGGED_GAIN: f32 = 0.40;
+pub const GEOLOGY_BAND_FREQUENCY: f32 = 0.165;
+pub const GEOLOGY_BAND_METRES: f32 = 38.0;
+pub const GEOLOGY_BAND_WARP_FREQUENCY: f32 = 0.006;
+pub const GEOLOGY_BAND_WARP_GAIN: f32 = 2.6;
+pub const GEOLOGY_BAND_WIGGLE_FREQUENCY: f32 = 0.02;
+pub const GEOLOGY_BAND_WIGGLE_GAIN: f32 = 0.8;
+pub const GEOLOGY_BAND_PEAK: f32 = 1.15;
+pub const GEOLOGY_BAND_SHARPNESS: f32 = 3.0;
+pub const GEOLOGY_BAND_GAIN: f32 = 0.70;
 pub const GEOLOGY_GRAIN_FREQUENCY: f32 = 2.0;
 pub const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
 pub const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 2.0;
@@ -54,6 +63,17 @@ pub fn strata_lamination(phase: f32, footprint: f32) -> f32 {
     geology_strata_band((phase * GEOLOGY_STRATA_FINE_RATIO).sin())
         * geology_mip_cut(GEOLOGY_STRATA_FINE_METRES, footprint)
         * GEOLOGY_STRATA_FINE_GAIN
+}
+
+pub fn geology_band_shape(sin_value: f32) -> f32 {
+    (sin_value * GEOLOGY_BAND_PEAK)
+        .clamp(0.0, 1.0)
+        .powf(GEOLOGY_BAND_SHARPNESS)
+}
+
+pub fn geology_band_drift(carrier: f32, meander: f32, wiggle: f32, footprint: f32) -> f32 {
+    let phase = carrier * GEOLOGY_BAND_FREQUENCY + meander + wiggle;
+    geology_band_shape(phase.sin()) * geology_mip_cut(GEOLOGY_BAND_METRES, footprint)
 }
 
 pub fn crust_threshold(ragged: f32) -> f32 {
@@ -252,6 +272,42 @@ mod tests {
             GEOLOGY_CRUST_RAGGED_GAIN
         ));
         assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_BAND_FREQUENCY"),
+            GEOLOGY_BAND_FREQUENCY
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_BAND_METRES"),
+            GEOLOGY_BAND_METRES
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_BAND_WARP_FREQUENCY"),
+            GEOLOGY_BAND_WARP_FREQUENCY
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_BAND_WARP_GAIN"),
+            GEOLOGY_BAND_WARP_GAIN
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_BAND_WIGGLE_FREQUENCY"),
+            GEOLOGY_BAND_WIGGLE_FREQUENCY
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_BAND_WIGGLE_GAIN"),
+            GEOLOGY_BAND_WIGGLE_GAIN
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_BAND_PEAK"),
+            GEOLOGY_BAND_PEAK
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_BAND_SHARPNESS"),
+            GEOLOGY_BAND_SHARPNESS
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_BAND_GAIN"),
+            GEOLOGY_BAND_GAIN
+        ));
+        assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_SILT_COVERAGE"),
             GEOLOGY_SILT_COVERAGE
         ));
@@ -283,6 +339,7 @@ mod tests {
         for name in [
             "geology_grain_octave_slope",
             "geology_strata",
+            "geology_band",
             "geology_climate",
             "geology_surface_shade",
         ] {
@@ -685,6 +742,147 @@ mod tests {
             GEOLOGY_CRUST_COVERAGE
         ));
         assert!(same(geology_crust_coverage_at(-1.0, -1.0), 0.0));
+    }
+
+    #[test]
+    fn the_flat_bands_are_keyed_to_the_plane_not_to_height() {
+        let body = function_body(GEOLOGY_SHADE, "geology_band");
+        assert!(
+            body.contains("world.x, 0.0, world.z"),
+            "the band warps must be sampled on a plane, or a bench at constant height gets one uniform band"
+        );
+        assert!(
+            !body.contains("world.y"),
+            "a band keyed to height cannot laminate a horizontal surface, which is where the soil collects"
+        );
+        assert!(
+            body.contains("world.xz"),
+            "the band carrier must run across the plane, not up it"
+        );
+        assert!(
+            body.contains("geology_mip_cut("),
+            "an ungated band prints moire across the far plain once a pixel spans one"
+        );
+        let shade = function_body(GEOLOGY_SHADE, "geology_surface_shade");
+        assert!(
+            shade.contains("geology_band(v2, world, footprint) * sediment"),
+            "bands on a cliff face are vertical stripes, so the sediment mask has to gate them"
+        );
+    }
+
+    #[test]
+    fn the_band_carrier_is_a_scheme_and_not_a_stipple() {
+        let band_metres = std::f32::consts::TAU / GEOLOGY_BAND_FREQUENCY;
+        assert!(
+            (band_metres - GEOLOGY_BAND_METRES).abs() < 0.2,
+            "the mip gate is keyed to a feature size, so it must be one band"
+        );
+        assert!(
+            band_metres > GEOLOGY_CRUST_RAGGED_METRES,
+            "bands no broader than the crust's raggedness are texture, not a scheme"
+        );
+        assert!(
+            band_metres > (1.0 / GEOLOGY_PATCH_FREQUENCY) * 1.4,
+            "bands as narrow as the patch mottling beat with it into a wash, so they must read as regions"
+        );
+        assert!(
+            GEOLOGY_BAND_SHARPNESS > 1.0,
+            "a softness of one leaves the bands a ripple, not a parting in the soil"
+        );
+        let meander_period = 1.0 / GEOLOGY_BAND_WARP_FREQUENCY;
+        let wiggle_period = 1.0 / GEOLOGY_BAND_WIGGLE_FREQUENCY;
+        assert!(
+            meander_period > band_metres * 4.0,
+            "a meander as narrow as the band is a second band, not a meander"
+        );
+        assert!(
+            wiggle_period > band_metres && wiggle_period < meander_period,
+            "the wiggle must be narrower than the meander but never narrower than a band"
+        );
+        assert!(
+            GEOLOGY_BAND_WARP_GAIN > GEOLOGY_BAND_WIGGLE_GAIN,
+            "the broad meander must dominate the narrow wiggle, or the bands only jitter"
+        );
+        assert!(
+            GEOLOGY_BAND_WARP_GAIN < std::f32::consts::PI,
+            "a fold past half a carrier period inverts the band order and the bands cross"
+        );
+        assert!(
+            GEOLOGY_BAND_WIGGLE_GAIN < std::f32::consts::FRAC_PI_2,
+            "the wiggle alone must never fold the carrier"
+        );
+    }
+
+    #[test]
+    fn the_bands_are_thin_and_drop_out_once_a_pixel_spans_one() {
+        assert!(same(geology_band_shape(-1.0), 0.0));
+        assert!(same(geology_band_shape(0.0), 0.0));
+        assert!(same(geology_band_shape(1.0), 1.0));
+        let mut mean = 0.0;
+        for step in 0..=64 {
+            let phase = step as f32 * std::f32::consts::TAU / 64.0;
+            mean += geology_band_shape(phase.sin());
+        }
+        assert!(
+            mean / 65.0 < 0.35,
+            "most of a flat must stay silt, or the flats are stripes with no ground between them"
+        );
+        let crest = std::f32::consts::FRAC_PI_2;
+        assert!(
+            geology_band_drift(0.0, crest, 0.0, 0.0) > 0.9,
+            "close up a band crest must be present at all"
+        );
+        let half_band = std::f32::consts::PI / GEOLOGY_BAND_FREQUENCY;
+        assert!(
+            geology_band_drift(half_band, crest, 0.0, 0.0) < 0.05,
+            "half a band period along the plane the same crest must have become a trough"
+        );
+        let span = GEOLOGY_BAND_METRES * GEOLOGY_MIP_FAR_RATIO;
+        assert!(same(geology_band_drift(0.0, crest, 0.0, span), 0.0));
+        let mut previous = f32::MAX;
+        for step in 0..=40 {
+            let footprint = step as f32 * span / 20.0;
+            let band = geology_band_drift(0.0, crest, 0.0, footprint);
+            assert!(
+                band <= previous + 1.0e-6,
+                "a bigger pixel never sharpens the bands"
+            );
+            previous = band;
+        }
+    }
+
+    #[test]
+    fn the_bands_stain_the_soil_in_a_hue_the_silt_cannot_mix_towards() {
+        let band = rgb("GEOLOGY_SILT_BAND");
+        let light = rgb("GEOLOGY_SILT_LIGHT");
+        let dark = rgb("GEOLOGY_SILT_DARK");
+        let mean = |colour: [f32; 3]| (colour[0] + colour[1] + colour[2]) / 3.0;
+        let swing = |colour: [f32; 3]| colour[0] - colour[2];
+        assert!(
+            band[0] > band[1] && band[1] > band[2],
+            "the bands must be a warm sediment, not a grey smear"
+        );
+        assert!(
+            swing(band) > swing(light) && swing(band) > swing(dark),
+            "a band inside the silt's own hue can only change brightness, which the flats already have"
+        );
+        assert!(
+            mean(band) < mean(light),
+            "the bands must sit darker than the pale flats they cross"
+        );
+        assert!(
+            mean(band) > mean(dark),
+            "a band darker than the silt's own floor reads as a shadow, not as sediment"
+        );
+        assert!(
+            GEOLOGY_BAND_GAIN > 0.3 && GEOLOGY_BAND_GAIN < 0.9,
+            "a band that barely shifts the silt is invisible, and one that replaces it erases the mottling"
+        );
+        let shade = function_body(GEOLOGY_SHADE, "geology_surface_shade");
+        assert!(
+            shade.find("GEOLOGY_SILT_BAND") < shade.find("GEOLOGY_SILT_COVERAGE"),
+            "the bands belong to the soil, so they must be mixed before the soil veils the rock"
+        );
     }
 
     #[test]

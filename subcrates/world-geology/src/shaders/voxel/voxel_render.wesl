@@ -5,9 +5,7 @@ import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
-import world_geology::shaders::shading::geology_shade::{
-    geology_detail_fade, geology_surface_shade,
-};
+import world_geology::shaders::shading::geology_shade::geology_surface_shade;
 import world_geology::shaders::voxel::mc_types::ao_light;
 
 const VOXEL_HORIZON_FADE_INNER: f32 = 300.0;
@@ -103,7 +101,6 @@ fn fragment(
         noise_volume_d,
         world,
         normal,
-        geology_detail_fade(distance),
         occlusion,
     );
     if (!dither_keep(in.position.xy, horizon_fade)) {

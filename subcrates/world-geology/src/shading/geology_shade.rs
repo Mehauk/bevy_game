@@ -28,20 +28,10 @@ pub const GEOLOGY_GRAIN_GAIN: f32 = 0.55;
 pub const GEOLOGY_GRAIN_FLAT_KEEP: f32 = 0.5;
 pub const GEOLOGY_MIP_NEAR_RATIO: f32 = 0.25;
 pub const GEOLOGY_MIP_FAR_RATIO: f32 = 2.0;
-pub const GEOLOGY_DETAIL_NEAR_METRES: f32 = 60.0;
-pub const GEOLOGY_DETAIL_FAR_METRES: f32 = 180.0;
 
 pub fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
-}
-
-pub fn geology_detail_fade(distance: f32) -> f32 {
-    1.0 - smoothstep(
-        GEOLOGY_DETAIL_NEAR_METRES,
-        GEOLOGY_DETAIL_FAR_METRES,
-        distance,
-    )
 }
 
 pub fn geology_strata_band(sin_value: f32) -> f32 {
@@ -212,14 +202,6 @@ mod tests {
         ));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_MIP_NEAR_RATIO"), GEOLOGY_MIP_NEAR_RATIO));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_MIP_FAR_RATIO"), GEOLOGY_MIP_FAR_RATIO));
-        assert!(same(
-            constant(GEOLOGY_SHADE, "GEOLOGY_DETAIL_NEAR_METRES"),
-            GEOLOGY_DETAIL_NEAR_METRES
-        ));
-        assert!(same(
-            constant(GEOLOGY_SHADE, "GEOLOGY_DETAIL_FAR_METRES"),
-            GEOLOGY_DETAIL_FAR_METRES
-        ));
     }
 
     #[test]
@@ -617,27 +599,6 @@ mod tests {
             struct_fields(GEOLOGY_SHADE, "GeologyShade"),
             ["albedo", "normal", "roughness", "occlusion"]
         );
-    }
-
-    #[test]
-    fn the_detail_fade_runs_from_full_to_none_over_its_band() {
-        assert!(same(geology_detail_fade(0.0), 1.0));
-        assert!(same(geology_detail_fade(GEOLOGY_DETAIL_NEAR_METRES), 1.0));
-        assert!(same(geology_detail_fade(GEOLOGY_DETAIL_FAR_METRES), 0.0));
-        assert!(same(geology_detail_fade(GEOLOGY_DETAIL_FAR_METRES * 4.0), 0.0));
-        let mut previous = f32::MAX;
-        for step in 0..=40 {
-            let fade = geology_detail_fade(step as f32 * 10.0);
-            assert!(fade <= previous + 1.0e-6, "the fade must never rise with distance");
-            previous = fade;
-        }
-    }
-
-    #[test]
-    fn the_shader_fades_detail_with_the_shared_band() {
-        let body = function_body(GEOLOGY_SHADE, "geology_detail_fade");
-        assert!(body.contains("GEOLOGY_DETAIL_NEAR_METRES"));
-        assert!(body.contains("GEOLOGY_DETAIL_FAR_METRES"));
     }
 
     #[test]

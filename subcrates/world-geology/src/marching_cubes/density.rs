@@ -28,6 +28,7 @@ pub const RELIEF_MIX: [f32; 2] = [0.45, 0.55];
 pub const RELIEF_PLANE_Y: f32 = 0.0;
 pub const RELIEF_SHARPNESS: f32 = 2.0;
 pub const RELIEF_CREASE: f32 = 0.5;
+pub const RELIEF_VALLEY: f32 = 0.35;
 pub const RELIEF_RIDGE_GAIN: f32 = 2.0;
 pub const RUGGED_FREQUENCY: f32 = 0.055;
 pub const RUGGED_SPAN: f32 = 0.62;
@@ -77,7 +78,9 @@ pub fn ridge_offset(vein: f32) -> f32 {
 }
 
 pub fn relief_crease(value: f32) -> f32 {
-    value * (1.0 + RELIEF_CREASE - RELIEF_CREASE * value * value)
+    let creased = value * (1.0 + RELIEF_CREASE - RELIEF_CREASE * value * value);
+    let valley = creased.min(0.0);
+    creased + RELIEF_VALLEY * valley * (1.0 + valley)
 }
 
 pub fn relief_height(broad: f32, middle: f32) -> f32 {
@@ -249,6 +252,7 @@ mod tests {
             ("DENSITY_RELIEF_PLANE_Y", RELIEF_PLANE_Y),
             ("DENSITY_RELIEF_SHARPNESS", RELIEF_SHARPNESS),
             ("DENSITY_RELIEF_CREASE", RELIEF_CREASE),
+            ("DENSITY_RELIEF_VALLEY", RELIEF_VALLEY),
             ("DENSITY_RELIEF_RIDGE_GAIN", RELIEF_RIDGE_GAIN),
             ("DENSITY_RUGGED_FREQUENCY", RUGGED_FREQUENCY),
             ("DENSITY_RUGGED_SPAN", RUGGED_SPAN),
@@ -510,6 +514,18 @@ mod tests {
         assert!(
             relief_crease(0.5) > 0.5,
             "the crease must push mid-slope values away from the shoulder they round into"
+        );
+        assert!(
+            RELIEF_VALLEY > 0.0 && RELIEF_VALLEY < 1.0,
+            "a valley cut of one or more stops the crease rising at the trough and folds the base shape"
+        );
+        assert!(
+            relief_crease(-0.5) < -0.5,
+            "mid-valleys must cut deeper than the crease alone leaves them, or the relief stays a loaf"
+        );
+        assert!(
+            relief_crease(0.5) - 0.5 < 0.0 - relief_crease(-0.5),
+            "the valley cut has to out-reach the crest lift, since only valleys get carved"
         );
         let mut previous = f32::NEG_INFINITY;
         for hundredth in -100..=100 {

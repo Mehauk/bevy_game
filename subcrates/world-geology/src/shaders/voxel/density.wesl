@@ -30,6 +30,7 @@ const DENSITY_RELIEF_MIDDLE_WEIGHT: f32 = 0.55;
 const DENSITY_RELIEF_PLANE_Y: f32 = 0.0;
 const DENSITY_RELIEF_SHARPNESS: f32 = 2.0;
 const DENSITY_RELIEF_CREASE: f32 = 0.5;
+const DENSITY_RELIEF_VALLEY: f32 = 0.35;
 const DENSITY_RELIEF_RIDGE_GAIN: f32 = 2.0;
 
 const DETAIL_ROT_0: mat3x3<f32> = mat3x3<f32>(
@@ -219,7 +220,9 @@ fn density_ridges(
 }
 
 fn density_middle_crease(value: f32) -> f32 {
-    return value * (1.0 + DENSITY_RELIEF_CREASE - DENSITY_RELIEF_CREASE * value * value);
+    let creased = value * (1.0 + DENSITY_RELIEF_CREASE - DENSITY_RELIEF_CREASE * value * value);
+    let valley = min(creased, 0.0);
+    return creased + DENSITY_RELIEF_VALLEY * valley * (1.0 + valley);
 }
 
 fn density_relief(

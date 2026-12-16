@@ -21,6 +21,9 @@ pub const GEOLOGY_STRATA_WARP_GAIN: f32 = 1.4;
 pub const GEOLOGY_STRATA_SLOPE_BEND: f32 = 3.3;
 pub const GEOLOGY_STRATA_PINCH_FREQUENCY: f32 = 0.006;
 pub const GEOLOGY_STRATA_PINCH_GAIN: f32 = 0.55;
+pub const GEOLOGY_STRATA_FINE_RATIO: f32 = 3.0;
+pub const GEOLOGY_STRATA_FINE_GAIN: f32 = 0.85;
+pub const GEOLOGY_STRATA_FINE_METRES: f32 = 2.8;
 pub const GEOLOGY_GRAIN_FREQUENCY: f32 = 2.0;
 pub const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
 pub const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 2.0;
@@ -38,6 +41,12 @@ pub fn geology_strata_band(sin_value: f32) -> f32 {
     (sin_value * GEOLOGY_STRATA_PEAK)
         .clamp(0.0, 1.0)
         .powf(GEOLOGY_STRATA_SHARPNESS)
+}
+
+pub fn strata_lamination(phase: f32, footprint: f32) -> f32 {
+    geology_strata_band((phase * GEOLOGY_STRATA_FINE_RATIO).sin())
+        * geology_mip_cut(GEOLOGY_STRATA_FINE_METRES, footprint)
+        * GEOLOGY_STRATA_FINE_GAIN
 }
 
 pub fn geology_mip_cut(cell_metres: f32, footprint: f32) -> f32 {
@@ -181,6 +190,18 @@ mod tests {
         assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_PINCH_GAIN"),
             GEOLOGY_STRATA_PINCH_GAIN
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_FINE_RATIO"),
+            GEOLOGY_STRATA_FINE_RATIO
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_FINE_GAIN"),
+            GEOLOGY_STRATA_FINE_GAIN
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_FINE_METRES"),
+            GEOLOGY_STRATA_FINE_METRES
         ));
         assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_SILT_COVERAGE"),
@@ -450,6 +471,60 @@ mod tests {
         assert!(
             GEOLOGY_STRATA_PINCH_GAIN < 1.0,
             "a pinch of one reaches zero and folds the bed order back on itself"
+        );
+    }
+
+    #[test]
+    fn the_fine_laminae_drop_out_once_a_pixel_spans_one_bed() {
+        assert!(
+            GEOLOGY_STRATA_FINE_RATIO > 1.0,
+            "the laminae must be narrower than the beds they sit inside"
+        );
+        assert!(
+            GEOLOGY_STRATA_FINE_GAIN > 0.6 && GEOLOGY_STRATA_FINE_GAIN < 1.0,
+            "a parting that dims a bed only partway reads as a smudge, not a crack"
+        );
+        let fine_bed =
+            std::f32::consts::TAU / (GEOLOGY_STRATA_FREQUENCY * GEOLOGY_STRATA_FINE_RATIO);
+        assert!(
+            (fine_bed - GEOLOGY_STRATA_FINE_METRES).abs() < 0.1,
+            "the cut is keyed to a feature size, so it must be one fine bed"
+        );
+        let crest = std::f32::consts::FRAC_PI_6;
+        let near = strata_lamination(crest, 0.0);
+        assert!(near > 0.0, "close up the laminae must be present at all");
+        assert!(
+            near < geology_strata_band(1.0),
+            "a parting may not carve deeper than the bed it sits in"
+        );
+        let span = GEOLOGY_STRATA_FINE_METRES * GEOLOGY_MIP_FAR_RATIO;
+        assert!(
+            same(strata_lamination(crest, span), 0.0),
+            "once a pixel spans a whole lamina it can only alias"
+        );
+        let mut previous = f32::MAX;
+        for step in 0..=40 {
+            let footprint = step as f32 * span / 20.0;
+            let lamination = strata_lamination(crest, footprint);
+            assert!(
+                lamination <= previous + 1.0e-6,
+                "a bigger pixel never sharpens the laminae"
+            );
+            previous = lamination;
+        }
+        let body = function_body(GEOLOGY_SHADE, "geology_strata");
+        assert!(
+            body.contains("geology_mip_cut("),
+            "the fine octave has to be band-limited where it is added"
+        );
+        assert!(
+            body.contains("coarse - parting"),
+            "partings must carve the bright beds, not brighten the rock between them"
+        );
+        let shade = function_body(GEOLOGY_SHADE, "geology_surface_shade");
+        assert!(
+            shade.contains("geology_strata(v1, world, normal.y, footprint)"),
+            "the strata need the real footprint, or the laminae never drop out"
         );
     }
 

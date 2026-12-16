@@ -19,6 +19,9 @@ const GEOLOGY_STRATA_WARP_GAIN: f32 = 1.4;
 const GEOLOGY_STRATA_SLOPE_BEND: f32 = 3.3;
 const GEOLOGY_STRATA_PINCH_FREQUENCY: f32 = 0.006;
 const GEOLOGY_STRATA_PINCH_GAIN: f32 = 0.55;
+const GEOLOGY_STRATA_FINE_RATIO: f32 = 3.0;
+const GEOLOGY_STRATA_FINE_GAIN: f32 = 0.85;
+const GEOLOGY_STRATA_FINE_METRES: f32 = 2.8;
 const GEOLOGY_GRAIN_FREQUENCY: f32 = 2.0;
 const GEOLOGY_GRAIN_OCTAVE_RATIO: f32 = 2.03;
 const GEOLOGY_GRAIN_SLOPE_CELLS: f32 = 2.0;
@@ -139,12 +142,22 @@ fn geology_grain_gradient(
         geology_grain_octave_slope(v3, world, GRAIN_ROT_3, narrow, 2, 1.0 / (step * step), footprint);
 }
 
-fn geology_strata(v1: texture_3d<f32>, world: vec3<f32>, normal_up: f32) -> f32 {
+fn geology_strata(
+    v1: texture_3d<f32>,
+    world: vec3<f32>,
+    normal_up: f32,
+    footprint: f32,
+) -> f32 {
     let warp = geology_cell(v1, world, GEOLOGY_STRATA_WARP_FREQUENCY, 0) * GEOLOGY_STRATA_WARP_GAIN;
     let pinch = 1.0 + geology_cell(v1, world, GEOLOGY_STRATA_PINCH_FREQUENCY, 1) * GEOLOGY_STRATA_PINCH_GAIN;
     let bed = (world.y + normal_up * GEOLOGY_STRATA_SLOPE_BEND) * pinch;
-    let band = saturate(sin(bed * GEOLOGY_STRATA_FREQUENCY + warp) * GEOLOGY_STRATA_PEAK);
-    return pow(band, GEOLOGY_STRATA_SHARPNESS);
+    let phase = bed * GEOLOGY_STRATA_FREQUENCY + warp;
+    let coarse = pow(saturate(sin(phase) * GEOLOGY_STRATA_PEAK), GEOLOGY_STRATA_SHARPNESS);
+    let parting = pow(
+        saturate(sin(phase * GEOLOGY_STRATA_FINE_RATIO) * GEOLOGY_STRATA_PEAK),
+        GEOLOGY_STRATA_SHARPNESS,
+    ) * geology_mip_cut(GEOLOGY_STRATA_FINE_METRES, footprint);
+    return saturate(coarse - parting * GEOLOGY_STRATA_FINE_GAIN);
 }
 
 fn geology_climate(v0: texture_3d<f32>, world: vec3<f32>) -> f32 {
@@ -181,7 +194,7 @@ fn geology_surface_shade(
     let stone = mix(
         mix(GEOLOGY_ROCK_DEEP, GEOLOGY_ROCK_UMBER, climate),
         mix(GEOLOGY_ROCK_SLAB, GEOLOGY_ROCK_BED, climate),
-        geology_strata(v1, world, normal.y),
+        geology_strata(v1, world, normal.y, footprint),
     );
     let silt = mix(GEOLOGY_SILT_DARK, GEOLOGY_SILT_LIGHT, patch_noise);
     let ground = mix(stone, silt, sediment * GEOLOGY_SILT_COVERAGE);

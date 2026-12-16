@@ -15,9 +15,9 @@ impl Default for GeologyConfig {
             params: GeologyParams {
                 seed: 1337,
                 surface_level: 0.0,
-                hard_floor_y: -48.0,
+                hard_floor_y: -60.0,
                 hard_floor_weight: 40.0,
-                ceiling_y: 60.0,
+                ceiling_y: 72.0,
                 ceiling_fade: 8.0,
                 warp_freq: 0.008,
                 warp_strength: 1.0,

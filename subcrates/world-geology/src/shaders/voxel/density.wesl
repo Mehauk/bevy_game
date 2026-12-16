@@ -32,6 +32,24 @@ const DENSITY_RELIEF_SHARPNESS: f32 = 2.0;
 const DENSITY_RELIEF_CREASE: f32 = 0.5;
 const DENSITY_RELIEF_RIDGE_GAIN: f32 = 2.0;
 
+const DETAIL_ROT_0: mat3x3<f32> = mat3x3<f32>(
+     0.4015832,  -0.5989673,   0.6927980,
+     0.2084531,   0.7964012,   0.5677081,
+    -0.8917838,  -0.0835661,   0.4446779,
+);
+
+const DETAIL_ROT_1: mat3x3<f32> = mat3x3<f32>(
+     0.5617035,  -0.5510870,   0.6170837,
+     0.7857435,   0.5888594,  -0.1893456,
+     0.2590297,  -0.5912256,  -0.7637774,
+);
+
+const DETAIL_ROT_2: mat3x3<f32> = mat3x3<f32>(
+    -0.1643005,  -0.9749958,  -0.1496278,
+     0.2906248,   0.0971085,  -0.9518966,
+     0.9426254,  -0.1998826,   0.2674030,
+);
+
 fn density_cell(
     volume: texture_3d<f32>,
     p: vec3<f32>,
@@ -136,9 +154,9 @@ fn density_detail(
     sum += 0.00390625 * detail_octave_gain(1.96, voxel_size) * density_cell(v1, p, 1.96, 0);
     sum += 0.0078125 * detail_octave_gain(1.01, voxel_size) * density_cell(v2, p, 1.01, 0);
     sum += 0.015625 * detail_octave_gain(0.49, voxel_size) * density_cell(v3, p, 0.49, 0);
-    sum += 0.03125 * detail_octave_gain(0.25, voxel_size) * density_cell(v0, p, 0.25, 1);
-    sum += 0.0625 * detail_octave_gain(0.123, voxel_size) * density_cell(v1, p, 0.123, 1);
-    sum += 0.125 * detail_octave_gain(0.061, voxel_size) * density_cell(v2, p, 0.061, 1);
+    sum += 0.03125 * detail_octave_gain(0.25, voxel_size) * density_cell(v0, DETAIL_ROT_0 * p, 0.25, 1);
+    sum += 0.0625 * detail_octave_gain(0.123, voxel_size) * density_cell(v1, DETAIL_ROT_1 * p, 0.123, 1);
+    sum += 0.125 * detail_octave_gain(0.061, voxel_size) * density_cell(v2, DETAIL_ROT_2 * p, 0.061, 1);
     sum += 0.25 * detail_octave_gain(0.031, voxel_size) * density_cell(v3, LOW_OCTAVE_ROT_0 * p, 0.031, 1);
     sum += 0.5 * detail_octave_gain(0.015, voxel_size) * density_cell(v0, LOW_OCTAVE_ROT_1 * p, 0.015, 2);
     return sum / FBM_NINE_WEIGHT_SUM;
@@ -153,7 +171,7 @@ fn density_detail_light(
     voxel_size: f32,
 ) -> f32 {
     var sum = 0.0;
-    sum += 0.125 * detail_octave_gain(0.061, voxel_size) * density_cell(v2, p, 0.061, 1);
+    sum += 0.125 * detail_octave_gain(0.061, voxel_size) * density_cell(v2, DETAIL_ROT_2 * p, 0.061, 1);
     sum += 0.25 * detail_octave_gain(0.031, voxel_size) * density_cell(v3, LOW_OCTAVE_ROT_0 * p, 0.031, 1);
     sum += 0.5 * detail_octave_gain(0.015, voxel_size) * density_cell(v0, LOW_OCTAVE_ROT_1 * p, 0.015, 2);
     return sum / FBM_NINE_WEIGHT_SUM;

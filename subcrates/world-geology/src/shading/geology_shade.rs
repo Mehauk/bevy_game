@@ -7,6 +7,11 @@ pub const GEOLOGY_SLOPE_NOISE: f32 = 0.25;
 pub const GEOLOGY_SILT_COVERAGE: f32 = 0.56;
 pub const GEOLOGY_PATCH_FREQUENCY: f32 = 0.04;
 pub const GEOLOGY_CLIMATE_FREQUENCY: f32 = 0.0016;
+pub const GEOLOGY_ZONE_LOW_Y: f32 = 4.0;
+pub const GEOLOGY_ZONE_HIGH_Y: f32 = 34.0;
+pub const GEOLOGY_ZONE_SPAN: f32 = 12.0;
+pub const GEOLOGY_MOSS_COVERAGE: f32 = 0.7;
+pub const GEOLOGY_FROST_COVERAGE: f32 = 0.75;
 pub const GEOLOGY_STRATA_FREQUENCY: f32 = 0.55;
 pub const GEOLOGY_STRATA_PEAK: f32 = 1.15;
 pub const GEOLOGY_STRATA_SHARPNESS: f32 = 3.0;
@@ -81,9 +86,26 @@ pub fn geology_grain_cover(sediment: f32) -> f32 {
     1.0 + (GEOLOGY_GRAIN_FLAT_KEEP - 1.0) * sediment
 }
 
+pub fn geology_lowland(height: f32) -> f32 {
+    1.0 - smoothstep(
+        GEOLOGY_ZONE_LOW_Y - GEOLOGY_ZONE_SPAN,
+        GEOLOGY_ZONE_LOW_Y + GEOLOGY_ZONE_SPAN,
+        height,
+    )
+}
+
+pub fn geology_summit(height: f32) -> f32 {
+    smoothstep(
+        GEOLOGY_ZONE_HIGH_Y - GEOLOGY_ZONE_SPAN,
+        GEOLOGY_ZONE_HIGH_Y + GEOLOGY_ZONE_SPAN,
+        height,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::marching_cubes::RELIEF_AMPLITUDE;
     use crate::wesl_probe::{GEOLOGY_SHADE, constant, function_body, struct_fields};
     use bevy_shader_kit::noise3d::NOISE_VOLUME_SIZE;
 
@@ -120,6 +142,26 @@ mod tests {
         assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_CLIMATE_FREQUENCY"),
             GEOLOGY_CLIMATE_FREQUENCY
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_ZONE_LOW_Y"),
+            GEOLOGY_ZONE_LOW_Y
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_ZONE_HIGH_Y"),
+            GEOLOGY_ZONE_HIGH_Y
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_ZONE_SPAN"),
+            GEOLOGY_ZONE_SPAN
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_MOSS_COVERAGE"),
+            GEOLOGY_MOSS_COVERAGE
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_FROST_COVERAGE"),
+            GEOLOGY_FROST_COVERAGE
         ));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_FREQUENCY"), GEOLOGY_STRATA_FREQUENCY));
         assert!(same(constant(GEOLOGY_SHADE, "GEOLOGY_STRATA_PEAK"), GEOLOGY_STRATA_PEAK));
@@ -261,6 +303,72 @@ mod tests {
         assert!(
             function_body(GEOLOGY_SHADE, "geology_surface_shade").contains("geology_climate("),
             "the rock colour must be tinted by the climate, not fixed for the whole world"
+        );
+    }
+
+    #[test]
+    fn the_altitudinal_zones_reach_both_ends_of_the_relief() {
+        assert!(same(
+            geology_lowland(GEOLOGY_ZONE_LOW_Y - GEOLOGY_ZONE_SPAN),
+            1.0
+        ));
+        assert!(same(
+            geology_lowland(GEOLOGY_ZONE_LOW_Y + GEOLOGY_ZONE_SPAN),
+            0.0
+        ));
+        assert!(same(
+            geology_summit(GEOLOGY_ZONE_HIGH_Y - GEOLOGY_ZONE_SPAN),
+            0.0
+        ));
+        assert!(same(
+            geology_summit(GEOLOGY_ZONE_HIGH_Y + GEOLOGY_ZONE_SPAN),
+            1.0
+        ));
+        assert!(
+            GEOLOGY_ZONE_LOW_Y + GEOLOGY_ZONE_SPAN < GEOLOGY_ZONE_HIGH_Y - GEOLOGY_ZONE_SPAN,
+            "the zones overlap, so the midlands get tinted twice and read as a band"
+        );
+        assert!(
+            GEOLOGY_ZONE_HIGH_Y - GEOLOGY_ZONE_SPAN < RELIEF_AMPLITUDE,
+            "frost that starts above the highest crest never appears"
+        );
+        let body = function_body(GEOLOGY_SHADE, "geology_surface_shade");
+        assert!(
+            body.contains("GEOLOGY_SOIL_MOSS"),
+            "the lowlands must be tinted where the albedo is composed"
+        );
+        assert!(
+            body.contains("GEOLOGY_ROCK_FROST"),
+            "the crests must be tinted where the albedo is composed"
+        );
+        assert!(
+            body.find("GEOLOGY_SILT_COVERAGE") < body.find("GEOLOGY_SOIL_MOSS"),
+            "soil collects on the talus, so the silt has to be composed first"
+        );
+    }
+
+    #[test]
+    fn each_zone_adds_a_hue_the_rock_ramp_cannot_mix_towards() {
+        let moss = rgb("GEOLOGY_SOIL_MOSS");
+        let frost = rgb("GEOLOGY_ROCK_FROST");
+        let bed = rgb("GEOLOGY_ROCK_BED");
+        let silt = rgb("GEOLOGY_SILT_DARK");
+        let mean = |colour: [f32; 3]| (colour[0] + colour[1] + colour[2]) / 3.0;
+        assert!(
+            moss[1] > moss[0] && moss[1] > moss[2],
+            "the lowlands need a green the rock ramp cannot mix towards, or the zone is only a shadow"
+        );
+        assert!(
+            mean(moss) < mean(silt),
+            "valley floors collect darker than the talus on the slopes above them"
+        );
+        assert!(
+            frost[2] > frost[0] && mean(frost) > mean(bed),
+            "the crests need a paler and cooler stone than the brightest bed, or the zone cannot be seen"
+        );
+        assert!(
+            GEOLOGY_MOSS_COVERAGE < 1.0 && GEOLOGY_FROST_COVERAGE < 1.0,
+            "a zone that fully replaces the rock erases the strata underneath it"
         );
     }
 

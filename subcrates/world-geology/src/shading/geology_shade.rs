@@ -10,6 +10,7 @@ pub const GEOLOGY_CLIMATE_FREQUENCY: f32 = 0.0016;
 pub const GEOLOGY_ZONE_LOW_Y: f32 = 4.0;
 pub const GEOLOGY_ZONE_HIGH_Y: f32 = 34.0;
 pub const GEOLOGY_ZONE_SPAN: f32 = 12.0;
+pub const GEOLOGY_ZONE_CLIMATE_SWING: f32 = 18.0;
 pub const GEOLOGY_MOSS_COVERAGE: f32 = 0.7;
 pub const GEOLOGY_FROST_COVERAGE: f32 = 0.75;
 pub const GEOLOGY_STRATA_FREQUENCY: f32 = 0.55;
@@ -86,20 +87,18 @@ pub fn geology_grain_cover(sediment: f32) -> f32 {
     1.0 + (GEOLOGY_GRAIN_FLAT_KEEP - 1.0) * sediment
 }
 
-pub fn geology_lowland(height: f32) -> f32 {
-    1.0 - smoothstep(
-        GEOLOGY_ZONE_LOW_Y - GEOLOGY_ZONE_SPAN,
-        GEOLOGY_ZONE_LOW_Y + GEOLOGY_ZONE_SPAN,
-        height,
-    )
+pub fn geology_zone_shift(climate: f32) -> f32 {
+    (climate - 0.5) * GEOLOGY_ZONE_CLIMATE_SWING
 }
 
-pub fn geology_summit(height: f32) -> f32 {
-    smoothstep(
-        GEOLOGY_ZONE_HIGH_Y - GEOLOGY_ZONE_SPAN,
-        GEOLOGY_ZONE_HIGH_Y + GEOLOGY_ZONE_SPAN,
-        height,
-    )
+pub fn geology_lowland(height: f32, climate: f32) -> f32 {
+    let line = GEOLOGY_ZONE_LOW_Y + geology_zone_shift(climate);
+    1.0 - smoothstep(line - GEOLOGY_ZONE_SPAN, line + GEOLOGY_ZONE_SPAN, height)
+}
+
+pub fn geology_summit(height: f32, climate: f32) -> f32 {
+    let line = GEOLOGY_ZONE_HIGH_Y + geology_zone_shift(climate);
+    smoothstep(line - GEOLOGY_ZONE_SPAN, line + GEOLOGY_ZONE_SPAN, height)
 }
 
 #[cfg(test)]
@@ -154,6 +153,10 @@ mod tests {
         assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_ZONE_SPAN"),
             GEOLOGY_ZONE_SPAN
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_ZONE_CLIMATE_SWING"),
+            GEOLOGY_ZONE_CLIMATE_SWING
         ));
         assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_MOSS_COVERAGE"),
@@ -309,19 +312,19 @@ mod tests {
     #[test]
     fn the_altitudinal_zones_reach_both_ends_of_the_relief() {
         assert!(same(
-            geology_lowland(GEOLOGY_ZONE_LOW_Y - GEOLOGY_ZONE_SPAN),
+            geology_lowland(GEOLOGY_ZONE_LOW_Y - GEOLOGY_ZONE_SPAN, 0.5),
             1.0
         ));
         assert!(same(
-            geology_lowland(GEOLOGY_ZONE_LOW_Y + GEOLOGY_ZONE_SPAN),
+            geology_lowland(GEOLOGY_ZONE_LOW_Y + GEOLOGY_ZONE_SPAN, 0.5),
             0.0
         ));
         assert!(same(
-            geology_summit(GEOLOGY_ZONE_HIGH_Y - GEOLOGY_ZONE_SPAN),
+            geology_summit(GEOLOGY_ZONE_HIGH_Y - GEOLOGY_ZONE_SPAN, 0.5),
             0.0
         ));
         assert!(same(
-            geology_summit(GEOLOGY_ZONE_HIGH_Y + GEOLOGY_ZONE_SPAN),
+            geology_summit(GEOLOGY_ZONE_HIGH_Y + GEOLOGY_ZONE_SPAN, 0.5),
             1.0
         ));
         assert!(
@@ -344,6 +347,32 @@ mod tests {
         assert!(
             body.find("GEOLOGY_SILT_COVERAGE") < body.find("GEOLOGY_SOIL_MOSS"),
             "soil collects on the talus, so the silt has to be composed first"
+        );
+    }
+
+    #[test]
+    fn the_zone_lines_wander_with_the_climate_without_ever_meeting() {
+        assert!(same(geology_zone_shift(0.5), 0.0));
+        assert!(geology_zone_shift(1.0) > 0.0);
+        assert!(geology_zone_shift(0.0) < 0.0);
+        assert!(
+            GEOLOGY_ZONE_CLIMATE_SWING > GEOLOGY_ZONE_SPAN,
+            "a swing under the blend span only softens the zone edge instead of moving the line"
+        );
+        for step in 0..=10 {
+            let climate = step as f32 / 10.0;
+            for row in 0..=40 {
+                let height = RELIEF_AMPLITUDE * (row as f32 / 20.0 - 1.0);
+                assert!(
+                    geology_lowland(height, climate) * geology_summit(height, climate) < 1.0e-4,
+                    "climate {climate} at {height} m gets tinted both moss and frost"
+                );
+            }
+        }
+        assert!(
+            function_body(GEOLOGY_SHADE, "geology_surface_shade")
+                .contains("GEOLOGY_ZONE_CLIMATE_SWING"),
+            "the zone lines have to move with the climate, or every region shares one flat contour"
         );
     }
 

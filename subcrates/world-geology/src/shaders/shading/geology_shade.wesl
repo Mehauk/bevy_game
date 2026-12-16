@@ -33,6 +33,7 @@ const GEOLOGY_CLIMATE_FREQUENCY: f32 = 0.0016;
 const GEOLOGY_ZONE_LOW_Y: f32 = 4.0;
 const GEOLOGY_ZONE_HIGH_Y: f32 = 34.0;
 const GEOLOGY_ZONE_SPAN: f32 = 12.0;
+const GEOLOGY_ZONE_CLIMATE_SWING: f32 = 18.0;
 const GEOLOGY_MOSS_COVERAGE: f32 = 0.7;
 const GEOLOGY_FROST_COVERAGE: f32 = 0.75;
 const GEOLOGY_SILT_LIGHT: vec3<f32> = vec3<f32>(0.300, 0.262, 0.200);
@@ -162,14 +163,15 @@ fn geology_surface_shade(
     );
     let silt = mix(GEOLOGY_SILT_DARK, GEOLOGY_SILT_LIGHT, patch_noise);
     let ground = mix(stone, silt, sediment * GEOLOGY_SILT_COVERAGE);
+    let shift = (climate - 0.5) * GEOLOGY_ZONE_CLIMATE_SWING;
     let lowland = 1.0 - smoothstep(
-        GEOLOGY_ZONE_LOW_Y - GEOLOGY_ZONE_SPAN,
-        GEOLOGY_ZONE_LOW_Y + GEOLOGY_ZONE_SPAN,
+        GEOLOGY_ZONE_LOW_Y + shift - GEOLOGY_ZONE_SPAN,
+        GEOLOGY_ZONE_LOW_Y + shift + GEOLOGY_ZONE_SPAN,
         world.y,
     );
     let summit = smoothstep(
-        GEOLOGY_ZONE_HIGH_Y - GEOLOGY_ZONE_SPAN,
-        GEOLOGY_ZONE_HIGH_Y + GEOLOGY_ZONE_SPAN,
+        GEOLOGY_ZONE_HIGH_Y + shift - GEOLOGY_ZONE_SPAN,
+        GEOLOGY_ZONE_HIGH_Y + shift + GEOLOGY_ZONE_SPAN,
         world.y,
     );
     let soil = mix(ground, GEOLOGY_SOIL_MOSS, lowland * GEOLOGY_MOSS_COVERAGE * mix(0.3, 1.0, sediment));

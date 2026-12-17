@@ -32,6 +32,9 @@ use bevy::{
     shader::{Shader, ShaderDefVal, ShaderRef},
 };
 
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PostProcessPassSet;
+
 pub trait PostProcessEffect:
     Component + ExtractComponent<RenderApp> + Clone + Copy + ShaderType + WriteInto + Default
 {
@@ -98,7 +101,12 @@ impl<T: PostProcessEffect> Plugin for PostProcessPlugin<T> {
                 Render,
                 prepare_post_process_pipelines::<T>.in_set(RenderSystems::Prepare),
             )
-            .add_systems(Core3d, post_process_pass::<T>.in_set(T::stage()));
+            .add_systems(
+                Core3d,
+                post_process_pass::<T>
+                    .in_set(T::stage())
+                    .in_set(PostProcessPassSet),
+            );
     }
 }
 

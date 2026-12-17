@@ -1,6 +1,9 @@
 [submodule "crates/bevy_script_menus"]
 	path = crates/bevy_script_menus
 	url = ../bevy_script_menus
+[submodule "crates/bevy_shader_kit"]
+	path = crates/bevy_shader_kit
+	url = ../bevy_shader_kit
 [submodule "crates/bevy_shader_kit_build"]
 	path = crates/bevy_shader_kit_build
 	url = ../bevy_shader_kit_build
@@ -10,9 +13,6 @@
 [submodule "examples"]
 	path = examples
 	url = ../bevy_game_examples
-[submodule "crates/bevy_shader_kit"]
-	path = crates/bevy_shader_kit
-	url = ../bevy_shader_kit
 [submodule "modules/world_geology"]
 	path = modules/world_geology
 	url = ../world_geology

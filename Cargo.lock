@@ -8178,16 +8178,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "world-geology"
-version = "0.1.0"
-dependencies = [
- "bevy",
- "bevy_brp_extras",
- "bevy_shader_kit",
- "bevy_shader_kit_build",
-]
-
-[[package]]
 name = "world_generation"
 version = "0.1.0"
 dependencies = [
@@ -8200,8 +8190,27 @@ dependencies = [
  "bevy_shader_kit",
  "bevy_splines",
  "toml",
- "world-geology",
+ "world_geology",
  "world_water",
+]
+
+[[package]]
+name = "world_geology"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_shader_kit",
+ "bevy_shader_kit_build",
+]
+
+[[package]]
+name = "world_geology_example"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_brp_extras",
+ "bevy_shader_kit",
+ "world_geology",
 ]
 
 [[package]]
@@ -8209,11 +8218,22 @@ name = "world_water"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "bevy_brp_extras",
  "bevy_shader_kit",
  "bevy_shader_kit_build",
  "bevy_splines",
  "half",
+]
+
+[[package]]
+name = "world_water_example"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_brp_extras",
+ "bevy_shader_kit",
+ "bevy_splines",
+ "half",
+ "world_water",
 ]
 
 [[package]]

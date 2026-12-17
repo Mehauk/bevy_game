@@ -15,3 +15,6 @@
      - world_geology
      - world_water/ 
    - src/
+5. use sub repos and fix git histories
+   - examples can be its own repo
+   - individual crates and modules (subcrates) also become their own repo

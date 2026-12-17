@@ -3,10 +3,10 @@ use bevy::{asset::embedded_asset, prelude::*, shader::load_shader_library};
 pub mod marching_cubes;
 pub mod shading;
 pub mod streaming;
-#[cfg(feature = "standalone")]
-pub mod viewer;
-pub mod wesl_probe;
 pub mod world;
+
+#[cfg(test)]
+mod wesl_probe;
 
 include!("generated_shaders.rs");
 

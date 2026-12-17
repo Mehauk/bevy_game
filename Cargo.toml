@@ -4,7 +4,9 @@ members = [
     "crates/bevy_shader_kit",
     "crates/bevy_shader_kit_build",
     "crates/bevy_splines",
-    "subcrates/*",
+    "modules/*",
+    "examples/world_geology_example",
+    "examples/world_water_example",
 ]
 
 [package]
@@ -12,6 +14,7 @@ name = "world_generation"
 version = "0.1.0"
 edition = "2024"
 default-run = "world_generation"
+autoexamples = false
 
 [features]
 watcher = []
@@ -30,8 +33,8 @@ bevy_mod_scripting = { version = "0.24", features = ["lua54"] }
 bevy_script_menus = { path = "crates/bevy_script_menus", features = ["clipboard"] }
 bevy_shader_kit = { path = "crates/bevy_shader_kit" }
 bevy_splines = { path = "crates/bevy_splines" }
-world_water = { path = "subcrates/world_water", default-features = false }
-world-geology = { path = "subcrates/world-geology", default-features = false }
+world_water = { path = "modules/world_water" }
+world_geology = { path = "modules/world_geology" }
 
 [dev-dependencies]
 toml = "1"

@@ -52,7 +52,7 @@ fn crossing_voxel(cell: vec3<u32>, edge: u32) -> vec3<f32> {
     return mix(first, second, clamp(first_density / span, 0.0, 1.0));
 }
 
-const NORMAL_STEP_VOXELS: f32 = 1.5;
+const NORMAL_STEP_VOXELS: f32 = 3.0;
 
 fn gradient_normal(voxel: vec3<f32>) -> vec3<f32> {
     let step = vec3<f32>(NORMAL_STEP_VOXELS);

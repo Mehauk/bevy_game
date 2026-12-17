@@ -12,6 +12,7 @@ Commits are not the unit here — several bundle four or five unrelated changes,
 - **portable** — the Dec-14 tree has everything the change needs; it is a feature or a tuning, not a repair.
 - **entangled** — only meaningful if the post-Dec-14 feature it belongs to comes back first (`surface_wave.rs`, `foam_trail.rs`, `render/swe.rs`, `lean_frame.wesl`, `ocean_waves`, the wave/foam grids).
 - **moot** — Dec-14 already has the fix, or already lacks the thing that broke.
+- **landed** — ported back onto the Dec-14 tree and checked on the sea. What was done is written into the entry; the commit hash in brackets is where the change came from, not where it now lives.
 
 Files the Dec-14 tree does not have at all: `render/surface_wave.rs`, `render/foam_trail.rs`, `render/hull_speed.rs`, `render/splash.rs`, `render/wave_grid` bits, `render/swe.rs`, `shaders/water/lean_frame.wesl`, `foam_trail.wesl`, `wave_grid.wesl`, `foam_grid.wesl`, `ocean_depth.wesl`, `bodies/vt_atlas.rs`, `rocks.rs`, `simulation/obstacles.rs`, `simulation/wake_height.rs`.
 
@@ -89,13 +90,15 @@ Two orphans were left alone deliberately:
 ### Shader fixes, portable
 
 - **Sky reflection clamped above the horizon** (`e9d0f82`, optics half). `sky_reflection` fed a downward ray straight into `sky_radiance` and damped it with `SKY_DOWN_DAMP`, which is the gunmetal on wave backs. The fix bends a negative-`y` ray up to `y = 0.12` and drops the damp. Dec-14 has the pre-fix version, `SKY_DOWN_DAMP` included.
-  **portable**
+  Landed: `optics.wesl` bends the ray to `SKY_REFLECTION_MIN_HEIGHT = 0.12` and the damp constant is deleted. On the grazing sea camera (`-150, 25, 0`, yaw +90°, pitch −8°), over the lower 55 % of the frame: mean luma 139.6 → 152.4, 5th percentile 119 → 127, 95th 162 → 184. The dark tail rose with the bright head, which is what removing a damp should do; the sea reads as sky off water, not gunmetal.
+  **landed**
 - **SSR rejects hits below the surface** (`e9d0f82`, same file). Two guards: a reflection ray pointing more than 0.05 below the surface returns nothing, and a hit that resolves below the shading point is discarded. This is what removed the tan seabed contours marching across the sea.
   **portable**
 - **Refraction taps clamped, and the `bed_ndc == 0` singularity guarded** (`e9d0f82`, refract half). A displaced tap outside 0..1 wrapped and sampled the opposite edge of the transmission texture (`REFRACT_INSET` clamps all three taps), and a zero depth read put the seabed at the camera, so `optical_depth` collapsed and the pixel went black. The guard pushes the seabed out to `max_depth` along the view ray instead.
   **portable**
 - **Front-face normals forced above the tangent plane** (`e9d0f82`, water.wesl half). After tilt, `ndv < 0.02` gets the normal nudged toward the view vector. Small, and it is the other half of the dark-metallic-wave-backs fix.
-  **portable**
+  Landed with the sky clamp above, as `FRONT_NORMAL_MIN_FACING = 0.02` in `water.wesl`, applied to `pbr_input.N` right after `tilt_normal` and only when `front`. The two numbers quoted there are the pair measured together.
+  **landed**
 - **Foam lace rewritten from cellular seams to warped FBM** (`e9d0f82`, foam half). `foam_web` was two `cellular_seams_2d` calls plus grain, which read as polygonal cells at sea scale; the replacement warps the domain with two FBM taps and mixes a stretched web with a fine bubble scale. It also raises `FOAM_CREST_TILT_FLOOR` 0.09 → 0.28 and `CEIL` 0.2 → 0.55 so crest foam stops smearing everywhere. Dec-14 has the old `foam_web` verbatim.
   **portable**
 - **Shading skipped where it cannot reach the pixel** (`6b69a53`, most of it). Five separable early-outs, all against Dec-14 files: seabed caustics return early once extinction has vanished (nine noise evaluations saved); ripple waves reject with one squared distance before up to four substeps of `exp`/`sin`/`cos`; `foam_web` (three FBM + two Voronoi loops) runs only where a view fade, an edge, advected foam or an open coast can make it visible; SSR is skipped under a hundredth of mirror weight; and the `edge_fade` discard moves ahead of the slope work so near-shore pixels stop paying for detail, FFT, ripples and wake before being dropped. The `ocean_waves` gating of the vertex shape in the same commit is entangled.
@@ -109,6 +112,7 @@ Two orphans were left alone deliberately:
 - **Detail footprint from screen derivatives** (`350da96`, first of four). `dpdx`/`dpdy` of world position is constant inside a clipmap ring and jumps where the ring step doubles, so the octaves switched on and off along axis-aligned straight lines; the replacement derives footprint from projection, eye distance and facing. Only applies to the `detail_field` form of `detail.wesl`.
   **entangled**
 - **LEAN covariance missing the normal gain** (`350da96`, second of four). The covariance summed raw octave slopes while kept octaves reach the normal through `detail.normal_gain`, so the roughness replacing a dropped octave stood for ~20× its variance and the sea turned to brushed metal. `lean_scale * lean_scale` fold. Needs the LEAN path.
+  Checked when the two sky-clamp fixes landed, and there is nothing here to fold: Dec-14's `detail.wesl` is the older three-octave distance-faded version, with no `detail_field` and no covariance, and the `shaders/water/lean.wesl` plus `ocean/lean.rs` that Dec-14 does carry are a baked spectral-moment atlas — a different mechanism with no `normal_gain` anywhere in its path. This one arrives with the rewrite in the entry above it, never on its own.
   **entangled**
 - **Wake cross-fade gating its foam channel** (`350da96`, third of four). Moot: Dec-14's `wake_effects` has no far-field gate at all — the gate and its correction both post-date the revert, and `e9d0f82` removed the gate anyway.
   **moot**
@@ -148,7 +152,8 @@ Two orphans were left alone deliberately:
 ### Demo and terrain
 
 - **Sky baked into an environment map** (`0400b5d`). The demo had no image-based lighting at all, so anything facing away from the sun fell to black and the sea read as metallic sheen in shadow. `sky_cubemap` bakes the sky gradient and sun glow into a mipmapped `Rgba16Float` cubemap carried as a view-wide `EnvironmentMapLight`, rebaked as the day cycle moves the sun (snapping the sun direction first so a frame of drift does not re-upload 1 MB). Measured on a parked hull: mean luma 71.2 → 84.1, shadowed hull band 29.0 → 41.0. Demo-side, so it lands in the `examples` repo.
-  **portable**
+  Landed in `examples/world_water_example` with its eight bake tests: the camera carries the baked cube as a view-wide `EnvironmentMapLight` and `sync_sky_sun` rebakes it when the snapped sun direction or the light illuminance moves. Measured from the default camera over the lower 55 % of the frame: mean 137.4 → 141.9, median 130 → 137. The hull could not be measured — the demo's ship model is missing from `assets/models/ship_pinnace/`, so the Ship Pinnace entity renders nothing at all and the log says so on every launch — so what moved here is the terrain's shadowed faces, together with the two sky-clamp fixes above, which share this camera.
+  **landed**
 - **Carve the river channel into the terrace** (`d9b5521`). The staircase left the river bed level with the sand step, so the corridor carried almost no depth and the dye had nothing to attenuate through. `RiverChannel` lowers `ground_height` along the route to a smooth bed two metres under the water level, widening with the channel and blending out over a bank. Independent of the solver stack — it is terrain shaping, and flat Dec-14 ribbon water over a carved bed is exactly the flat look that was asked for, with real depth in it.
   **portable**
 - **Viewer camera above the sea** (`9150632`). Already in the restored demo (`examples/world_water_example/src/main.rs:1241`).

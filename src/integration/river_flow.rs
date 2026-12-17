@@ -1,13 +1,10 @@
 use bevy::prelude::*;
 use bevy_splines::{SampledSpline, SplineFrame, SplineSpatialIndex};
-use world_water::FloodField;
 
 use crate::terrain::Terrain;
 use crate::utils::math::smoothstep;
 use crate::utils::registry::debug_views::{DebugViewRegistry, OFF};
 
-const POUR_GAIN: f32 = 0.6;
-const POUR_SPACING_CELLS: f32 = 2.0;
 const SPLINES_LAYER: &str = "terrain>splines";
 
 #[derive(Resource, Default)]
@@ -65,30 +62,6 @@ pub(super) fn river_flow(index: &RiverIndex, x: f32, z: f32) -> Vec3 {
     flow
 }
 
-pub(super) fn river_inflow(
-    terrain: Res<Terrain>,
-    time: Res<Time<Virtual>>,
-    mut index: ResMut<RiverIndex>,
-    mut field: ResMut<FloodField>,
-) {
-    let dt = time.delta_secs();
-    if dt <= 0.0 {
-        return;
-    }
-    sync(&terrain, &mut index);
-    if index.rivers.is_empty() || !field.is_simulated() {
-        return;
-    }
-    let cell = Vec2::splat(1.0) / (field.inv_size * field.resolution.as_vec2());
-    let spacing = (cell.x.max(cell.y) * POUR_SPACING_CELLS).max(0.5);
-    for river in &index.rivers {
-        let depth = river.flow_speed * dt * POUR_GAIN;
-        for sample in river.spline.sample_uniform(spacing) {
-            field.pour_at(sample.position.x, sample.position.z, depth);
-        }
-    }
-}
-
 fn draw_river_debug(registry: Res<DebugViewRegistry>, index: Res<RiverIndex>, mut gizmos: Gizmos) {
     if registry.mode_index(SPLINES_LAYER) == OFF {
         return;
@@ -122,7 +95,6 @@ fn draw_river_debug(registry: Res<DebugViewRegistry>, index: Res<RiverIndex>, mu
 mod tests {
     use super::*;
     use crate::terrain::{Terrain, TerrainConfig, TerrainSplineFeature};
-    use bevy::time::TimeUpdateStrategy;
     use bevy_splines::{CorridorProfile, SplineSpec, StampMode};
     use std::sync::Arc;
 
@@ -158,37 +130,6 @@ mod tests {
         assert!(
             bank.length() < flow.length(),
             "the flow tapers toward the bank"
-        );
-    }
-
-    #[test]
-    fn inflow_wets_the_channel_every_tick() {
-        let terrain = terrain_with_river();
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .insert_resource(TimeUpdateStrategy::ManualDuration(
-                std::time::Duration::from_millis(100),
-            ))
-            .insert_resource(terrain)
-            .insert_resource(FloodField::new(
-                UVec2::splat(64),
-                Vec2::splat(-250.0),
-                Vec2::splat(500.0),
-            ))
-            .init_resource::<RiverIndex>()
-            .add_systems(FixedUpdate, river_inflow);
-        for _ in 0..5 {
-            app.update();
-        }
-        let field = app.world().resource::<FloodField>();
-        assert!(
-            field.depth_at(0.0, 0.0) > 0.0,
-            "the channel holds river water"
-        );
-        assert_eq!(
-            field.depth_at(0.0, 100.0),
-            0.0,
-            "nothing spills far from the bed"
         );
     }
 

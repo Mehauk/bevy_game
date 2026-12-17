@@ -98,7 +98,7 @@ mod tests {
     use super::*;
     use crate::terrain::{Generator, Terrain, TerrainConfig};
     use bevy::time::TimeUpdateStrategy;
-    use world_water::{FloodField, SeaState};
+    use world_water::SeaState;
 
     const TICK: std::time::Duration = std::time::Duration::from_millis(20);
     const SHELF_INSET: f32 = 10.0;
@@ -176,7 +176,6 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(Terrain::new(Default::default()))
-            .init_resource::<FloodField>()
             .init_resource::<CurrentsToggle>()
             .init_resource::<RiverIndex>()
             .insert_resource(SeaState {
@@ -231,7 +230,6 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<Terrain>()
-            .init_resource::<FloodField>()
             .init_resource::<CurrentsToggle>()
             .init_resource::<RiverIndex>()
             .insert_resource(SeaState::default())
@@ -267,7 +265,6 @@ mod tests {
                 generator: Generator::Crater,
                 ..default()
             }))
-            .init_resource::<FloodField>()
             .init_resource::<CurrentsToggle>()
             .init_resource::<RiverIndex>()
             .insert_resource(SeaState::default())

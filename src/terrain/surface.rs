@@ -1,10 +1,10 @@
 use bevy::prelude::*;
-use bevy_shader_kit::{DynamicShaderRegistry, WorldField};
+use bevy_shader_kit::DynamicShaderRegistry;
 use world_geology::{
     SURFACE_LAYER_HOOK, SurfaceExt, SurfaceKind, SurfaceLayer, SurfaceMaterial, SurfacePalette,
     SurfacePreset, TerrainPalettes, WetSandMaterial, Wetness, surface_blueprint, terrain_blueprint,
 };
-use world_water::{FieldUpdate, FloodField, ScalarFieldUpload, scalar_placeholder_image};
+use world_water::scalar_placeholder_image;
 
 use crate::utils::registry::commands::{CommandArgs, CommandOutput};
 
@@ -175,26 +175,6 @@ pub(crate) fn set_terrain_moss(
     );
 }
 
-fn wetness_wiring(
-    field: Option<Res<FloodField>>,
-    images: &mut Assets<Image>,
-    extension: &mut SurfaceExt,
-) {
-    let Some(field) = field.filter(|field| field.is_simulated()) else {
-        return;
-    };
-    let mut upload = ScalarFieldUpload::default();
-    if let Some(FieldUpdate::Fresh(handle)) =
-        upload.sync(field.revision(), field.resolution, field.wetness(), images)
-    {
-        extension.wetness_map = handle;
-        extension.wetness_field = WorldField {
-            bounds_min: field.bounds_min,
-            inv_size: field.inv_size,
-        };
-    }
-}
-
 pub(crate) fn set_surface(
     args: Res<CommandArgs>,
     mut output: ResMut<CommandOutput>,
@@ -204,7 +184,6 @@ pub(crate) fn set_surface(
     mut images: ResMut<Assets<Image>>,
     mut paint: ResMut<SurfacePaint>,
     terrain_surface: Res<TerrainSurfaceMaterial>,
-    field: Option<Res<FloodField>>,
     chunks: Query<
         (
             Entity,
@@ -248,7 +227,6 @@ pub(crate) fn set_surface(
     let mut material = preset.material(scalar_placeholder_image(&mut images, 0.0));
     material.extension.palette = repainted(preset.palette, &args);
     material.extension.override_shader = override_shader;
-    wetness_wiring(field, &mut images, &mut material.extension);
     let handle = materials.add(material);
     paint.material = Some(handle.clone());
     for (entity, wet_sand, _) in &chunks {

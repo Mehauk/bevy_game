@@ -1,7 +1,6 @@
 use bevy::prelude::*;
-use bevy_shader_kit::WorldField;
 use world_geology::{BeachMaterial, BeachPreset, WetSandMaterial};
-use world_water::{FieldUpdate, FloodField, ScalarFieldUpload, scalar_placeholder_image};
+use world_water::scalar_placeholder_image;
 
 use crate::utils::registry::commands::{CommandArgs, CommandOutput};
 
@@ -21,7 +20,6 @@ pub(crate) fn set_beach(
     mut images: ResMut<Assets<Image>>,
     mut surface: ResMut<BeachSurface>,
     terrain_surface: Res<TerrainSurfaceMaterial>,
-    field: Option<Res<FloodField>>,
     chunks: Query<
         (
             Entity,
@@ -58,21 +56,6 @@ pub(crate) fn set_beach(
         return;
     };
     let mut material = preset.material(scalar_placeholder_image(&mut images, 0.0));
-    if let Some(field) = field.filter(|field| field.is_simulated()) {
-        let mut upload = ScalarFieldUpload::default();
-        if let Some(FieldUpdate::Fresh(handle)) = upload.sync(
-            field.revision(),
-            field.resolution,
-            field.wetness(),
-            &mut images,
-        ) {
-            material.extension.wetness_map = handle;
-            material.extension.wetness_field = WorldField {
-                bounds_min: field.bounds_min,
-                inv_size: field.inv_size,
-            };
-        }
-    }
     let handle = materials.add(material);
     surface.material = Some(handle.clone());
     for (entity, wet_sand, _) in &chunks {

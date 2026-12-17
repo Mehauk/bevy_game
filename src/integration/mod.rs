@@ -1,7 +1,7 @@
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_script_menus::MenuUpdateSystems;
-use world_water::{FloodField, SeaState};
+use world_water::SeaState;
 
 use crate::character::CharacterSystems;
 use crate::input::InputUpdateSystems;
@@ -12,7 +12,6 @@ use crate::terrain::Terrain;
 pub(super) struct WaterProbe<'w> {
     pub time: Res<'w, Time<Virtual>>,
     pub sea: Res<'w, SeaState>,
-    pub flood: Res<'w, FloodField>,
     pub terrain: Res<'w, Terrain>,
 }
 
@@ -22,7 +21,7 @@ impl WaterProbe<'_> {
     }
 
     pub fn surface(&self, x: f32, z: f32, at: f32) -> Option<f32> {
-        self.flood.surface_at(&self.sea, &*self.terrain, x, z, at)
+        self.sea.flooded_surface_height_at(&*self.terrain, x, z, at)
     }
 }
 
@@ -33,7 +32,6 @@ mod buoyancy;
 mod currents;
 mod debug_views;
 mod distance_field;
-mod flood_sim;
 mod input_wiring;
 mod menu_callbacks;
 mod menu_wiring;
@@ -84,7 +82,6 @@ impl Plugin for IntegrationPlugin {
         bridges::register(app);
         buoyancy::register(app);
         distance_field::register(app);
-        flood_sim::register(app);
         river_flow::register(app);
         ripples::register(app);
         shader_kit::register(app);

@@ -1,12 +1,12 @@
 use bevy::prelude::*;
 use bevy_shader_kit::WorldField;
-use world_geology::{WetSandMaterial, WetSandSurface};
+use world_geology::{BeachMaterial, WetSandMaterial, WetSandSurface};
 use world_water::WaterMaterial;
 use world_water::{SeaState, SeaViewer, WaterSurface, terrain_field_image};
 
 use crate::camera::MainCamera;
 use crate::character::Character;
-use crate::terrain::{Terrain, TerrainSurfaceMaterial, TerrainViewer};
+use crate::terrain::{BeachSurface, Terrain, TerrainSurfaceMaterial, TerrainViewer};
 use crate::utils::math::lerp;
 
 const HIGH_WATER_MARGIN: f32 = 0.6;
@@ -21,9 +21,30 @@ pub(super) fn register(app: &mut App) {
             sync_terrain_fields,
             sync_high_water_mark,
             sync_wetness,
+            sync_beach_wetness,
         )
             .chain(),
     );
+}
+
+fn sync_beach_wetness(
+    sea_state: Res<SeaState>,
+    beach: Option<Res<BeachSurface>>,
+    mut materials: ResMut<Assets<BeachMaterial>>,
+) {
+    let Some(handle) = beach.as_deref().and_then(|beach| beach.material.clone()) else {
+        return;
+    };
+    let Some(mut material) = materials.get_mut(&handle) else {
+        return;
+    };
+    let enabled = sea_state.wetness_enabled;
+    material.extension.wetness.height = if enabled {
+        sea_state.wetness_height
+    } else {
+        f32::MIN
+    };
+    material.extension.wetness.map_gain = if enabled { 1.0 } else { 0.0 };
 }
 
 fn sync_wetness(

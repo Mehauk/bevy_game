@@ -35,7 +35,7 @@ mod tests {
     use crate::character::{CAPSULE_TOTAL_HEIGHT, FEET_OFFSET};
     use crate::terrain::{Generator, Terrain, TerrainConfig};
     use bevy::time::TimeUpdateStrategy;
-    use world_water::{FloodField, SeaState};
+    use world_water::SeaState;
 
     fn measure_at(center_y: f32, sea_level: f32) -> SubmersionState {
         let mut app = App::new();
@@ -44,7 +44,6 @@ mod tests {
                 generator: Generator::Crater,
                 ..default()
             }))
-            .init_resource::<FloodField>()
             .insert_resource(TimeUpdateStrategy::ManualDuration(
                 std::time::Duration::from_millis(20),
             ))

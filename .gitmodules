@@ -1,0 +1,21 @@
+[submodule "crates/bevy_script_menus"]
+	path = crates/bevy_script_menus
+	url = ../bevy_script_menus
+[submodule "crates/bevy_shader_kit_build"]
+	path = crates/bevy_shader_kit_build
+	url = ../bevy_shader_kit_build
+[submodule "crates/bevy_splines"]
+	path = crates/bevy_splines
+	url = ../bevy_splines
+[submodule "examples"]
+	path = examples
+	url = ../bevy_game_examples
+[submodule "crates/bevy_shader_kit"]
+	path = crates/bevy_shader_kit
+	url = ../bevy_shader_kit
+[submodule "modules/world_geology"]
+	path = modules/world_geology
+	url = ../world_geology
+[submodule "modules/world_water"]
+	path = modules/world_water
+	url = ../world_water

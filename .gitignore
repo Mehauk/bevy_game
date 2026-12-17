@@ -1,6 +1,5 @@
 /target
 repomix-output.xml
-docs/.compiled/
 screenshots/
 generated_shaders.rs
 .tmp*

@@ -109,6 +109,10 @@ Mid-session addition, verbatim:
   are untracked, so git is unaffected.
 - `cloud_cover` in the moved geology sky was `pub` (library API) but test-only in the example —
   now `#[cfg(test)]` private, silencing the dead-code warning.
+- Submodules do not inherit the root `.gitignore`, so `generated_shaders.rs` (a build.rs artifact)
+  surfaced as untracked inside the three generating sub-repos; each now ignores it in its own
+  `.gitignore`. (The first append concatenated onto a newline-less CRLF last line — caught by
+  `git check-ignore`.)
 - The root `world_generation` bin still fails with exactly the same 15 pre-existing errors
   (`FloodField`, `WetSand*`, `Beach*`, surface-blueprint APIs removed by earlier reworks); the root
   integration tests (incl. `modules_isolation`) cannot build for the same pre-existing reason.

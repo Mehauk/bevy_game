@@ -13,6 +13,8 @@ pub const GEOLOGY_ZONE_SPAN: f32 = 12.0;
 pub const GEOLOGY_ZONE_CLIMATE_SWING: f32 = 18.0;
 pub const GEOLOGY_MOSS_COVERAGE: f32 = 0.42;
 pub const GEOLOGY_FROST_COVERAGE: f32 = 0.75;
+pub const GEOLOGY_ELEVATION_LOW_Y: f32 = -18.0;
+pub const GEOLOGY_ELEVATION_HIGH_Y: f32 = 34.0;
 pub const GEOLOGY_STRATA_FREQUENCY: f32 = 0.75;
 pub const GEOLOGY_STRATA_PEAK: f32 = 1.15;
 pub const GEOLOGY_STRATA_SHARPNESS: f32 = 4.0;
@@ -140,6 +142,15 @@ pub fn geology_summit(height: f32, climate: f32) -> f32 {
     smoothstep(line - GEOLOGY_ZONE_SPAN, line + GEOLOGY_ZONE_SPAN, height)
 }
 
+pub fn geology_elevation_blend(height: f32, climate: f32) -> f32 {
+    let shift = geology_zone_shift(climate);
+    smoothstep(
+        GEOLOGY_ELEVATION_LOW_Y + shift,
+        GEOLOGY_ELEVATION_HIGH_Y + shift,
+        height,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,6 +210,14 @@ mod tests {
         assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_ZONE_CLIMATE_SWING"),
             GEOLOGY_ZONE_CLIMATE_SWING
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_ELEVATION_LOW_Y"),
+            GEOLOGY_ELEVATION_LOW_Y
+        ));
+        assert!(same(
+            constant(GEOLOGY_SHADE, "GEOLOGY_ELEVATION_HIGH_Y"),
+            GEOLOGY_ELEVATION_HIGH_Y
         ));
         assert!(same(
             constant(GEOLOGY_SHADE, "GEOLOGY_MOSS_COVERAGE"),
@@ -517,6 +536,46 @@ mod tests {
         assert!(
             GEOLOGY_MOSS_COVERAGE < 1.0 && GEOLOGY_FROST_COVERAGE < 1.0,
             "a zone that fully replaces the rock erases the strata underneath it"
+        );
+    }
+
+    #[test]
+    fn the_albedo_hues_with_altitude_across_the_whole_relief() {
+        assert!(
+            geology_elevation_blend(GEOLOGY_ELEVATION_LOW_Y, 0.5) < 0.01,
+            "the valley floors must sit at the warm end of the ramp"
+        );
+        assert!(
+            geology_elevation_blend(GEOLOGY_ELEVATION_HIGH_Y, 0.5) > 0.99,
+            "the crests must sit at the cool end of the ramp"
+        );
+        let middle = geology_elevation_blend(
+            0.5 * (GEOLOGY_ELEVATION_LOW_Y + GEOLOGY_ELEVATION_HIGH_Y),
+            0.5,
+        );
+        assert!(
+            (0.4..=0.6).contains(&middle),
+            "the midlands are most of the visible terrain, so they must sit inside the ramp"
+        );
+        assert!(
+            geology_elevation_blend(0.0, 1.0) < geology_elevation_blend(0.0, 0.0),
+            "a warm climate has to lift its own treeline, or every region shares one contour"
+        );
+        let low = rgb("GEOLOGY_ELEVATION_LOW_HUE");
+        let high = rgb("GEOLOGY_ELEVATION_HIGH_HUE");
+        assert!(
+            low[1] > low[2] && high[2] > high[0],
+            "the ramp has to swing hue, not only lightness"
+        );
+        let brightest = rgb("GEOLOGY_ROCK_FROST");
+        let clipped = (0..3).any(|channel| brightest[channel] * high[channel] >= 1.0);
+        assert!(
+            !clipped,
+            "a hue that drives the albedo past one clips the crest colour"
+        );
+        assert!(
+            function_body(GEOLOGY_SHADE, "geology_surface_shade").contains("GEOLOGY_ELEVATION_HIGH_HUE"),
+            "the ramp must tint where the albedo is composed"
         );
     }
 

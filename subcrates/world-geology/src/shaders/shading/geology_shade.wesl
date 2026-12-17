@@ -99,6 +99,10 @@ const GEOLOGY_ZONE_SPAN: f32 = 12.0;
 const GEOLOGY_ZONE_CLIMATE_SWING: f32 = 18.0;
 const GEOLOGY_MOSS_COVERAGE: f32 = 0.42;
 const GEOLOGY_FROST_COVERAGE: f32 = 0.75;
+const GEOLOGY_ELEVATION_LOW_Y: f32 = -18.0;
+const GEOLOGY_ELEVATION_HIGH_Y: f32 = 34.0;
+const GEOLOGY_ELEVATION_LOW_HUE: vec3<f32> = vec3<f32>(0.98, 1.06, 0.86);
+const GEOLOGY_ELEVATION_HIGH_HUE: vec3<f32> = vec3<f32>(0.86, 0.96, 1.12);
 const GEOLOGY_SILT_LIGHT: vec3<f32> = vec3<f32>(0.300, 0.262, 0.200);
 const GEOLOGY_SILT_DARK: vec3<f32> = vec3<f32>(0.190, 0.165, 0.128);
 const GEOLOGY_SILT_BAND: vec3<f32> = vec3<f32>(0.242, 0.176, 0.118);
@@ -277,8 +281,18 @@ fn geology_surface_shade(
     );
     let soil = mix(ground, GEOLOGY_SOIL_MOSS, lowland * GEOLOGY_MOSS_COVERAGE * mix(0.3, 1.0, sediment));
     let tinted = mix(soil, GEOLOGY_ROCK_FROST, summit * GEOLOGY_FROST_COVERAGE);
+    let elevation = smoothstep(
+        GEOLOGY_ELEVATION_LOW_Y + shift,
+        GEOLOGY_ELEVATION_HIGH_Y + shift,
+        world.y,
+    );
+    let albedo = tinted * mix(
+        GEOLOGY_ELEVATION_LOW_HUE,
+        GEOLOGY_ELEVATION_HIGH_HUE,
+        elevation,
+    );
     return GeologyShade(
-        tinted,
+        albedo,
         bumped,
         mix(GEOLOGY_ROCK_ROUGHNESS, GEOLOGY_SAND_ROUGHNESS, sediment),
         occlusion,

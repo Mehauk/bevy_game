@@ -487,14 +487,13 @@ mod tests {
         );
         let body = function_body(DENSITY, "density_relief");
         assert!(
-            body.contains("LOW_OCTAVE_ROT_1 * warped"),
+            body.contains("LOW_OCTAVE_ROT_1 * flat"),
             "the base shape must use the rotated low octaves, or it tiles on a visible axis"
         );
-        assert!(body.contains("LOW_OCTAVE_ROT_0 * warped"));
-        assert_eq!(
-            body.matches("DENSITY_RELIEF_PLANE_Y").count(),
-            2,
-            "the base shape must be a heightfield: an isotropic 3D base inflates blobs and overhangs"
+        assert!(body.contains("LOW_OCTAVE_ROT_0 * flat"));
+        assert!(
+            body.contains("vec3<f32>(warped.x, DENSITY_RELIEF_PLANE_Y, warped.z)"),
+            "the base shape must shed height before it is rotated: rotating a live 3D sample lets world height leak back in and inflates blobs and overhangs"
         );
         assert!(
             function_body(DENSITY, "density_compose").contains("density_relief("),

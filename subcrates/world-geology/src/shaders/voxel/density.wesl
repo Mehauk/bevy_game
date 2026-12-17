@@ -113,7 +113,9 @@ fn density_warp(
         density_cell(v1, ws, med_freq, 3),
         density_cell(v2, ws, med_freq, 3),
     );
-    return (low * DENSITY_WARP_LOW_OFFSET + medium * DENSITY_WARP_MED_OFFSET) * params.warp_strength;
+    let offset = (low * DENSITY_WARP_LOW_OFFSET + medium * DENSITY_WARP_MED_OFFSET)
+        * params.warp_strength;
+    return vec3<f32>(offset.x, 0.0, offset.z);
 }
 
 fn density_terraces(ws_y: f32, params: GeologyParams) -> f32 {
@@ -213,8 +215,9 @@ fn density_ridges(
     warped: vec3<f32>,
     voxel_size: f32,
 ) -> f32 {
-    let fine = ridged_3d(v1, v2, RIDGE_ROT_FINE * warped, DENSITY_RIDGE_FREQUENCY) - DENSITY_RIDGE_BIAS;
-    let coarse = ridged_3d(v2, v1, RIDGE_ROT_COARSE * warped, DENSITY_RIDGE_COARSE_FREQUENCY) - DENSITY_RIDGE_BIAS;
+    let flat = vec3<f32>(warped.x, DENSITY_RELIEF_PLANE_Y, warped.z);
+    let fine = ridged_3d(v1, v2, RIDGE_ROT_FINE * flat, DENSITY_RIDGE_FREQUENCY) - DENSITY_RIDGE_BIAS;
+    let coarse = ridged_3d(v2, v1, RIDGE_ROT_COARSE * flat, DENSITY_RIDGE_COARSE_FREQUENCY) - DENSITY_RIDGE_BIAS;
     return (fine + coarse * DENSITY_RIDGE_COARSE_GAIN)
         * detail_octave_gain(DENSITY_RIDGE_FREQUENCY, voxel_size);
 }
@@ -230,18 +233,19 @@ fn density_relief(
     v0: texture_3d<f32>,
     warped: vec3<f32>,
 ) -> f32 {
-    let broad_at = LOW_OCTAVE_ROT_1 * warped;
-    let middle_at = LOW_OCTAVE_ROT_0 * warped;
+    let flat = vec3<f32>(warped.x, DENSITY_RELIEF_PLANE_Y, warped.z);
+    let broad_at = LOW_OCTAVE_ROT_1 * flat;
+    let middle_at = LOW_OCTAVE_ROT_0 * flat;
     let broad = density_cell(
         v0,
-        vec3<f32>(broad_at.x, DENSITY_RELIEF_PLANE_Y, broad_at.z),
+        broad_at,
         DENSITY_RELIEF_FREQUENCY,
         2,
     );
     let middle = (ridged_3d(
         v3,
         v3,
-        vec3<f32>(middle_at.x, DENSITY_RELIEF_PLANE_Y, middle_at.z),
+        middle_at,
         DENSITY_RELIEF_FREQUENCY * DENSITY_RELIEF_RATIO,
     ) - DENSITY_RIDGE_BIAS) * DENSITY_RELIEF_RIDGE_GAIN;
     return (density_middle_crease(broad) * DENSITY_RELIEF_BROAD_WEIGHT

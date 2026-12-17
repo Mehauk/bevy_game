@@ -143,9 +143,12 @@ pub fn geology_summit(height: f32, climate: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::marching_cubes::RELIEF_AMPLITUDE;
+    use crate::marching_cubes::{
+        GRAIN_GRADIENT_CHANNELS, NOISE_CHANNELS, NOISE_VOLUME_COUNT, NOISE_VOLUME_SIZE,
+        RELIEF_AMPLITUDE,
+    };
     use crate::wesl_probe::{GEOLOGY_SHADE, constant, function_body, struct_fields};
-    use bevy_shader_kit::noise3d::NOISE_VOLUME_SIZE;
+    use bevy_shader_kit::noise3d::GRADIENT_STEP_TEXELS;
 
     fn same(a: f32, b: f32) -> bool {
         (a - b).abs() < 1.0e-4
@@ -337,7 +340,6 @@ mod tests {
             "a noise tile holds a fixed number of cells, so frequencies are cells per metre"
         );
         for name in [
-            "geology_grain_octave_slope",
             "geology_strata",
             "geology_band",
             "geology_climate",
@@ -349,10 +351,19 @@ mod tests {
                 "{name} must sample through the cell-size helper"
             );
             assert!(
-                !body.contains("sample_noise_3d_exact("),
+                !body.contains("sample_noise_3d"),
                 "{name} must not sample the kit directly, or its frequencies are tile rates"
             );
         }
+        let slope = function_body(GEOLOGY_SHADE, "geology_grain_octave_slope");
+        assert!(
+            slope.contains("cells_per_metre / GEOLOGY_CELLS_PER_TILE"),
+            "the baked gradient is sampled in cells, so its position needs the same conversion"
+        );
+        assert!(
+            !slope.contains("sample_noise_3d"),
+            "the grain must not sample the kit directly, or its frequencies are tile rates"
+        );
     }
 
     #[test]
@@ -998,13 +1009,34 @@ mod tests {
             GEOLOGY_GRAIN_SLOPE_CELLS >= 2.0,
             "a one-cell stencil differences two adjacent lattice nodes, which draws dashes along the noise's contour lines"
         );
+        assert!(
+            same(
+                constant(GEOLOGY_SHADE, "GEOLOGY_GRAIN_SLOPE_CELLS"),
+                GRADIENT_STEP_TEXELS as f32,
+            ),
+            "the shader differences the baked gradient at the step the cpu baked it with"
+        );
         let body = function_body(GEOLOGY_SHADE, "geology_grain_octave_slope");
         assert!(
             body.contains("GEOLOGY_GRAIN_SLOPE_CELLS / cells_per_metre"),
             "a cell is one over the frequency, so the stencil has to widen with the octave"
         );
-        assert_eq!(body.matches("geology_cell(").count(), 6);
+        assert_eq!(body.matches("sample_noise_gradient(").count(), 1);
         assert_eq!(body.matches("geology_mip_cut(").count(), 1);
+    }
+
+    #[test]
+    fn each_grain_octave_bakes_a_different_noise_channel() {
+        let pairs: std::collections::HashSet<(usize, usize)> =
+            GRAIN_GRADIENT_CHANNELS.iter().copied().collect();
+        assert_eq!(
+            pairs.len(),
+            GRAIN_GRADIENT_CHANNELS.len(),
+            "two octaves baked from one channel would shade identically: {GRAIN_GRADIENT_CHANNELS:?}"
+        );
+        for (volume, channel) in GRAIN_GRADIENT_CHANNELS {
+            assert!(volume < NOISE_VOLUME_COUNT && channel < NOISE_CHANNELS);
+        }
     }
 
     #[test]

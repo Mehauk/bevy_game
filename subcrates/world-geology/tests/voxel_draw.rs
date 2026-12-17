@@ -32,7 +32,8 @@ use world_geology::{
     marching_cubes::{
         BLOCK_METRES, BlockKey, DrawVoxelIndirect, MAIN_OPAQUE_DRAW, MAIN_TRANSPARENT_DRAW,
         MarchingCubesPlugin, VoxelBuildQueue, VoxelDensitySource, VoxelMaterial, VoxelMaterialExt,
-        VoxelRenderParams, VoxelSlotDraw, create_noise_volumes, voxel_dummy_mesh,
+        VoxelRenderParams, VoxelSlotDraw, create_grain_gradients, create_noise_volumes,
+        voxel_dummy_mesh,
     },
     register_geology_shaders,
 };
@@ -84,6 +85,7 @@ fn headless_app() -> App {
         .resource_mut::<Assets<Mesh>>()
         .add(voxel_dummy_mesh());
     let noise = create_noise_volumes(7, &mut world.resource_mut::<Assets<Image>>());
+    let grain = create_grain_gradients(7, &mut world.resource_mut::<Assets<Image>>());
     let material = world
         .resource_mut::<Assets<VoxelMaterial>>()
         .add(VoxelMaterial {
@@ -93,6 +95,10 @@ fn headless_app() -> App {
                 noise_b: noise.textures[1].clone(),
                 noise_c: noise.textures[2].clone(),
                 noise_d: noise.textures[3].clone(),
+                grain_swell: grain.textures[0].clone(),
+                grain_broad: grain.textures[1].clone(),
+                grain_middle: grain.textures[2].clone(),
+                grain_narrow: grain.textures[3].clone(),
             },
             ..default()
         });

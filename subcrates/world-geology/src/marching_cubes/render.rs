@@ -12,12 +12,15 @@ use bevy::{
 };
 
 use crate::marching_cubes::pool::TERRAIN_VERTEX_BYTES;
+use crate::marching_cubes::{NOISE_VOLUME_COUNT, noise_gradient_image};
 
 pub const VOXEL_RENDER_SHADER_PATH: &str =
     "embedded://world_geology/shaders/voxel/voxel_render.wesl";
 
 pub const PARAMS_BINDING: u32 = 100;
 pub const NOISE_BINDING_FIRST: u32 = 101;
+pub const NOISE_SAMPLER_BINDING: u32 = 105;
+pub const GRAIN_BINDING_FIRST: u32 = 106;
 
 pub const COORD_OFFSET: u64 = 0;
 pub const NORMAL_OFFSET: u64 = 16;
@@ -55,6 +58,7 @@ pub struct VoxelMaterialExt {
     #[uniform(100)]
     pub params: VoxelRenderParams,
     #[texture(101, dimension = "3d")]
+    #[sampler(105)]
     pub noise_a: Handle<Image>,
     #[texture(102, dimension = "3d")]
     pub noise_b: Handle<Image>,
@@ -62,6 +66,31 @@ pub struct VoxelMaterialExt {
     pub noise_c: Handle<Image>,
     #[texture(104, dimension = "3d")]
     pub noise_d: Handle<Image>,
+    #[texture(106, dimension = "3d")]
+    pub grain_swell: Handle<Image>,
+    #[texture(107, dimension = "3d")]
+    pub grain_broad: Handle<Image>,
+    #[texture(108, dimension = "3d")]
+    pub grain_middle: Handle<Image>,
+    #[texture(109, dimension = "3d")]
+    pub grain_narrow: Handle<Image>,
+}
+
+pub const GRAIN_GRADIENT_CHANNELS: [(usize, usize); NOISE_VOLUME_COUNT] =
+    [(1, 3), (0, 0), (2, 1), (3, 2)];
+
+#[derive(Resource)]
+pub struct GrainGradients {
+    pub textures: Vec<Handle<Image>>,
+}
+
+pub fn create_grain_gradients(seed: u64, images: &mut Assets<Image>) -> GrainGradients {
+    GrainGradients {
+        textures: GRAIN_GRADIENT_CHANNELS
+            .iter()
+            .map(|(volume, channel)| images.add(noise_gradient_image(seed, *volume, *channel)))
+            .collect(),
+    }
 }
 
 impl MaterialExtension for VoxelMaterialExt {
@@ -150,12 +179,12 @@ mod tests {
     use super::*;
     use crate::marching_cubes::constants::{BASE_VOXEL_METRES, lod_voxel_metres};
     use crate::marching_cubes::types::TerrainVertex;
-    use crate::wesl_probe::{MC_TYPES, VOXEL_RENDER, bindings, struct_fields};
+    use crate::wesl_probe::{GEOLOGY_SHADE, MC_TYPES, VOXEL_RENDER, bindings, struct_fields};
     use bevy::mesh::MeshVertexBufferLayouts;
 
-    fn binding_of(declaration: &str) -> u32 {
+    fn binding_of(source: &str, declaration: &str) -> u32 {
         let mut pending = None;
-        for line in VOXEL_RENDER.lines() {
+        for line in source.lines() {
             let line = line.trim();
             if let Some(at) = line.find("@binding(") {
                 pending = Some(
@@ -176,12 +205,35 @@ mod tests {
 
     #[test]
     fn the_material_binds_every_slot_the_shader_declares() {
-        let declared = bindings(VOXEL_RENDER);
-        let expected: Vec<u32> = (PARAMS_BINDING..=NOISE_BINDING_FIRST + 3).collect();
+        let mut declared = bindings(VOXEL_RENDER);
+        declared.extend(bindings(GEOLOGY_SHADE));
+        declared.sort_unstable();
+        let expected: Vec<u32> = (PARAMS_BINDING..=GRAIN_BINDING_FIRST + 3).collect();
         assert_eq!(declared, expected);
-        assert_eq!(binding_of("var<uniform> params"), PARAMS_BINDING);
-        assert_eq!(binding_of("var noise_volume_a"), NOISE_BINDING_FIRST);
-        assert_eq!(binding_of("var noise_volume_d"), NOISE_BINDING_FIRST + 3);
+        assert_eq!(
+            binding_of(VOXEL_RENDER, "var<uniform> params"),
+            PARAMS_BINDING
+        );
+        assert_eq!(
+            binding_of(VOXEL_RENDER, "var noise_volume_a"),
+            NOISE_BINDING_FIRST
+        );
+        assert_eq!(
+            binding_of(VOXEL_RENDER, "var noise_volume_d"),
+            NOISE_BINDING_FIRST + 3
+        );
+        assert_eq!(
+            binding_of(GEOLOGY_SHADE, "var geology_noise_sampler"),
+            NOISE_SAMPLER_BINDING
+        );
+        assert_eq!(
+            binding_of(GEOLOGY_SHADE, "var geology_grain_swell"),
+            GRAIN_BINDING_FIRST
+        );
+        assert_eq!(
+            binding_of(GEOLOGY_SHADE, "var geology_grain_narrow"),
+            GRAIN_BINDING_FIRST + 3
+        );
     }
 
     #[test]

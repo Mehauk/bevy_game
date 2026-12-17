@@ -1,7 +1,24 @@
-import bevy_shader_kit::shaders::noise::noise3d::sample_noise_3d_exact;
+import bevy_shader_kit::shaders::noise::noise3d::{
+    sample_noise_3d_filtered, sample_noise_gradient,
+};
 import world_geology::shaders::shading::triplanar::{
     TriplanarBump, triplanar_tangent_bump,
 };
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(105)
+var geology_noise_sampler: sampler;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(106)
+var geology_grain_swell: texture_3d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(107)
+var geology_grain_broad: texture_3d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(108)
+var geology_grain_middle: texture_3d<f32>;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(109)
+var geology_grain_narrow: texture_3d<f32>;
 
 const GEOLOGY_CELLS_PER_TILE: f32 = 16.0;
 const GEOLOGY_SAND_ROUGHNESS: f32 = 0.85;
@@ -108,8 +125,9 @@ fn geology_cell(
     cells_per_metre: f32,
     channel: i32,
 ) -> f32 {
-    return sample_noise_3d_exact(
+    return sample_noise_3d_filtered(
         volume,
+        geology_noise_sampler,
         p * (cells_per_metre / GEOLOGY_CELLS_PER_TILE),
         channel,
     );
@@ -124,47 +142,34 @@ fn geology_mip_cut(cell_metres: f32, footprint: f32) -> f32 {
 }
 
 fn geology_grain_octave_slope(
-    volume: texture_3d<f32>,
+    gradient: texture_3d<f32>,
     world: vec3<f32>,
     rot: mat3x3<f32>,
     cells_per_metre: f32,
-    channel: i32,
     gain: f32,
     footprint: f32,
 ) -> vec3<f32> {
+    let cut = geology_mip_cut(1.0 / cells_per_metre, footprint);
+    if (cut <= 0.0) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
     let eps = GEOLOGY_GRAIN_SLOPE_CELLS / cells_per_metre;
-    let scale = gain * geology_mip_cut(1.0 / cells_per_metre, footprint) / (2.0 * eps);
-    let spot = rot * world;
-    let dx = rot * vec3<f32>(eps, 0.0, 0.0);
-    let dy = rot * vec3<f32>(0.0, eps, 0.0);
-    let dz = rot * vec3<f32>(0.0, 0.0, eps);
-    return vec3<f32>(
-        geology_cell(volume, spot + dx, cells_per_metre, channel) -
-            geology_cell(volume, spot - dx, cells_per_metre, channel),
-        geology_cell(volume, spot + dy, cells_per_metre, channel) -
-            geology_cell(volume, spot - dy, cells_per_metre, channel),
-        geology_cell(volume, spot + dz, cells_per_metre, channel) -
-            geology_cell(volume, spot - dz, cells_per_metre, channel),
-    ) * scale;
+    let scale = gain * cut / (2.0 * eps);
+    let spot = rot * world * (cells_per_metre / GEOLOGY_CELLS_PER_TILE);
+    let slope = sample_noise_gradient(gradient, geology_noise_sampler, spot);
+    return transpose(rot) * slope * scale;
 }
 
-fn geology_grain_gradient(
-    v1: texture_3d<f32>,
-    v0: texture_3d<f32>,
-    v2: texture_3d<f32>,
-    v3: texture_3d<f32>,
-    world: vec3<f32>,
-    footprint: f32,
-) -> vec3<f32> {
+fn geology_grain_gradient(world: vec3<f32>, footprint: f32) -> vec3<f32> {
     let step = GEOLOGY_GRAIN_OCTAVE_RATIO;
     let broad = GEOLOGY_GRAIN_FREQUENCY;
     let swell = broad / (step * step);
     let middle = broad * step;
     let narrow = middle * step;
-    return geology_grain_octave_slope(v1, world, GRAIN_ROT_0, swell, 3, 1.0, footprint) +
-        geology_grain_octave_slope(v0, world, GRAIN_ROT_1, broad, 0, 1.0, footprint) +
-        geology_grain_octave_slope(v2, world, GRAIN_ROT_2, middle, 1, 1.0 / step, footprint) +
-        geology_grain_octave_slope(v3, world, GRAIN_ROT_3, narrow, 2, 1.0 / (step * step), footprint);
+    return geology_grain_octave_slope(geology_grain_swell, world, GRAIN_ROT_0, swell, 1.0, footprint) +
+        geology_grain_octave_slope(geology_grain_broad, world, GRAIN_ROT_1, broad, 1.0, footprint) +
+        geology_grain_octave_slope(geology_grain_middle, world, GRAIN_ROT_2, middle, 1.0 / step, footprint) +
+        geology_grain_octave_slope(geology_grain_narrow, world, GRAIN_ROT_3, narrow, 1.0 / (step * step), footprint);
 }
 
 fn geology_strata(
@@ -188,19 +193,26 @@ fn geology_strata(
 fn geology_crust(v3: texture_3d<f32>, world: vec3<f32>, footprint: f32) -> f32 {
     let spot = CRUST_ROT * world;
     let crust = 0.5 + 0.5 * geology_cell(v3, spot, GEOLOGY_CRUST_FREQUENCY, 0);
-    let ragged = geology_cell(v3, spot, GEOLOGY_CRUST_RAGGED_FREQUENCY, 2)
-        * geology_mip_cut(GEOLOGY_CRUST_RAGGED_METRES, footprint);
+    let ragged_cut = geology_mip_cut(GEOLOGY_CRUST_RAGGED_METRES, footprint);
+    var ragged = 0.0;
+    if (ragged_cut > 0.0) {
+        ragged = geology_cell(v3, spot, GEOLOGY_CRUST_RAGGED_FREQUENCY, 2) * ragged_cut;
+    }
     let level = GEOLOGY_CRUST_LEVEL + ragged * GEOLOGY_CRUST_RAGGED_GAIN;
     return smoothstep(level, level + GEOLOGY_CRUST_EDGE, crust) * GEOLOGY_CRUST_COVERAGE;
 }
 
 fn geology_band(v2: texture_3d<f32>, world: vec3<f32>, footprint: f32) -> f32 {
+    let cut = geology_mip_cut(GEOLOGY_BAND_METRES, footprint);
+    if (cut <= 0.0) {
+        return 0.0;
+    }
     let flat = vec3<f32>(world.x, 0.0, world.z);
     let meander = geology_cell(v2, flat, GEOLOGY_BAND_WARP_FREQUENCY, 1) * GEOLOGY_BAND_WARP_GAIN;
     let wiggle = geology_cell(v2, flat, GEOLOGY_BAND_WIGGLE_FREQUENCY, 3) * GEOLOGY_BAND_WIGGLE_GAIN;
     let phase = dot(world.xz, GEOLOGY_BAND_AXIS) * GEOLOGY_BAND_FREQUENCY + meander + wiggle;
     let band = pow(saturate(sin(phase) * GEOLOGY_BAND_PEAK), GEOLOGY_BAND_SHARPNESS);
-    return band * geology_mip_cut(GEOLOGY_BAND_METRES, footprint);
+    return band * cut;
 }
 
 fn geology_climate(v0: texture_3d<f32>, world: vec3<f32>) -> f32 {
@@ -223,7 +235,7 @@ fn geology_surface_shade(
         GEOLOGY_SLOPE_HIGH,
         normal.y + (patch_noise - 0.5) * GEOLOGY_SLOPE_NOISE,
     );
-    let grain = geology_grain_gradient(v1, v0, v2, v3, world, footprint)
+    let grain = geology_grain_gradient(world, footprint)
         * (GEOLOGY_GRAIN_GAIN * mix(1.0, GEOLOGY_GRAIN_FLAT_KEEP, sediment));
     let bumped = triplanar_tangent_bump(
         TriplanarBump(

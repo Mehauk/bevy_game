@@ -11,9 +11,10 @@ pub mod world;
 include!("generated_shaders.rs");
 
 pub use marching_cubes::{
-    BASE_VOXEL_METRES, BLOCK_METRES, CELLS_PER_AXIS, CORNERS_PADDED, GeologyParams, MARGIN_VOXELS,
-    MAX_POOL_BLOCKS, NOISE_VOLUME_COUNT, NoiseVolumes, VOXELS_PER_AXIS, VoxelMaterial,
-    create_noise_volumes, lod_block_metres, lod_voxel_metres,
+    BASE_VOXEL_METRES, BLOCK_METRES, CELLS_PER_AXIS, CORNERS_PADDED, GeologyParams, GrainGradients,
+    MARGIN_VOXELS, MAX_POOL_BLOCKS, NOISE_VOLUME_COUNT, NoiseVolumes, VOXELS_PER_AXIS,
+    VoxelMaterial, create_grain_gradients, create_noise_volumes, lod_block_metres,
+    lod_voxel_metres,
 };
 pub use shading::{
     TRIPLANAR_BUMP_CENTER, TRIPLANAR_TIGHT_FLOOR, TRIPLANAR_TIGHT_SHARPNESS, TriplanarBump,
@@ -50,7 +51,9 @@ fn build_geology_fields(
     mut images: ResMut<Assets<Image>>,
     config: Res<GeologyConfig>,
 ) {
-    let volumes = create_noise_volumes(config.noise_seed(), &mut images);
+    let seed = config.noise_seed();
+    let volumes = create_noise_volumes(seed, &mut images);
+    commands.insert_resource(create_grain_gradients(seed, &mut images));
     commands.insert_resource(streaming::voxel::density_source(&volumes, &config));
     commands.insert_resource(volumes);
 }

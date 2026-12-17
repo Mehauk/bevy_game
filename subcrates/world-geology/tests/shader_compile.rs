@@ -332,3 +332,28 @@ fn the_render_pass_shades_from_the_three_dimensional_field() {
         ],
     );
 }
+
+#[test]
+fn the_render_pass_binds_a_filtering_sampler_and_the_baked_gradients() {
+    let wgsl = transpiled_module("voxel/voxel_render");
+    for declaration in [
+        "geology_noise_sampler: sampler",
+        "geology_grain_swell: texture_3d<f32>",
+        "geology_grain_broad: texture_3d<f32>",
+        "geology_grain_middle: texture_3d<f32>",
+        "geology_grain_narrow: texture_3d<f32>",
+    ] {
+        assert!(
+            wgsl.contains(declaration),
+            "{declaration} was dropped from the transpiled render pass"
+        );
+    }
+    assert!(
+        wgsl.contains("textureSampleLevel"),
+        "the shading noise must be filtered by the sampler, not by eight loads per octave"
+    );
+    assert!(
+        !wgsl.contains("textureLoad("),
+        "the shading pass still loads the noise volumes by hand"
+    );
+}

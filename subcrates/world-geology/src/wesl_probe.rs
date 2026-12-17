@@ -1,6 +1,27 @@
 pub use bevy_shader_kit::wesl_probe::{
-    bindings, constant, function_body, struct_fields, u32_list, vec_rows,
+    bindings, constant, struct_fields, u32_list, vec_rows,
 };
+
+pub fn function_body(source: &str, name: &str) -> String {
+    let start = source
+        .lines()
+        .position(|line| line.contains(&format!("fn {name}")))
+        .unwrap_or_else(|| panic!("{name} is missing from the shader"));
+    let mut body = String::new();
+    let mut opened = 0usize;
+    let mut braces = false;
+    for line in source.lines().skip(start) {
+        opened += line.matches('{').count();
+        braces |= opened > 0;
+        body.push_str(line);
+        body.push('\n');
+        opened -= line.matches('}').count();
+        if braces && opened == 0 {
+            break;
+        }
+    }
+    body
+}
 
 pub const DENSITY: &str = include_str!("shaders/voxel/density.wesl");
 pub const MC_TYPES: &str = include_str!("shaders/voxel/mc_types.wesl");

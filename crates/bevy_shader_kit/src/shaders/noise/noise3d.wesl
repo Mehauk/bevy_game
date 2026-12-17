@@ -60,6 +60,35 @@ fn sample_noise_3d_exact(volume: texture_3d<f32>, p: vec3<f32>, channel: i32) ->
     return mix(lower, upper, frac.z);
 }
 
+fn noise_texel_centre(volume: texture_3d<f32>) -> vec3<f32> {
+    let size = f32(textureDimensions(volume).x);
+    return vec3<f32>(0.5 / size);
+}
+
+fn sample_noise_3d_filtered(
+    volume: texture_3d<f32>,
+    volume_sampler: sampler,
+    p: vec3<f32>,
+    channel: i32,
+) -> f32 {
+    let values = textureSampleLevel(volume, volume_sampler, p + noise_texel_centre(volume), 0.0);
+    return noise_channel(values, channel);
+}
+
+fn sample_noise_gradient(
+    gradient: texture_3d<f32>,
+    gradient_sampler: sampler,
+    p: vec3<f32>,
+) -> vec3<f32> {
+    return textureSampleLevel(
+        gradient,
+        gradient_sampler,
+        p + noise_texel_centre(gradient),
+        0.0,
+    )
+    .xyz;
+}
+
 fn fbm_octave(volume: texture_3d<f32>, p: vec3<f32>, frequency: f32, channel: i32) -> f32 {
     return sample_noise_3d_exact(volume, p * frequency, channel);
 }

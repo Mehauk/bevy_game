@@ -55,10 +55,10 @@ pub use pool::{
 };
 pub use readback::{INDEX_COUNT_BYTES, IndexCountReadbacks, READBACK_CAPACITY};
 pub use render::{
-    COORD_LOCATION, COORD_OFFSET, NOISE_BINDING_FIRST, NORMAL_LOCATION, NORMAL_OFFSET,
-    PARAMS_BINDING, VOXEL_COORD_ATTRIBUTE, VOXEL_NORMAL_ATTRIBUTE, VOXEL_RENDER_SHADER_PATH,
-    VoxelMaterial, VoxelMaterialExt, VoxelRenderParams, force_voxel_vertex_layout,
-    voxel_dummy_mesh, voxel_vertex_layout,
+    COORD_LOCATION, COORD_OFFSET, GRAIN_GRADIENT_CHANNELS, GrainGradients, NOISE_BINDING_FIRST,
+    NORMAL_LOCATION, NORMAL_OFFSET, PARAMS_BINDING, VOXEL_COORD_ATTRIBUTE, VOXEL_NORMAL_ATTRIBUTE,
+    VOXEL_RENDER_SHADER_PATH, VoxelMaterial, VoxelMaterialExt, VoxelRenderParams,
+    create_grain_gradients, force_voxel_vertex_layout, voxel_dummy_mesh, voxel_vertex_layout,
 };
 pub use tables::{CASE_TO_NUMPOLYS, EDGE_CONNECT_LIST, RAY_DIRS_32};
 pub use types::{GeologyParams, IndirectArgs, TerrainVertex, VoxelBlockUniform};
@@ -69,10 +69,11 @@ pub use density::{
     detail_octave_gain, floor_fill, ridged_vein, terrace_cut, terrace_slope, warp_offset,
 };
 pub use bevy_shader_kit::noise3d::{
-    NOISE_CHANNELS, NOISE_FREQUENCIES, NOISE_LIGHT_OCTAVES, NOISE_OCTAVES, NOISE_VOLUME_COUNT,
-    NOISE_VOLUME_SIZE, NoiseVolumes, ROTATED_OCTAVES, create_noise_volumes, noise_amplitude,
-    noise_octave_channel, noise_octave_volume, noise_texel_value, noise_volume_image,
-    noise_volume_texels, noise_weight_sum,
+    GRADIENT_STEP_TEXELS, NOISE_CHANNELS, NOISE_FREQUENCIES, NOISE_LIGHT_OCTAVES, NOISE_OCTAVES,
+    NOISE_VOLUME_COUNT, NOISE_VOLUME_SIZE, NoiseVolumes, ROTATED_OCTAVES, create_noise_volumes,
+    noise_amplitude, noise_gradient_image, noise_gradient_texels, noise_octave_channel,
+    noise_octave_volume, noise_texel_value, noise_volume_image, noise_volume_texels,
+    noise_weight_sum,
 };
 
 #[cfg(test)]

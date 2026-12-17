@@ -7,9 +7,10 @@ use bevy::render::render_resource::Face;
 
 use crate::GeologyConfig;
 use crate::marching_cubes::{
-    Acquire, BLOCK_METRES, BlockKey, MAX_POOL_BLOCKS, NoiseVolumes, VOXELS_PER_AXIS,
-    VoxelBuildQueue, VoxelDensitySource, VoxelMaterial, VoxelMaterialExt, VoxelPool,
-    VoxelRenderParams, VoxelSlotDraw, lod_block_metres, lod_voxel_metres, voxel_dummy_mesh,
+    Acquire, BLOCK_METRES, BlockKey, GrainGradients, MAX_POOL_BLOCKS, NoiseVolumes,
+    VOXELS_PER_AXIS, VoxelBuildQueue, VoxelDensitySource, VoxelMaterial, VoxelMaterialExt,
+    VoxelPool, VoxelRenderParams, VoxelSlotDraw, lod_block_metres, lod_voxel_metres,
+    voxel_dummy_mesh,
 };
 
 use super::GeologyViewer;
@@ -272,6 +273,7 @@ pub struct VoxelDrawRig {
 pub fn setup_voxel_draw(
     mut commands: Commands,
     volumes: Option<Res<NoiseVolumes>>,
+    gradients: Option<Res<GrainGradients>>,
     existing: Option<Res<VoxelDrawRig>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<VoxelMaterial>>,
@@ -279,17 +281,18 @@ pub fn setup_voxel_draw(
     if existing.is_some() {
         return;
     }
-    let Some(volumes) = volumes else {
+    let (Some(volumes), Some(gradients)) = (volumes, gradients) else {
         return;
     };
-    let noise = std::array::from_fn(|index| {
-        volumes
-            .textures
-            .get(index)
-            .cloned()
-            .unwrap_or_default()
-    });
-    let [a, b, c, d] = noise;
+    let handles = |textures: &[Handle<Image>]| {
+        let mut slots = std::array::from_fn::<Handle<Image>, 4, _>(|_| Handle::default());
+        for (slot, texture) in slots.iter_mut().zip(textures) {
+            *slot = texture.clone();
+        }
+        slots
+    };
+    let [a, b, c, d] = handles(&volumes.textures);
+    let [swell, broad, middle, narrow] = handles(&gradients.textures);
     commands.insert_resource(VoxelDrawRig {
         mesh: meshes.add(voxel_dummy_mesh()),
         material: materials.add(VoxelMaterial {
@@ -302,6 +305,10 @@ pub fn setup_voxel_draw(
                 noise_b: b,
                 noise_c: c,
                 noise_d: d,
+                grain_swell: swell,
+                grain_broad: broad,
+                grain_middle: middle,
+                grain_narrow: narrow,
                 ..default()
             },
         }),

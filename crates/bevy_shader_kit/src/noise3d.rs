@@ -5,9 +5,10 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
 };
 
-use crate::math::f16_bits;
+use crate::math::{f16_bits, f16_value};
 
 pub const NOISE_VOLUME_SIZE: u32 = 16;
+pub const GRADIENT_STEP_TEXELS: u32 = 2;
 pub const NOISE_VOLUME_COUNT: usize = 4;
 pub const NOISE_CHANNELS: usize = 4;
 pub const NOISE_OCTAVES: usize = 9;
@@ -81,7 +82,37 @@ pub fn noise_volume_texels(seed: u64, volume: usize) -> Vec<u8> {
     bytes
 }
 
-pub fn noise_volume_image(seed: u64, volume: usize) -> Image {
+pub fn noise_gradient_texels(seed: u64, volume: usize, channel: usize) -> Vec<u8> {
+    let side = NOISE_VOLUME_SIZE;
+    let step = GRADIENT_STEP_TEXELS;
+    let value = |x: u32, y: u32, z: u32| {
+        let texel = UVec3::new(x % side, y % side, z % side);
+        f16_value(f16_bits(noise_texel_value(seed, volume, channel, texel)))
+    };
+    let mut bytes = Vec::with_capacity((side * side * side) as usize * BYTES_PER_TEXEL);
+    for z in 0..side {
+        for y in 0..side {
+            for x in 0..side {
+                let axes = [
+                    value(x + step, y, z) - value(x + side - step, y, z),
+                    value(x, y + step, z) - value(x, y + side - step, z),
+                    value(x, y, z + step) - value(x, y, z + side - step),
+                ];
+                for axis in axes {
+                    bytes.extend_from_slice(&f16_bits(axis).to_le_bytes());
+                }
+                bytes.extend_from_slice(&f16_bits(0.0).to_le_bytes());
+            }
+        }
+    }
+    bytes
+}
+
+pub fn noise_gradient_image(seed: u64, volume: usize, channel: usize) -> Image {
+    tiled_volume_image(noise_gradient_texels(seed, volume, channel))
+}
+
+fn tiled_volume_image(bytes: Vec<u8>) -> Image {
     let side = NOISE_VOLUME_SIZE;
     let mut image = Image::new(
         Extent3d {
@@ -90,7 +121,7 @@ pub fn noise_volume_image(seed: u64, volume: usize) -> Image {
             depth_or_array_layers: side,
         },
         TextureDimension::D3,
-        noise_volume_texels(seed, volume),
+        bytes,
         TextureFormat::Rgba16Float,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     );
@@ -105,6 +136,10 @@ pub fn noise_volume_image(seed: u64, volume: usize) -> Image {
         ..default()
     });
     image
+}
+
+pub fn noise_volume_image(seed: u64, volume: usize) -> Image {
+    tiled_volume_image(noise_volume_texels(seed, volume))
 }
 
 pub fn create_noise_volumes(seed: u64, images: &mut Assets<Image>) -> NoiseVolumes {
@@ -225,6 +260,47 @@ mod tests {
         assert_eq!(descriptor.address_mode_v, ImageAddressMode::Repeat);
         assert_eq!(descriptor.address_mode_w, ImageAddressMode::Repeat);
         assert_eq!(descriptor.mag_filter, ImageFilterMode::Linear);
+        assert_eq!(descriptor.min_filter, ImageFilterMode::Linear);
+    }
+
+    #[test]
+    fn the_baked_gradient_is_the_central_difference_of_its_channel() {
+        let side = NOISE_VOLUME_SIZE as usize;
+        let step = GRADIENT_STEP_TEXELS as usize;
+        let bytes = noise_gradient_texels(0x5EED, 1, 2);
+        let axis = |texel: usize| f16_value(u16::from_le_bytes([bytes[texel * 8], bytes[texel * 8 + 1]]));
+        let value = |x: usize, y: usize, z: usize| {
+            let texel = UVec3::new(
+                (x % side) as u32,
+                (y % side) as u32,
+                (z % side) as u32,
+            );
+            f16_value(f16_bits(noise_texel_value(0x5EED, 1, 2, texel)))
+        };
+        let at = |x: usize, y: usize, z: usize| (z * side + y) * side + x;
+        for (x, y, z) in [(0, 0, 0), (3, 5, 7), (15, 15, 15)] {
+            let stored = axis(at(x, y, z));
+            let stencil = value(x + step, y, z) - value(x + side - step, y, z);
+            assert!(
+                (stored - stencil).abs() < 0.01,
+                "texel ({x},{y},{z}) baked {stored}, the stencil gives {stencil}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_gradient_volumes_tile_and_filter() {
+        let image = noise_gradient_image(0x5EED, 1, 2);
+        assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba16Float);
+        assert_eq!(
+            image.texture_descriptor.size.depth_or_array_layers,
+            NOISE_VOLUME_SIZE
+        );
+        let ImageSampler::Descriptor(descriptor) = &image.sampler else {
+            panic!("a baked gradient is read by interpolated position, so it needs a descriptor");
+        };
+        assert_eq!(descriptor.address_mode_u, ImageAddressMode::Repeat);
+        assert_eq!(descriptor.address_mode_w, ImageAddressMode::Repeat);
         assert_eq!(descriptor.min_filter, ImageFilterMode::Linear);
     }
 

@@ -147,15 +147,20 @@ Two orphans were left alone deliberately:
 ### Boat and buoyancy
 
 - **Probe the hull along its whole length** (`625a386`, first of two). Five flat keel points could report draft but not trim. Stations along the length, each with a keel probe and a flared waterline pair, give fore-and-aft and athwart signals.
-  **portable**
+  Landed with its tests: `hull_probes` now walks stations fore to aft, each a keel probe plus a flared waterline pair, and `every_probe_reads_the_water_at_its_own_station` fails if a probe is fed another station's sample.
+  **landed**
 - **Helm leans the hull** (`625a386`, second of two). Turn rate × speed heels outward, speed² lifts the bow, both as spring targets so sea motion and helm motion add instead of fighting.
-  **portable**
+  Landed as `helm_heel` / `helm_trim` on `HullRide`, written from `turning_heel` and `planing_trim` in `boat.rs`, so they add to whatever the water already gave the hull rather than replacing it. The demo has no helm input — the fleet is driven by its patrol route — so this is exercised by `the_helm_leans_the_hull_on_top_of_the_sea` and by the live hull, which rolled from −0.003 to −0.094 mid-turn while riding at 0.19–0.34 m over a sea level of 0.
+  **landed**
 - **Second buoyancy solver folded into the first** (`9ba55f8`, three changes). Delete the hand-rolled `FloatingHull` in `query.rs` that nothing outside its own tests called; integrate the surviving spring semi-implicitly so a frame-rate stall sheds energy instead of banking it; add added-mass through the displacement the lift model already implies, so a hull is harder to move without moving its waterline.
-  **portable**
+  Landed whole. `FloatingHull` and its 212 lines are gone from `query.rs`; the surviving spring integrates semi-implicitly (`a_stiff_spring_survives_a_frame_rate_stall`), and `added_mass` scales with the fluid actually displaced, resists a shove, and leaves the waterline exactly where it was — one test each.
+  **landed**
 - **Blend the queried water across cell corners** (`1bff831`). The CPU query snapped every lookup to the containing cell, so a hull crossing the field read the sea as a metre-wide staircase — ride height, depth and river drift all stepped as a boundary passed under a probe. Blend level, drift and rest depth across the four surrounding corners, with a dry corner falling back to its own cell so a shoreline cannot drag a wet sample inland.
-  **portable**
+  Landed in `examples/world_water_example`, which is where the query lives now that the standalone bin is gone: `blend_corners` over a `Corner` trait covering both `f32` and `Vec2`, applied to level, drift and rest depth, with the three tests that pin read-between-cells, dry-neighbour-falls-back, and dry-cell-reads-nothing.
+  **landed**
 - **Hull rides the swash the coast draws** (`feef675`). The CPU query composed the swell term alone, so a hull in the surf sat on a damped swell while the shader ran a bore up the beach under it. Lift the sea's whole composition — coast-damped swell, swash, and the trough floor that stops the surface punching through its own bed — into `coast_swash_at` / `sea_surface_offset` and have the query call the same two, taking the seabed so it asks the same rest depth and shoreline slope the fragment does.
-  **portable**
+  Landed. `coast_swash_at` and `sea_surface_offset` are exported from the module, `DemoField::water_query` takes the seabed and composes through both, and the two tests that came with it are the strong ones: an open-sea sample now matches `shore_surface_height_at` to a millimetre, and toggling `coast_enabled` actually moves the surface a hull reads in the surf.
+  **landed**
 
 ### Demo and terrain
 
@@ -172,6 +177,7 @@ Two orphans were left alone deliberately:
 - The demo now seeds lake and river materials by cloning the sea material in `PreUpdate`. `WaterMaterial::default()` left the 3d `body_sdf` and the four `texture_2d_array` FFT slots on bevy's 1×1×1 image, and wgpu rejected that bind group on frame 1, which quit the app. `cargo run` hit it every time; a direct launch usually did not. The library-side fix is the `bind_water_placeholders` entry above; until that lands, the demo workaround has to stay.
 - Anything here that touches `render/mod.rs` or `water.wesl` will conflict hard — the Dec-14 versions of both are much smaller, and the shader defaults live inside `WATER_SLOTS` strings in `render/mod.rs`, so a shader fix is a string edit in one file and a real edit in another.
 - `tests/shader_validate.rs` is at the Dec-14 list of shaders, minus the six solver shaders above, so re-landing a shader means adding it back there too.
-- The portable shader section was verified on the module and the demo: `world_water` passes 309 lib and 13 integration tests, `world_water_example` passes 32. The open-sea band measured across the whole section is flat against the metal-fix numbers it was measured with (grazing mean 152.4 → 152.9, default mean 141.9 → 141.8), which is the right outcome — every entry in it is a guard, an early-out, or a near-shore change.
+- The portable shader and buoyancy sections were verified on the module and the demo: `world_water` passes 314 lib and 13 integration tests, `world_water_example` passes 37. The open-sea band measured across the shader section is flat against the metal-fix numbers it was measured with (grazing mean 152.4 → 152.9, default mean 141.9 → 141.8), which is the right outcome — every entry in it is a guard, an early-out, or a near-shore change.
+- The buoyancy section is library-side and the demo's hull model is still missing from `assets/models/ship_pinnace/`, so it was checked by reading the live hull rather than by looking at it: the Ship Pinnace entity sailed from `(178.6, 0.19, 94.5)` to `(175.5, 0.34, 118.2)` and rolled from −0.003 to −0.094 through a turn, which is a floating, pitching, heeling hull and not a NaN or a sunk one.
 - The solver removal was verified on the module only: `world_water` builds clean, `world_water_example` passes. The parent crate does not compile at all right now for unrelated reasons (unresolved `world_geology` wet-sand and beach re-exports), so the `src/` side of the removal is not type-checked yet.
 - Two engine gotchas worth keeping even if nothing else does: a storage buffer written inside an encoder cannot be that same encoder's indirect dispatch buffer (`d2dfa61`), and a slice buffer bound with `as_entire_binding` cannot also take a per-slice dynamic offset (`6b25ce5`). Both abort at the first frame, and neither is reachable from the Dec-14 tree yet.

@@ -4,3 +4,4 @@ screenshots/
 generated_shaders.rs
 .tmp*
 .perf
+.shots/

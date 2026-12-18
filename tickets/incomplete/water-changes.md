@@ -1,0 +1,3 @@
+- move boat
+- foam
+- using sdf? what about different land mesh?

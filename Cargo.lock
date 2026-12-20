@@ -3525,6 +3525,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "example_harness"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_brp_extras",
+ "bevy_shader_kit",
+ "half",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8208,8 +8218,8 @@ name = "world_geology_example"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "bevy_brp_extras",
  "bevy_shader_kit",
+ "example_harness",
  "world_geology",
 ]
 
@@ -8229,10 +8239,9 @@ name = "world_water_example"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "bevy_brp_extras",
  "bevy_shader_kit",
  "bevy_splines",
- "half",
+ "example_harness",
  "world_water",
 ]
 

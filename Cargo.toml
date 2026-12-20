@@ -5,6 +5,7 @@ members = [
     "crates/bevy_shader_kit_build",
     "crates/bevy_splines",
     "modules/*",
+    "examples/_harness",
     "examples/world_geology_example",
     "examples/world_water_example",
 ]
